@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	acplauncher "github.com/agent-guide/agent-gateway/pkg/acp/launcher"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/llmroute"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 )
@@ -197,6 +198,16 @@ func Inspect(records []Record) []Issue {
 				}
 			}
 		case "agents":
+			if _, acp, err := rawACP(obj); err == nil && acp != nil {
+				name := acpLauncherReference(acp)
+				if hasLegacyACPFields(acp) {
+					add("runtime.acp", "explicitly replace the legacy Agent ACP configuration")
+				} else if name == "" {
+					add("runtime.acp.launcher", "replace with a registered ACP launcher name")
+				} else if _, known := acplauncher.DefaultLaunchers()[name]; !known {
+					add("runtime.acp.launcher", fmt.Sprintf("select a built-in ACP launcher instead of %q", name))
+				}
+			}
 			if value, ok := obj["policy"]; ok && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 				policy, err := object(value)
 				if err != nil {

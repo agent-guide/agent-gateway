@@ -210,7 +210,8 @@ or a cross-cutting adapter for it (for example `caddy/admin`,
 `caddy/dispatcher`, `standalone/server`, `pkg/gateway/bundle`, or `pkg/distribution/ctlcmd`):
 
 - `pkg/gateway/` — runtime route/VirtualKey/provider resolution (`AgentGateway`) and the public route-model packages (`llmroute`, `modelcatalog`, `mcproute`, `agentroute`, `virtualkey`) → `pkg/gateway/AGENTS.md`
-- `pkg/acp/` — native ACP runtime (`codex`, `opencode`): host configuration, pooling, sessions, permissions, transcripts → `pkg/acp/AGENTS.md`
+- `pkg/acp/` — standard ACP v1 stdio integration. `pkg/acp/session` manages
+  process pools, sessions, permissions, and transcripts → `pkg/acp/AGENTS.md`
 - `pkg/credential/` — cross-cutting credential model, persistence, scheduling, expiry detection, and external refresh transport → `pkg/credential/AGENTS.md`
 - `pkg/llm/` — provider interface/registry, built-in providers, and the `einomodel` eino bridge → `pkg/llm/AGENTS.md`
 - `pkg/connector/` — Connector management and shared admission, `httpapi/` and `mcp/` execution engines, `execution/` common tool contracts and builtin bridge → `pkg/connector/AGENTS.md`
@@ -304,6 +305,12 @@ Important current directives:
 - providers use `provider_type <name>`
 - LLM `type: models` routes expose named `provider-model` references (Provider ID + upstream model) or `logical-model` references (`logical_model_id`). ProviderModels and LogicalModels are independent catalog resources; scheduling and fallback belong to LogicalModel. Model registration never implicitly expands route exposure. Caddyfile/Caddy JSON and standalone static Bundles support model declarations and references. Static models are read-only through Admin; static/dynamic identity conflicts fail loading. Old inline logical definitions require offline `extract-models` repair.
 - LLM routes use `protocol <openai|anthropic|cc>` and MCP routes use `protocol mcp`. Agent ingress routes use Agent Turn Protocol (`protocol: at`, the default) or native A2A (`protocol: a2a`, HTTP Agent Path A). Legacy AgentRoute input `protocol: agent` normalizes to `at` in Admin, Bundle, and persisted route loading. See `docs/design/http-agent-runtime.md`.
+- `runtime.acp.launcher` names a deployment-owned ACP v1 stdio adapter. The
+  launcher defines its executable, fixed arguments, and optional `cwd_flag`
+  parameter name. Each Agent sets its default directory in `runtime.acp.cwd`
+  and can append Agent-specific `runtime.acp.args` before the cwd flag.
+  Both hosts validate references to the built-in `codex` and `opencode`
+  launchers before publishing Agents.
 - `agent_route_dispatcher` uses `llm_api <name>`, `mcp`, and `agent`
 - dispatcher `max_llm_request_body_bytes` (Caddyfile/Caddy JSON) and standalone
   `--max-llm-request-body-bytes` bound the received LLM JSON body. Omitted/zero

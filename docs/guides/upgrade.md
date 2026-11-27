@@ -213,3 +213,12 @@ Install the external refresh executable and configure
 `--credential-refresh-arg` flags in standalone mode. Refresh is request-driven;
 the first request after an idle period can wait up to 30 seconds. A failed
 refresh rejects that credential for the current attempt.
+
+### ACP adapter configuration
+
+For Codex or OpenCode Agents using the built-in executable, replace
+`runtime.acp.agent_type` with `runtime.acp.launcher` and keep the same adapter
+name. Move startup arguments to `runtime.acp.args` and remove the old `codex`
+object. For a stored Agent, inspect the raw record and apply a stopped-service
+`replace` operation using the [offline repair tool](architecture-config-recovery.md).
+Use a built-in executable before applying this upgrade.

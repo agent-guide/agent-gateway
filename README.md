@@ -237,8 +237,9 @@ production path.
   not implemented.
 - Interactive Agent tool permission decisions are implemented, but they are not
   a general human-task workflow system.
-- ACP execution requires a workspace and upstream authentication. For binary
-  deployments, install the selected adapter, `codex-acp` or `opencode`.
+- ACP execution requires a workspace and upstream authentication. Select the
+  built-in `codex` or `opencode` launcher. The launcher specifies the optional `cwd_flag` parameter name. The Agent sets its
+  default working directory in `runtime.acp.cwd`.
 - OAuth refresh requires the separately installed `agw-auth` command or a
   compatible external refresher.
 - Operational events and traces provide telemetry; they are not a compliance

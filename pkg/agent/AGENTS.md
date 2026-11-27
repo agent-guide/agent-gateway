@@ -60,9 +60,12 @@ merge them or extend the Agent policy to other runtimes in this refactoring.
   definition materialized by the in-process ADK host). LLM and MCP are
   `resources`, not runtime types. `policy` is runtime-agnostic; ACP operational
   config stays under `Agent.runtime.acp`. The Agent projects common settings
-  and validated adapter launch options into `host.Config`. The ACP host
-  validates common settings and the Codex config package validates
-  `runtime.acp.codex`. HTTP execution is governed by
+  and the resolved deployment launcher into `session.Config`. `runtime.acp.cwd`
+  sets the Agent's default working directory. The adapter's optional cwd flag
+  name comes from the launcher. Optional `runtime.acp.args` are appended to
+  the launcher arguments. Manager writes,
+  stored loading and recovery validate the launcher reference before publication.
+  HTTP execution is governed by
   `docs/design/http-agent-runtime.md`: A2A Protocol 1.0 JSON-RPC is the first
   southbound dialect; `HTTPRuntime` uses `card_url` plus required `protocol`
   and optional `timeout_seconds`; the obsolete design-only `endpoint` field is

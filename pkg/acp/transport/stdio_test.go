@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +26,7 @@ func TestStdioTransportPermissionHandlerPreservesSelectedOptionID(t *testing.T) 
 		Env:     env,
 	}, Handlers{
 		Permission: func(context.Context, json.RawMessage) PermissionResponse {
-			return PermissionResponse{Outcome: PermissionOutcomeSelected, SelectedOptionID: "allow_once"}
+			return PermissionResponse{Outcome: PermissionOutcomeSelected, SelectedOptionID: " allow_once "}
 		},
 	})
 	if err != nil {
@@ -49,8 +51,8 @@ func TestStdioTransportPermissionHandlerPreservesSelectedOptionID(t *testing.T) 
 	if payload.Outcome != PermissionOutcomeSelected {
 		t.Fatalf("permission outcome = %q, want %q", payload.Outcome, PermissionOutcomeSelected)
 	}
-	if payload.OptionID != "allow_once" {
-		t.Fatalf("selected option id = %q, want allow_once", payload.OptionID)
+	if payload.OptionID != " allow_once " {
+		t.Fatalf("selected option id = %q, want %q", payload.OptionID, " allow_once ")
 	}
 }
 
@@ -144,6 +146,58 @@ func TestStdioTransportPreflightRejectsMissingCommand(t *testing.T) {
 	}
 }
 
+func TestStdioTransportValidatesResponseEnvelope(t *testing.T) {
+	for _, tc := range []struct {
+		name, frame string
+		valid       bool
+	}{
+		{"missing result", `{"jsonrpc":"2.0","id":"1"}`, false},
+		{"both result and error", `{"jsonrpc":"2.0","id":"1","result":{},"error":null}`, false},
+		{"malformed error", `{"jsonrpc":"2.0","id":"1","error":{}}`, false},
+		{"request fields in response", `{"jsonrpc":"2.0","id":"1","params":{},"result":{}}`, false},
+		{"response fields in request", `{"jsonrpc":"2.0","id":"1","method":"ping","result":{}}`, false},
+		{"empty method in response", `{"jsonrpc":"2.0","id":"1","method":"","result":{}}`, false},
+		{"wrong ID type", `{"jsonrpc":"2.0","id":1,"result":{}}`, false},
+		{"escaped ID", `{"jsonrpc":"2.0","id":"\u0031","result":{}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			tr, err := Open(ctx, ProcessConfig{
+				Command: os.Args[0],
+				Args:    []string{"-test.run=TestStdioTransportHelper", "--"},
+				Env:     append(os.Environ(), "AGW_ACP_STDIO_HELPER=response", "AGW_ACP_STDIO_RESPONSE="+tc.frame),
+			}, Handlers{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tr.Close()
+			result, err := tr.Request(ctx, "ping", nil)
+			if tc.valid {
+				if err != nil || string(result) != "{}" {
+					t.Fatalf("valid response: result = %s, error = %v", result, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "invalid JSON-RPC response") {
+				t.Fatalf("malformed response: result = %s, error = %v", result, err)
+			}
+		})
+	}
+}
+
+func TestStdioTransportRejectsInvalidRequestFields(t *testing.T) {
+	for _, frame := range []string{
+		`{"jsonrpc":"2.0","id":true,"method":"session/request_permission","params":{}}`,
+		`{"jsonrpc":"2.0","id":{},"method":"session/request_permission","params":{}}`,
+		`{"jsonrpc":"2.0","method":"session/update","params":"invalid"}`,
+		`{"jsonrpc":"2.0","method":"session/update","params":null}`,
+	} {
+		var tr StdioTransport
+		if err := tr.readLoop(strings.NewReader(frame)); err == nil || !strings.Contains(err.Error(), "invalid JSON-RPC request") {
+			t.Errorf("readLoop(%s) returned %v", frame, err)
+		}
+	}
+}
+
 func TestStdioTransportPermissionTimeoutFailsClosed(t *testing.T) {
 	prev := permissionTimeout
 	permissionTimeout = 50 * time.Millisecond
@@ -214,7 +268,7 @@ func TestStdioTransportSurfacesStderrOnExit(t *testing.T) {
 	}
 }
 
-func TestStdioTransportAcceptsLargeJSONLFrame(t *testing.T) {
+func TestStdioTransportDrainsLargeJSONLFrameOnExit(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -245,6 +299,78 @@ func TestStdioTransportAcceptsLargeJSONLFrame(t *testing.T) {
 	}
 }
 
+func TestStdioTransportRetiresProcessWhenStdoutCloses(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	tr, err := Open(ctx, ProcessConfig{
+		Command: "/bin/sh",
+		Args:    []string{"-c", "read -r request; exec 1>&-; while read -r request; do :; done"},
+	}, Handlers{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	if _, err := tr.Request(ctx, "ping", nil); err == nil || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("request after stdout EOF = %v, want a transport failure", err)
+	}
+	if tr.Alive() {
+		t.Fatal("adapter with closed stdout remained reusable")
+	}
+}
+
+func TestStdioTransportCancelsBlockedRequestWrite(t *testing.T) {
+	t.Parallel()
+	tr, err := Open(t.Context(), ProcessConfig{
+		Command: os.Args[0],
+		Args:    []string{"-test.run=TestStdioTransportHelper", "--"},
+		Env:     append(os.Environ(), "AGW_ACP_STDIO_HELPER=blocked"),
+	}, Handlers{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := tr.Request(ctx, "session/prompt", map[string]string{"input": strings.Repeat("x", 1<<20)})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) || tr.Alive() {
+			t.Fatalf("blocked request = %v, transport alive = %t", err, tr.Alive())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("request remained blocked after its deadline")
+	}
+}
+
+func TestStdioTransportCancellationHonorsContextWhileWaitingToWrite(t *testing.T) {
+	t.Parallel()
+	tr, err := Open(t.Context(), ProcessConfig{
+		Command: os.Args[0],
+		Args:    []string{"-test.run=TestStdioTransportHelper", "--"},
+		Env:     append(os.Environ(), "AGW_ACP_STDIO_HELPER=blocked"),
+	}, Handlers{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	stdio := tr.(*StdioTransport)
+	stdio.writeGate <- struct{}{}
+	defer func() { <-stdio.writeGate }()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	err = tr.Notify(ctx, "session/cancel", map[string]string{"sessionId": "session-1"})
+	if !errors.Is(err, context.DeadlineExceeded) || !tr.Alive() {
+		t.Fatalf("queued cancellation = %v, transport alive = %t", err, tr.Alive())
+	}
+}
+
 func TestStdioTransportHelper(t *testing.T) {
 	mode := os.Getenv("AGW_ACP_STDIO_HELPER")
 	if mode == "" {
@@ -253,6 +379,10 @@ func TestStdioTransportHelper(t *testing.T) {
 	if mode == "stderr" {
 		_, _ = fmt.Fprintln(os.Stderr, "agent-boom")
 		os.Exit(1)
+	}
+	if mode == "blocked" {
+		<-time.After(time.Minute)
+		os.Exit(3)
 	}
 	scanner := bufio.NewScanner(os.Stdin)
 	writer := bufio.NewWriter(os.Stdout)
@@ -277,13 +407,16 @@ func TestStdioTransportHelper(t *testing.T) {
 		runPermissionHelper(scanner, writer, req.ID)
 	case "unhandled":
 		runUnhandledHelper(scanner, writer, req.ID)
+	case "response":
+		_, _ = fmt.Fprintln(writer, os.Getenv("AGW_ACP_STDIO_RESPONSE"))
+		_ = writer.Flush()
+		os.Exit(0)
 	case "large":
 		writeJSON(writer, map[string]any{
 			"jsonrpc": "2.0",
 			"id":      json.RawMessage(req.ID),
 			"result":  map[string]any{"text": strings.Repeat("x", 128*1024)},
 		})
-		time.Sleep(100 * time.Millisecond)
 		os.Exit(0)
 	default:
 		os.Exit(2)
@@ -373,4 +506,67 @@ func writeJSON(w *bufio.Writer, value any) {
 	}
 	_, _ = w.Write(append(data, '\n'))
 	_ = w.Flush()
+}
+
+func TestUpdateOverflowIsReportedPerSubscriber(t *testing.T) {
+	tr := &StdioTransport{updates: make(map[chan Message]*updateSubscriber)}
+	slow, overflow, stopSlow := tr.Updates(1)
+	fast, fastOverflow, stopFast := tr.Updates(2)
+	tr.publish(Message{Method: "first"})
+	tr.publish(Message{Method: "second"})
+
+	select {
+	case <-overflow:
+	default:
+		t.Fatal("full update buffer did not signal overflow")
+	}
+	select {
+	case <-fastOverflow:
+		t.Fatal("slow subscriber affected a separate update stream")
+	default:
+	}
+	if err := stopSlow(); !errors.Is(err, ErrUpdateOverflow) {
+		t.Fatalf("unsubscribe error = %v", err)
+	}
+	if msg := <-slow; msg.Method != "first" {
+		t.Fatalf("queued message = %+v", msg)
+	}
+	if _, open := <-slow; open {
+		t.Fatal("unsubscribed stream is still open")
+	}
+	if err := stopFast(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"first", "second"} {
+		if msg := <-fast; msg.Method != want {
+			t.Fatalf("queued message = %+v, want %s", msg, want)
+		}
+	}
+}
+
+func TestOpenKeepsRelativeLauncherAnchoredToGatewayDirectory(t *testing.T) {
+	bin, err := filepath.Abs(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	gatewayDir, workspace := t.TempDir(), t.TempDir()
+	if err := os.Symlink(bin, filepath.Join(gatewayDir, "acp-helper")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(gatewayDir)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	tr, err := Open(ctx, ProcessConfig{
+		Command: "./acp-helper",
+		Args:    []string{"-test.run=TestStdioTransportHelper", "--"},
+		Dir:     workspace,
+		Env:     append(os.Environ(), "AGW_ACP_STDIO_HELPER=large"),
+	}, Handlers{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	if _, err := tr.Request(ctx, "ping", nil); err != nil {
+		t.Fatal(err)
+	}
 }
