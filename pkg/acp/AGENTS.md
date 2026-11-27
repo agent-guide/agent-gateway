@@ -12,9 +12,12 @@ status belong in `docs/architecture/acp-architecture.md`.
   `pkg/acp/client`. Require a JSON-RPC 2.0 envelope and ACP v1 handshake
   before any session operation. Shared update parsing belongs in
   `pkg/acp/session/acpupdate`.
-- `pkg/acp/launcher` owns the built-in Codex and OpenCode launch presets. Launchers supply a trusted executable, arguments and
+- `pkg/acp/launcher` owns bundled per-agent launch presets and the persisted
+  launcher record format. Launchers supply a trusted executable, arguments and
   optional cwd flag. `pkg/acp/session` applies the launcher to execution config.
-  Both gateway hosts validate launcher references before Agent publication.
+  Both gateway hosts load the `acp_launchers` ConfigStore at startup and validate
+  launcher references before Agent publication. Deployment operators manage
+  the registry offline.
   Agent-owned settings supply the default cwd, environment and session options.
   The launcher supplies the optional adapter flag name. The effective cwd
   is used for the subprocess and ACP session creation or loading.

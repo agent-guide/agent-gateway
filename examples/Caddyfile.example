@@ -55,6 +55,7 @@
 	}
 
 	agent_gateway {
+		# Custom ACP launchers are registered through explicit offline SQLite repair.
 		# A launcher names the adapter's cwd_flag. Each Agent sets runtime.acp.cwd.
 
 		# provider_model openai-main gpt-4.1 {

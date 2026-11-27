@@ -309,6 +309,7 @@ It persists:
 - provider model overlays
 - MCP connector definitions
 - Agent definitions (including inline ACP runtime config)
+- custom ACP launcher definitions
 - linked-module extension envelopes
 
 SQLite is the only storage backend that is provisioned end-to-end today.
@@ -317,7 +318,7 @@ writes, queries and retention. Assembly borrows the backend's generic Database
 handle, so configuration and usage share one file/connection without ConfigStore
 importing observability. The host closes the connection after usage drains.
 
-The runtime storage API is schema-bound. `ConfigStoreBackend.Register(name, schema)` validates a schema, prepares storage, creates a schema-bound generic `ConfigStore`, and caches it. `ConfigStoreBackend.Get(name)` returns the cached store. Startup registers `providers`, `credentials`, `routes`, `virtual_keys`, `provider_models`, `logical_models`, `connectors`, `agents`, and `extensions`. Generic store interfaces and schema primitives live under `pkg/configstore/`; built-in business schemas live under `pkg/configstore/schema/`. Logical store names need not equal physical tables: provider models use `model_configs`, and credentials retain the historical `cliauth_credentials` table to preserve existing data.
+The runtime storage API is schema-bound. `ConfigStoreBackend.Register(name, schema)` validates a schema, prepares storage, creates a schema-bound generic `ConfigStore`, and caches it. `ConfigStoreBackend.Get(name)` returns the cached store. Startup registers `providers`, `credentials`, `routes`, `virtual_keys`, `provider_models`, `logical_models`, `connectors`, `agents`, `acp_launchers`, and `extensions`. Generic store interfaces and schema primitives live under `pkg/configstore/`; built-in business schemas live under `pkg/configstore/schema/`. Logical store names need not equal physical tables: provider models use `model_configs`, and credentials retain the historical `cliauth_credentials` table to preserve existing data.
 
 The config store is important for one reason beyond persistence: it allows some route and provider updates to take effect dynamically without rewriting the entire Caddy config.
 
@@ -339,8 +340,8 @@ Current status:
   - `pkg/mcp/tracking` tracks in-flight requests and progress for the MCP dispatcher
   - `streamable_http`, `stdio`, and legacy `sse` are integrated upstream transports
 - `pkg/acp/`
-  - `Agent.runtime.acp.launcher` selects a built-in executable and startup arguments. The backend resolves these into `session.Config` before publishing the Agent.
-  - one stdio ACP v1 client drives all launchers. Bundled defaults run `codex-acp` and `opencode acp --cwd <cwd>`.
+  - `Agent.runtime.acp.launcher` selects a deployment-owned executable and arguments. The backend resolves these into `session.Config` before publishing the Agent.
+  - one stdio ACP v1 client drives all launchers. Bundled defaults run `codex-acp` and `opencode acp --cwd <cwd>`. Both hosts load deployment-owned `acp_launchers` records from ConfigStore at startup.
   - the repository container build supplies `opencode`, `codex-acp`, and the
     Codex CLI. The default entry point uses Tini to forward signals to the
     gateway and reap orphaned ACP subprocesses.

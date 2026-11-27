@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
+	acplauncher "github.com/agent-guide/agent-gateway/pkg/acp/launcher"
 	acpsession "github.com/agent-guide/agent-gateway/pkg/acp/session"
 	agentpkg "github.com/agent-guide/agent-gateway/pkg/agent"
 	agentexecution "github.com/agent-guide/agent-gateway/pkg/agent/execution"
@@ -212,6 +214,17 @@ func TestDispatchAgentRouteEndToEnd(t *testing.T) {
 		t.Fatalf("llm route ToConfig: %v", err)
 	}
 
+	store, err := backend.Get(configschema.StoreACPLaunchers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(ctx, acplauncher.Definition{
+		ID:       "unavailable",
+		Launcher: acplauncher.Launcher{Command: filepath.Join(t.TempDir(), "missing-agent")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	sink := &builtinCaptureSink{}
 	gw := gateway.NewAgentGateway()
 	if err := gw.Bootstrap(ctx, gateway.BootstrapOptions{StaticProviderModels: fixtureProviderModels([]routecore.RouteConfig{llmRouteCfg}, backend),
@@ -383,12 +396,11 @@ func TestDispatchAgentRouteEndToEnd(t *testing.T) {
 		ID:   "unified",
 		Name: "Unified",
 		Runtime: agentpkg.Runtime{Type: agentpkg.RuntimeTypeACP, ACP: &agentpkg.ACPRuntime{
-			Launcher: "codex", CWD: "/tmp", AllowedRoots: []string{"/tmp"},
+			Launcher: "unavailable", CWD: "/tmp", AllowedRoots: []string{"/tmp"},
 		}},
 	}); err != nil {
 		t.Fatalf("switch runtime type: %v", err)
 	}
-	t.Setenv("PATH", t.TempDir())
 	if rec := turn(`{"input":"hello","options":{"version":"v1","runtime":{"thread_id":"t1"}}}`); rec.Code != http.StatusBadGateway {
 		t.Fatalf("acp-runtime turn status = %d body = %q, want 502 from unavailable test launcher", rec.Code, rec.Body.String())
 	}

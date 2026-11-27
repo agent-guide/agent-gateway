@@ -238,7 +238,10 @@ production path.
 - Interactive Agent tool permission decisions are implemented, but they are not
   a general human-task workflow system.
 - ACP execution requires a workspace and upstream authentication. Select the
-  built-in `codex` or `opencode` launcher. The launcher specifies the optional `cwd_flag` parameter name. The Agent sets its
+  `codex` or `opencode` launcher, or register another
+  [ACP v1 stdio launcher](docs/reference/acp-technical-spec.md#deployment-launchers)
+  in the gateway SQLite database using an explicit offline repair batch. The
+  launcher specifies the optional `cwd_flag` parameter name. The Agent sets its
   default working directory in `runtime.acp.cwd`.
 - OAuth refresh requires the separately installed `agw-auth` command or a
   compatible external refresher.

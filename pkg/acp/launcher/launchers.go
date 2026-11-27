@@ -4,6 +4,8 @@ package launcher
 import (
 	"fmt"
 	"strings"
+
+	"github.com/agent-guide/agent-gateway/internal/strictjson"
 )
 
 // Launcher specifies how to start a deployment-owned ACP v1 stdio adapter.
@@ -16,6 +18,40 @@ type Launcher struct {
 }
 
 type Launchers map[string]Launcher
+
+// Definition stores a deployment launcher under its reference name.
+type Definition struct {
+	ID string `json:"id"`
+	Launcher
+}
+
+func DecodeDefinition(data []byte) (Definition, error) {
+	var def Definition
+	if err := strictjson.Decode(data, &def, 4<<20, 16); err != nil {
+		return Definition{}, fmt.Errorf("decode ACP launcher: %w", err)
+	}
+	def.Command = strings.TrimSpace(def.Command)
+	return def, def.Validate()
+}
+
+func (def Definition) Validate() error {
+	if err := ValidateLauncherName(def.ID); err != nil {
+		return err
+	}
+	return def.Launcher.Validate()
+}
+
+func (def Definition) ValidateCustom() error {
+	if IsBuiltin(def.ID) {
+		return fmt.Errorf("ACP launcher %q is a reserved built-in name", def.ID)
+	}
+	return def.Validate()
+}
+
+func IsBuiltin(name string) bool {
+	_, ok := DefaultLaunchers()[name]
+	return ok
+}
 
 // DefaultLaunchers describes the ACP executables bundled in the distribution.
 func DefaultLaunchers() Launchers {

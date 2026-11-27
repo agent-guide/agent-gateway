@@ -9,3 +9,20 @@
 - The Community container image includes Codex and OpenCode ACP runtimes.
   Mount a writable workspace and configure upstream authentication for each
   Agent. Standalone binary deployments install their ACP executables separately.
+
+- ACP Agents share one ACP v1 stdio client. Use `runtime.acp.launcher` and
+  the built-in `codex` or `opencode` configuration, or register a third-party
+  launcher in SQLite through the offline tool. Both gateway hosts load the
+  registry from ConfigStore. Update source bundles to use the new Agent fields
+  and use [explicit SQLite repairs](../guides/architecture-config-recovery.md#repair-acp-launcher-references)
+  for stored legacy definitions.
+  Explicit model selection now uses the model option advertised by the Agent.
+
+- ACP session reads cancel permission requests. Prompt and transcript buffer
+  overflow surfaces an explicit error. Optional session capabilities reflect
+  the current Agent configuration's ACP handshake, with discovery marked
+  pending before the first observation.
+
+- Go integrations use `pkg/acp/launcher` for launch presets,
+  `pkg/acp/client` for ACP client requests, and `pkg/acp/session` for the
+  ACP session manager and config.

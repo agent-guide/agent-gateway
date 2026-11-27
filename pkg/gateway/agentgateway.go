@@ -168,7 +168,10 @@ func (g *AgentGateway) Bootstrap(ctx context.Context, opts BootstrapOptions) err
 	if err := g.configureConnectorManager(ctx, opts); err != nil {
 		return err
 	}
-	launchers := acplauncher.DefaultLaunchers()
+	launchers, err := loadACPLaunchers(ctx, opts.ConfigStoreBackend)
+	if err != nil {
+		return fmt.Errorf("load ACP launchers: %w", err)
+	}
 	if err := g.configureAgentManager(ctx, opts.ConfigStoreBackend, launchers); err != nil {
 		return err
 	}
@@ -619,6 +622,43 @@ func (g *AgentGateway) configureConnectorManager(ctx context.Context, opts Boots
 	g.control.connectors = g.connectorManager
 	g.connectorManager.Guard = g.control.connectorMutation
 	return g.connectorManager.Refresh(ctx)
+}
+
+func loadACPLaunchers(ctx context.Context, backend configstore.ConfigStoreBackend) (acplauncher.Launchers, error) {
+	launchers := acplauncher.DefaultLaunchers()
+	if backend == nil {
+		return launchers, nil
+	}
+	store, err := backend.Get(schema.StoreACPLaunchers)
+	if errors.Is(err, configstore.ErrUnknownStoreName) {
+		return launchers, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if store == nil {
+		return launchers, nil
+	}
+	records, err := store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(records))
+	for _, record := range records {
+		definition, ok := record.(acplauncher.Definition)
+		if !ok {
+			return nil, fmt.Errorf("unexpected launcher record type %T", record)
+		}
+		if err := definition.ValidateCustom(); err != nil {
+			return nil, fmt.Errorf("ACP launcher %q: %w; use scripts/repair-architecture-config", definition.ID, err)
+		}
+		if seen[definition.ID] {
+			return nil, fmt.Errorf("duplicate stored ACP launcher %q", definition.ID)
+		}
+		seen[definition.ID] = true
+		launchers[definition.ID] = definition.Launcher
+	}
+	return launchers, nil
 }
 
 func (g *AgentGateway) configureAgentManager(ctx context.Context, configStoreBackend configstore.ConfigStoreBackend, launchers acplauncher.Launchers) error {
