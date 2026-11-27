@@ -12,7 +12,7 @@ software, credentials, or infrastructure. “Roadmap” is not implemented.
 | Concrete and logical model routing | Implemented | Candidate filtering, provider model resolution, credentials, and bounded fallback. |
 | MCP gateway | Implemented | Streamable HTTP and stdio services, discovery, execution, routes, policies, and runtime inspection. |
 | Builtin Agent runtime | Implemented | In-process eino ADK host with `single`, `sequential`, `parallel`, `loop`, `supervisor`, `planexecute`, `deep`, and linked `custom` topologies. |
-| ACP Agent runtime | External | Gateway pooling, turns, sessions, transcripts, cancellation, and permission decisions are implemented; evaluation requires an external Codex or OpenCode ACP adapter, workspace, and upstream authentication. |
+| ACP Agent runtime | External | Gateway pooling, turns, sessions, transcripts, cancellation, and permission decisions are implemented. Evaluation needs a workspace and upstream authentication. The v0.7.3 distribution also needs a separately installed adapter. The current repository container build includes Codex and OpenCode adapters. |
 | HTTP/A2A Agent runtime | Implemented | Common-turn translation and governed native A2A Protocol 1.0 JSON-RPC ingress; the release fixture proves both without provider credentials. |
 | VirtualKeys and admission limits | Implemented | Per-route authorization and LLM/MCP/Agent dimensions; the Community limiter is process-local. |
 | OAuth credential refresh | External | Request-time refresh is implemented; `agw-auth` or a compatible external command and its account authentication are not bundled. |

@@ -80,7 +80,7 @@ docker compose --env-file .env.local -f compose.yaml \
   -f compose.observability.yaml --profile observability down --volumes
 ```
 
-The fixture is evaluation infrastructure, not a production Agent SDK. Continue
-with the [coding-agent evaluation](../guides/evaluate-coding-agent.md) only when
-an external Codex or OpenCode ACP adapter, workspace, and its upstream
-authentication are available.
+The fixture is evaluation infrastructure, not a production Agent SDK. The
+[coding-agent evaluation](../guides/evaluate-coding-agent.md) covers workspace
+and upstream authentication setup for Codex and OpenCode, using either a
+container built from this repository or a separately installed adapter.
