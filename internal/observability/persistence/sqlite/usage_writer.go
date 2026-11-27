@@ -43,7 +43,7 @@ var builtinUsageInsertColumns = []string{
 var acpUsageInsertColumns = []string{
 	"event_id", "trace_id", "span_id", "parent_span_id", "agent_depth", "started_at", "finished_at",
 	"route_id", "route_kind", "route_protocol", "virtual_key_id", "success", "status_code", "error_type", "latency_ms",
-	"service_id", "agent_type", "operation", "thread_id", "session_id", "permission_request_id", "fresh_session",
+	"service_id", acpLauncherIDColumn, "operation", "thread_id", "session_id", "permission_request_id", "fresh_session",
 	"event_counts_json", "usage_json", "result_status", "agent_id", "run_id", "runtime_type",
 }
 
@@ -100,7 +100,7 @@ func InsertACPUsageEvent(db *gorm.DB, ev usage.ACPUsageEvent) error {
 	return db.Exec(usageInsertSQL("acp_usage_events", acpUsageInsertColumns),
 		ev.EventID, ev.TraceID, ev.SpanID, ev.ParentSpanID, ev.AgentDepth, unixMillis(ev.StartedAt), unixMillis(ev.FinishedAt),
 		ev.RouteID, ev.RouteKind, ev.RouteProtocol, ev.VirtualKeyID, boolInt(ev.Success), ev.StatusCode, ev.ErrorType, ev.LatencyMS,
-		ev.ServiceID, ev.AgentType, ev.Operation, ev.ThreadID, ev.SessionID, ev.PermissionRequestID, fresh,
+		ev.ServiceID, ev.LauncherID, ev.Operation, ev.ThreadID, ev.SessionID, ev.PermissionRequestID, fresh,
 		string(counts), truncatePayload(ev.UsageJSON), ev.ResultStatus, nullString(ev.AgentID), nullString(ev.RunID), nullString(ev.RuntimeType),
 	).Error
 }

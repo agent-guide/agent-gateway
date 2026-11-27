@@ -7,6 +7,9 @@ import (
 	"gorm.io/gorm"
 )
 
+// acpLauncherIDColumn stores the launcher ID in the existing SQLite schema.
+const acpLauncherIDColumn = "agent_type"
+
 // llmUsageEventsDDL is parameterized by table name so the live table and the
 // rebuild scratch table in dropUsageFinalizedDefault cannot drift apart.
 func llmUsageEventsDDL(table string) string {

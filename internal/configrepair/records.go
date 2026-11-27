@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	acplauncher "github.com/agent-guide/agent-gateway/pkg/acp/launcher"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/llmroute"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 )
@@ -120,6 +121,12 @@ func Inspect(records []Record) []Issue {
 	var issues []Issue
 	var routes []routecore.RouteConfig
 	seen := map[string]uint8{}
+	launchers := acplauncher.DefaultLaunchers()
+	for _, record := range records {
+		if record.Family == "acp_launchers" && !record.StaticInput {
+			launchers[record.ID] = acplauncher.Launcher{}
+		}
+	}
 	for _, r := range records {
 		add := func(field, action string) { issues = append(issues, Issue{r.Family, r.ID, field, action}) }
 		key := r.Family + "/" + r.ID
@@ -196,7 +203,25 @@ func Inspect(records []Record) []Issue {
 					add("target_policy", "replace route: "+err.Error())
 				}
 			}
+		case "acp_launchers":
+			if r.StaticInput {
+				add("record", "store the ACP launcher through offline SQLite repair")
+			} else if _, err := acplauncher.DecodeDefinition(r.Data); err != nil {
+				add("record", "replace or delete the stored ACP launcher")
+			} else if acplauncher.IsBuiltin(r.ID) {
+				add("id", "reserved built-in ACP launcher name; explicitly delete this row and resolve affected Agent references")
+			}
 		case "agents":
+			if _, acp, err := rawACP(obj); err == nil && acp != nil {
+				name := acpLauncherReference(acp)
+				if hasLegacyACPFields(acp) {
+					add("runtime.acp", "explicitly replace the legacy Agent ACP configuration")
+				} else if name == "" {
+					add("runtime.acp.launcher", "replace with a registered ACP launcher name")
+				} else if _, known := launchers[name]; !known {
+					add("runtime.acp.launcher", fmt.Sprintf("register ACP launcher %q in an explicit SQLite repair batch", name))
+				}
+			}
 			if value, ok := obj["policy"]; ok && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 				policy, err := object(value)
 				if err != nil {
@@ -239,15 +264,26 @@ func Apply(records []Record, operations []Operation) ([]Record, error) {
 		seen[key] = true
 		index := -1
 		for i, r := range out {
-			if r.Family == op.Family && r.ID == op.ID && !r.Static {
+			if r.Family == op.Family && r.ID == op.ID && (!r.Static || op.Action == "create") {
 				index = i
 				break
 			}
+		}
+		if op.Family == "acp_launchers" && op.Action == "create" {
+			if index >= 0 {
+				return nil, fmt.Errorf("record %s already exists", key)
+			}
+			// The final inspection validates the stored definition and its identity.
+			out = append(out, Record{Family: op.Family, ID: op.ID, Data: op.Data})
+			continue
 		}
 		if index < 0 {
 			return nil, fmt.Errorf("mutable record %s not found", key)
 		}
 		r := &out[index]
+		if op.Family == "acp_launchers" && op.Action != "replace" && op.Action != "delete" {
+			return nil, fmt.Errorf("acp_launchers supports create, replace and delete only")
+		}
 		switch op.Action {
 		case "delete":
 			out = append(out[:index], out[index+1:]...)
@@ -305,7 +341,6 @@ func Apply(records []Record, operations []Operation) ([]Record, error) {
 					out = append(out, m)
 				}
 			}
-
 		case "remove-budget":
 			if op.Family != "agents" {
 				return nil, fmt.Errorf("remove-budget requires agents")
@@ -324,6 +359,9 @@ func Apply(records []Record, operations []Operation) ([]Record, error) {
 		default:
 			return nil, fmt.Errorf("unsupported action %q", op.Action)
 		}
+	}
+	if err := validateACPLauncherRemovals(records, operations); err != nil {
+		return nil, err
 	}
 	if issues := Inspect(out); len(issues) > 0 {
 		var errs []error

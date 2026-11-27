@@ -309,6 +309,7 @@ It persists:
 - provider model overlays
 - MCP connector definitions
 - Agent definitions (including inline ACP runtime config)
+- custom ACP launcher definitions
 - linked-module extension envelopes
 
 SQLite is the only storage backend that is provisioned end-to-end today.
@@ -317,7 +318,7 @@ writes, queries and retention. Assembly borrows the backend's generic Database
 handle, so configuration and usage share one file/connection without ConfigStore
 importing observability. The host closes the connection after usage drains.
 
-The runtime storage API is schema-bound. `ConfigStoreBackend.Register(name, schema)` validates a schema, prepares storage, creates a schema-bound generic `ConfigStore`, and caches it. `ConfigStoreBackend.Get(name)` returns the cached store. Startup registers `providers`, `credentials`, `routes`, `virtual_keys`, `provider_models`, `logical_models`, `connectors`, `agents`, and `extensions`. Generic store interfaces and schema primitives live under `pkg/configstore/`; built-in business schemas live under `pkg/configstore/schema/`. Logical store names need not equal physical tables: provider models use `model_configs`, and credentials retain the historical `cliauth_credentials` table to preserve existing data.
+The runtime storage API is schema-bound. `ConfigStoreBackend.Register(name, schema)` validates a schema, prepares storage, creates a schema-bound generic `ConfigStore`, and caches it. `ConfigStoreBackend.Get(name)` returns the cached store. Startup registers `providers`, `credentials`, `routes`, `virtual_keys`, `provider_models`, `logical_models`, `connectors`, `agents`, `acp_launchers`, and `extensions`. Generic store interfaces and schema primitives live under `pkg/configstore/`; built-in business schemas live under `pkg/configstore/schema/`. Logical store names need not equal physical tables: provider models use `model_configs`, and credentials retain the historical `cliauth_credentials` table to preserve existing data.
 
 The config store is important for one reason beyond persistence: it allows some route and provider updates to take effect dynamically without rewriting the entire Caddy config.
 
@@ -339,18 +340,15 @@ Current status:
   - `pkg/mcp/tracking` tracks in-flight requests and progress for the MCP dispatcher
   - `streamable_http`, `stdio`, and legacy `sse` are integrated upstream transports
 - `pkg/acp/`
-  - `Agent.runtime.acp` resolves to `host.Config` with effective execution settings. The host passes working directory, environment, and optional command and arguments via `agentspi.OpenRequest`
-  - ACP runtime config supports `codex` and `opencode`
-  - `opencode` uses the fixed `opencode acp --cwd <cwd>` stdio process shape
-  - `codex` launches the `codex-acp` stdio adapter by default
-  - the repository container build supplies `opencode`, `codex-acp`, and the Codex CLI
-  - the runtime driver handles `initialize`, `session/new`, `session/load`, `session/prompt`, full `session/update` parsing (`pkg/acp/host/acpupdate`: text, reasoning, tool calls, plan, usage, available commands, session info, mode, config options), route-scoped and Admin `session/list` and transcript replay (`session/load` over a transient connection) after ACP capability checking, model selection and `config_overrides` via `session/set_config_option`, and spec-correct fail-closed permission replies with an off-loop timeout
+  - `Agent.runtime.acp.launcher` selects a deployment-owned executable and arguments. The backend resolves these into `session.Config` before publishing the Agent.
+  - one stdio ACP v1 client drives all launchers. Bundled defaults run `codex-acp` and `opencode acp --cwd <cwd>`. Both hosts load deployment-owned `acp_launchers` records from ConfigStore at startup.
+  - the repository container build supplies `opencode`, `codex-acp`, and the
+    Codex CLI. The default entry point uses Tini to forward signals to the
+    gateway and reap orphaned ACP subprocesses.
+  - the runtime driver handles `initialize`, `session/new`, `session/load`, `session/prompt`, full `session/update` parsing (`pkg/acp/session/acpupdate`: text, reasoning, tool calls, plan, usage, available commands, session info, mode, config options), route-scoped and Admin `session/list` and transcript replay (`session/load` over a transient connection) after ACP capability checking, model selection and `config_overrides` via `session/set_config_option`, and spec-correct fail-closed permission replies with an off-loop timeout
   - each pooled instance caches the latest session metadata (config options, slash commands, title, mode, usage) from a lifetime updates subscription; the cache is replayed as snapshot events at every turn start and exposed through the runtime Admin inspection
   - runtime hardening: `PATH` preflight, stderr capture, a setup-handshake timeout, an idle janitor, dead-instance eviction, `fresh_session`, scope rebind (a session-addressed turn adopts the thread's live instance instead of spawning a second process), and `CloseScope`/`CloseThread` teardown
   - permission modes `deny`/`auto_approve`/`interactive`: interactive requests follow the runtime capability's advertised continuation mode and common Agent permission controls
-  - verified end to end against the real `opencode acp` and `codex-acp`
-    binaries; automatic crash retry and an in-repository Codex app-server
-    bridge are not supported
 - `pkg/agent/`
   - the external agent control plane: the `Agent` model, `agents` store, unified `AgentRoute.agent_id` ingress, and runtime-neutral capability APIs
   - `pkg/agent/builtin/` is the in-process eino ADK host for `runtime.type = "builtin"` agents and executes behind the same AgentRoute contract as ACP
@@ -662,7 +660,9 @@ The current implementation includes:
 - translated HTTP Agent `/turn` execution and governed native A2A ingress
 - SQLite-backed usage metrics summaries and recent interaction event inspection,
   including unified AgentRoute dimensions and typed ACP/builtin/A2A persistence;
-  Agent ingress carries direct `agent_id`, `run_id`, and `runtime_type`
+  Agent ingress carries direct `agent_id`, `run_id`, and `runtime_type`.
+  ACP metrics use `launcher_id` for the launcher recorded with the event.
+  SQLite queries map it to the existing storage column to include historical events.
 - bounded-label Prometheus counters grouped by `route_kind` and `runtime_type`
 - OTLP span export of usage events to an OpenTelemetry collector (opt-in via the `metrics.otlp` config)
 

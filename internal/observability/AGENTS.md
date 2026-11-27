@@ -17,6 +17,9 @@ operational descriptions in the architecture documentation rather than here.
   `route_protocol=a2a` identifies native A2A ingress. Stamp `agent_id` directly
   from AgentRoute; never use the historical ACP `service_id` column as an
   active Agent identity.
+- ACP events record the launcher ID from the Agent definition at execution.
+  SQLite uses its existing `agent_type` column for this value and projects
+  `launcher_id` through Admin event queries.
 - A failed span without an explicit `error_type` maps 4xx statuses to
   `client_error` and other statuses to `internal_error`.
 - When the dispatcher passes an unhandled request to the next handler, call

@@ -164,6 +164,7 @@ Claude Code 的使用方式不同：它是专用 `cc` Anthropic Messages 入口 
   Credential、VirtualKey，以及按领域区分的准入限流。
 - **运维：**SQLite 持久化、Admin API、声明式 Bundle、持久化 Usage Event、
   Interaction 视图、Prometheus 指标和可选 OTLP 导出。
+  ACP 指标支持按 `launcher_id` 筛选和分组。
 - **入口 Profile：**OpenAI 兼容、Anthropic Messages、独立的 Claude Code 兼容
   `cc` Profile、MCP、通用 Agent Turn 和 A2A Protocol 1.0 JSON-RPC。
 - **分发模式：**用于 Caddy Runtime 的 `agw`、独立守护进程 `agwd`，以及负责
@@ -195,8 +196,10 @@ Responses 转 Chat 时自动使用可逆别名展开工具；原生 Responses �
 - Memory、持久化 Workflow、Schedule、持久化 Human Task、企业 IAM/SSO、组织
   Role、成本预算和持久化合规审计账本尚未实现。
 - 交互式 Agent 工具权限决策已经实现，但它不是通用 Human Task 工作流系统。
-- ACP 执行需要 Workspace 和上游鉴权。二进制部署需安装所选的
-  `codex-acp` 或 `opencode`。
+- ACP 执行需要 Workspace 和上游鉴权。可选用 `codex` 或 `opencode`
+  启动配置，也可以通过显式离线修复批次将其他
+  [ACP v1 stdio 启动配置](docs/reference/acp-technical-spec.md#deployment-launchers) 注册到网关的 SQLite 数据库。
+  Launcher 的 `cwd_flag` 定义参数名，Agent 的 `runtime.acp.cwd` 设置默认工作目录。
 - OAuth 刷新需要单独安装 `agw-auth` 命令或兼容的外部刷新程序。
 - 运维 Event 和 Trace 提供遥测证据，但不构成合规记录。
 

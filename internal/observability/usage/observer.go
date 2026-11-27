@@ -378,7 +378,7 @@ func builtinEvent(base InteractionEvent, ext BuiltinExtension) BuiltinUsageEvent
 func acpEvent(base InteractionEvent, ext ACPExtension) ACPUsageEvent {
 	ev := ACPUsageEvent{InteractionEvent: base}
 	ev.ServiceID = ext.ServiceID
-	ev.AgentType = ext.AgentType
+	ev.LauncherID = ext.LauncherID
 	ev.Operation = ext.Operation
 	ev.ThreadID = ext.ThreadID
 	ev.SessionID = ext.SessionID

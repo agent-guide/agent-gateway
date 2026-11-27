@@ -63,7 +63,13 @@ func (q *UsageQueries) ListEvents(kind string, opts usage.EventListOptions) (usa
 	if err != nil {
 		return response, err
 	}
-	if kind == "mcp" {
+	switch kind {
+	case "acp":
+		for _, row := range response.Items {
+			row["launcher_id"] = row[acpLauncherIDColumn]
+			delete(row, acpLauncherIDColumn)
+		}
+	case "mcp":
 		for _, row := range response.Items {
 			if raw := row["http_execution"]; raw != nil {
 				var b []byte
@@ -142,7 +148,7 @@ var (
 		COALESCE(AVG(latency_ms),0) AS avg_latency_ms`
 
 	acpGroups = map[string]string{
-		"route_id": "route_id", "route_protocol": "route_protocol", "service_id": "service_id", "virtual_key_id": "virtual_key_id", "agent_type": "agent_type", "operation": "operation", "run_id": "run_id", "runtime_type": "runtime_type",
+		"route_id": "route_id", "route_protocol": "route_protocol", "service_id": "service_id", "virtual_key_id": "virtual_key_id", "launcher_id": acpLauncherIDColumn, "operation": "operation", "run_id": "run_id", "runtime_type": "runtime_type",
 	}
 	acpMeasures = `COUNT(*) AS request_count, COALESCE(SUM(CASE WHEN operation='turn' THEN 1 ELSE 0 END),0) AS turn_count,
 		COALESCE(SUM(success),0) AS success_count, COALESCE(SUM(CASE WHEN success=0 THEN 1 ELSE 0 END),0) AS failure_count,
@@ -420,7 +426,7 @@ func eventTable(kind string) (string, map[string]string, error) {
 	case "acp":
 		return "acp_usage_events", map[string]string{
 			"route_id": "route_id", "route_protocol": "route_protocol", "service_id": "service_id", "virtual_key_id": "virtual_key_id",
-			"agent_type": "agent_type", "operation": "operation", "thread_id": "thread_id", "session_id": "session_id",
+			"launcher_id": acpLauncherIDColumn, "operation": "operation", "thread_id": "thread_id", "session_id": "session_id",
 			"agent_id": "agent_id", "run_id": "run_id", "runtime_type": "runtime_type",
 		}, nil
 	case "builtin":

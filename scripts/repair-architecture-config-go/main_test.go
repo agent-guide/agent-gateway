@@ -58,7 +58,7 @@ func TestModelRepairThroughCommand(t *testing.T) {
 					t.Fatal(err)
 				}
 				var out bytes.Buffer
-				if err := run(t.Context(), []string{"--db", path, "--repair", operations, "--backup", path + ".bak", "--service-stopped"}, &out); err != nil {
+				if err := run(t.Context(), []string{"--db", path, "--repair", operations, "--backup", path + ".bak"}, &out); err != nil {
 					t.Fatalf("model repair: %v; %s", err, out.String())
 				}
 				var count int
@@ -108,7 +108,7 @@ func TestConnectorRepairThroughCommand(t *testing.T) {
 			if err := os.WriteFile(operations, []byte(fmt.Sprintf(`[{"family":%q,"id":"tools","action":"replace","data":%s}]`, family, replacement)), 0600); err != nil {
 				t.Fatal(err)
 			}
-			args := []string{"--db", path, "--repair", operations, "--backup", path + ".bak", "--service-stopped"}
+			args := []string{"--db", path, "--repair", operations, "--backup", path + ".bak"}
 			if family == "mcp_services" {
 				args = append(args, "--convert-connectors")
 			}
@@ -183,7 +183,7 @@ providers:
 	if err := os.WriteFile(ops, []byte(`[{"family":"routes","id":"a","action":"convert-target","data":{"models":[{"name":"gpt-4.1","upstream_model":"gpt-4.1"}]}},{"family":"routes","id":"b","action":"delete"},{"family":"agents","id":"agent","action":"remove-budget"}]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := run(context.Background(), []string{"--static-config", path, "--target", "static", "--repair", ops, "--backup", path + ".bak", "--service-stopped"}, &out); err != nil {
+	if err := run(context.Background(), []string{"--static-config", path, "--target", "static", "--repair", ops, "--backup", path + ".bak"}, &out); err != nil {
 		t.Fatal(err)
 	}
 	backed, _ := os.ReadFile(path + ".bak")
@@ -211,7 +211,7 @@ func TestCaddyJSONAndDeleteLastRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := run(context.Background(), []string{"--static-config", path, "--caddy-json", "--target", "static", "--repair", ops, "--backup", path + ".bak", "--service-stopped"}, &out); err != nil {
+	if err := run(context.Background(), []string{"--static-config", path, "--caddy-json", "--target", "static", "--repair", ops, "--backup", path + ".bak"}, &out); err != nil {
 		t.Fatal(err)
 	}
 	if err := run(context.Background(), []string{"--static-config", path, "--caddy-json"}, &out); err != nil {
@@ -223,9 +223,9 @@ func TestCaddyJSONAndDeleteLastRoute(t *testing.T) {
 	}
 }
 
-func TestRepairFlagsFailBeforeWriting(t *testing.T) {
+func TestRepairRequiresBackupBeforeOpeningDatabase(t *testing.T) {
 	var out bytes.Buffer
-	if err := run(context.Background(), []string{"--db", "missing.db", "--repair", "missing.json"}, &out); err == nil || !strings.Contains(err.Error(), "service-stopped") {
+	if err := run(context.Background(), []string{"--db", "missing.db", "--repair", "missing.json"}, &out); err == nil || !strings.Contains(err.Error(), "--backup") {
 		t.Fatalf("error = %v", err)
 	}
 }
@@ -252,7 +252,7 @@ func TestStaticInspectionAndRepairEnforceStartupRestrictions(t *testing.T) {
 			if err := os.WriteFile(ops, []byte(`[{"family":"routes","id":"a","action":"replace","data":`+route+`}]`), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := run(context.Background(), []string{"--static-config", path, "--target", "static", "--repair", ops, "--backup", path + ".bak", "--service-stopped"}, &out); err == nil {
+			if err := run(context.Background(), []string{"--static-config", path, "--target", "static", "--repair", ops, "--backup", path + ".bak"}, &out); err == nil {
 				t.Fatalf("invalid static repair accepted: %v", err)
 			}
 			after, err := os.ReadFile(path)

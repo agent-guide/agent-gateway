@@ -4,30 +4,25 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
-type PermissionMode string
-
-const (
-	PermissionModeDeny        PermissionMode = "deny"
-	PermissionModeAutoApprove PermissionMode = "auto_approve"
-)
-
 type ProcessConfig struct {
-	Command        string
-	Args           []string
-	Dir            string
-	Env            []string
-	PermissionMode PermissionMode
+	Command string
+	Args    []string
+	Dir     string
+	Env     []string
 }
 
 const (
@@ -65,10 +60,16 @@ type Message struct {
 	Params json.RawMessage
 }
 
+// ErrUpdateOverflow means a subscriber could not keep up with the agent.
+var ErrUpdateOverflow = errors.New("ACP update buffer overflow")
+
 type Transport interface {
 	Request(ctx context.Context, method string, params any) (json.RawMessage, error)
-	Notify(method string, params any) error
-	Updates(buffer int) (<-chan Message, func())
+	Notify(ctx context.Context, method string, params any) error
+	// Updates subscribes without blocking JSON-RPC responses. On the first
+	// dropped update, overflow closes. Unsubscribe stops delivery and returns
+	// ErrUpdateOverflow if any update was dropped during this subscription.
+	Updates(buffer int) (messages <-chan Message, overflow <-chan struct{}, unsubscribe func() error)
 	// Alive reports whether the underlying connection is still usable. A pooled
 	// transport whose process has exited must not be reused.
 	Alive() bool
@@ -88,24 +89,36 @@ const stderrCaptureBytes = 8 * 1024
 // structured content updates.
 const stdioMaxFrameBytes = 16 * 1024 * 1024
 
+// Bound draining if an agent exits while a descendant still holds its pipes.
+const processDrainTimeout = 2 * time.Second
+
+// A wedged adapter must not block requests and cancellation on its stdin.
+const processWriteTimeout = 5 * time.Second
+
 type StdioTransport struct {
 	cmd    *exec.Cmd
 	in     io.WriteCloser
 	stderr *ringBuffer
 
-	writeMu sync.Mutex
-	seq     atomic.Uint64
+	writeGate chan struct{}
+	seq       atomic.Uint64
+	closing   atomic.Bool
 
 	pendingMu sync.Mutex
 	pending   map[string]chan response
+	exitErr   error
 
 	updatesMu sync.Mutex
-	updates   map[chan Message]struct{}
+	updates   map[chan Message]*updateSubscriber
 
 	done chan struct{}
 
-	handlers       Handlers
-	permissionMode PermissionMode
+	handlers Handlers
+}
+
+type updateSubscriber struct {
+	overflow chan struct{}
+	dropped  bool
 }
 
 // ringBuffer keeps the most recent bytes written to it, bounded to max.
@@ -158,13 +171,19 @@ func Open(ctx context.Context, cfg ProcessConfig, handlers Handlers) (Transport,
 	if command == "" {
 		return nil, fmt.Errorf("acp command is required")
 	}
-	// Preflight: surface a clear error before spawning when the command is not
-	// resolvable, rather than a cryptic exec failure.
-	if _, err := exec.LookPath(command); err != nil {
+	resolved, err := exec.LookPath(command)
+	if err != nil {
 		return nil, fmt.Errorf("acp command %q not found: %w", command, err)
 	}
-	cmd := exec.Command(command, cfg.Args...)
+	// Anchor an explicit relative command before applying the Agent workspace.
+	resolved, err = filepath.Abs(resolved)
+	if err != nil {
+		return nil, fmt.Errorf("resolve acp command %q: %w", command, err)
+	}
+	cmd := exec.Command(resolved, cfg.Args...)
+	cmd.Args[0] = command
 	cmd.Dir = strings.TrimSpace(cfg.Dir)
+	cmd.WaitDelay = processDrainTimeout
 	if len(cfg.Env) > 0 {
 		cmd.Env = cfg.Env
 	} else {
@@ -176,27 +195,49 @@ func Open(ctx context.Context, cfg ProcessConfig, handlers Handlers) (Transport,
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	// Own the read end so cmd.Wait cannot close it before the final ACP frames
+	// have been delivered to pending requests.
+	stdout, childStdout, err := os.Pipe()
 	if err != nil {
+		_ = stdin.Close()
 		return nil, err
 	}
+	cmd.Stdout = childStdout
 	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		_ = childStdout.Close()
 		return nil, err
 	}
+	_ = childStdout.Close()
 	t := &StdioTransport{
-		cmd:            cmd,
-		in:             stdin,
-		stderr:         stderr,
-		pending:        map[string]chan response{},
-		updates:        map[chan Message]struct{}{},
-		done:           make(chan struct{}),
-		handlers:       handlers,
-		permissionMode: cfg.PermissionMode,
+		cmd:       cmd,
+		in:        stdin,
+		stderr:    stderr,
+		writeGate: make(chan struct{}, 1),
+		pending:   map[string]chan response{},
+		updates:   map[chan Message]*updateSubscriber{},
+		done:      make(chan struct{}),
+		handlers:  handlers,
 	}
-	go t.readLoop(stdout)
+	readDone := make(chan error, 1)
+	go func() {
+		defer stdout.Close()
+		err := t.readLoop(stdout)
+		// EOF ends the protocol even if the adapter is still running.
+		// Retire it so pending requests can receive the process exit error.
+		_ = t.Close()
+		readDone <- err
+	}()
 	go func() {
 		_ = cmd.Wait()
-		t.closePending(t.exitError())
+		timer := time.AfterFunc(processDrainTimeout, func() { _ = stdout.Close() })
+		err := <-readDone
+		timer.Stop()
+		if err == nil || errors.Is(err, os.ErrClosed) {
+			err = t.processExitError()
+		}
+		t.closePending(err)
 		close(t.done)
 	}()
 	select {
@@ -215,57 +256,76 @@ func (t *StdioTransport) Request(ctx context.Context, method string, params any)
 	id := strconv.FormatUint(t.seq.Add(1), 10)
 	ch := make(chan response, 1)
 	t.pendingMu.Lock()
+	if t.exitErr != nil {
+		err := t.exitErr
+		t.pendingMu.Unlock()
+		return nil, err
+	}
 	t.pending[id] = ch
 	t.pendingMu.Unlock()
-	if err := t.write(wireMessage{JSONRPC: "2.0", ID: json.RawMessage(strconv.Quote(id)), Method: method, Params: mustMarshal(params)}); err != nil {
+	writeErr := t.write(ctx, wireMessage{JSONRPC: "2.0", ID: json.RawMessage(strconv.Quote(id)), Method: method, Params: mustMarshal(params)})
+	if writeErr != nil && !errors.Is(writeErr, os.ErrClosed) && !errors.Is(writeErr, syscall.EPIPE) {
 		t.deletePending(id)
-		return nil, err
+		return nil, writeErr
+	}
+	if writeErr != nil {
+		// A closed stdin makes the transport unusable. Let the exit path
+		// finish capturing stdout and stderr before failing the request.
+		_ = t.Close()
 	}
 	select {
 	case res := <-ch:
+		if res.err != nil && writeErr != nil {
+			return nil, errors.Join(res.err, writeErr)
+		}
 		return res.result, res.err
 	case <-ctx.Done():
 		t.deletePending(id)
 		return nil, ctx.Err()
-	case <-t.done:
-		return nil, t.exitError()
 	}
 }
 
-// exitError describes a dead transport, including recent agent stderr when any
+// processExitError describes a dead transport, including recent agent stderr when any
 // was captured, so callers see why the process died.
-func (t *StdioTransport) exitError() error {
+func (t *StdioTransport) processExitError() error {
 	if stderr := t.stderr.String(); stderr != "" {
 		return fmt.Errorf("acp process exited: %s", stderr)
 	}
 	return fmt.Errorf("acp process exited")
 }
 
-func (t *StdioTransport) Notify(method string, params any) error {
+func (t *StdioTransport) Notify(ctx context.Context, method string, params any) error {
 	if t == nil {
 		return fmt.Errorf("acp transport is nil")
 	}
-	return t.write(wireMessage{JSONRPC: "2.0", Method: method, Params: mustMarshal(params)})
+	return t.write(ctx, wireMessage{JSONRPC: "2.0", Method: method, Params: mustMarshal(params)})
 }
 
-func (t *StdioTransport) Updates(buffer int) (<-chan Message, func()) {
+func (t *StdioTransport) Updates(buffer int) (<-chan Message, <-chan struct{}, func() error) {
 	if buffer <= 0 {
 		buffer = 64
 	}
 	ch := make(chan Message, buffer)
+	sub := &updateSubscriber{overflow: make(chan struct{})}
 	t.updatesMu.Lock()
-	t.updates[ch] = struct{}{}
+	t.updates[ch] = sub
 	t.updatesMu.Unlock()
-	return ch, func() {
+	return ch, sub.overflow, func() error {
 		t.updatesMu.Lock()
-		delete(t.updates, ch)
-		close(ch)
-		t.updatesMu.Unlock()
+		defer t.updatesMu.Unlock()
+		if _, ok := t.updates[ch]; ok {
+			delete(t.updates, ch)
+			close(ch)
+		}
+		if sub.dropped {
+			return ErrUpdateOverflow
+		}
+		return nil
 	}
 }
 
 func (t *StdioTransport) Alive() bool {
-	if t == nil {
+	if t == nil || t.closing.Load() {
 		return false
 	}
 	select {
@@ -277,7 +337,7 @@ func (t *StdioTransport) Alive() bool {
 }
 
 func (t *StdioTransport) Close() error {
-	if t == nil {
+	if t == nil || !t.closing.CompareAndSwap(false, true) {
 		return nil
 	}
 	_ = t.in.Close()
@@ -287,7 +347,7 @@ func (t *StdioTransport) Close() error {
 	return nil
 }
 
-func (t *StdioTransport) readLoop(r io.Reader) {
+func (t *StdioTransport) readLoop(r io.Reader) error {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64*1024), stdioMaxFrameBytes)
 	for scanner.Scan() {
@@ -296,8 +356,8 @@ func (t *StdioTransport) readLoop(r io.Reader) {
 			continue
 		}
 		var msg wireMessage
-		if err := json.Unmarshal([]byte(line), &msg); err != nil {
-			continue
+		if err := json.Unmarshal([]byte(line), &msg); err != nil || msg.JSONRPC != "2.0" {
+			return fmt.Errorf("ACP stdout contained an invalid JSON-RPC 2.0 message")
 		}
 		method := strings.TrimSpace(msg.Method)
 		if len(msg.ID) > 0 && method == "" {
@@ -315,7 +375,7 @@ func (t *StdioTransport) readLoop(r io.Reader) {
 				go t.answerPermission(msg.ID, msg.Params)
 				continue
 			}
-			_ = t.write(methodNotFound(msg.ID, method))
+			_ = t.write(context.Background(), methodNotFound(msg.ID, method))
 			continue
 		}
 		if method != "" {
@@ -323,9 +383,9 @@ func (t *StdioTransport) readLoop(r io.Reader) {
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		t.closePending(fmt.Errorf("read acp stdout: %w", err))
-		_ = t.Close()
+		return fmt.Errorf("read acp stdout: %w", err)
 	}
+	return nil
 }
 
 func (t *StdioTransport) handleResponse(msg wireMessage) {
@@ -347,22 +407,46 @@ func (t *StdioTransport) handleResponse(msg wireMessage) {
 func (t *StdioTransport) publish(msg Message) {
 	t.updatesMu.Lock()
 	defer t.updatesMu.Unlock()
-	for ch := range t.updates {
+	for ch, sub := range t.updates {
 		select {
 		case ch <- msg:
 		default:
+			if !sub.dropped {
+				sub.dropped = true
+				close(sub.overflow)
+			}
 		}
 	}
 }
 
-func (t *StdioTransport) write(msg wireMessage) error {
+func (t *StdioTransport) write(ctx context.Context, msg wireMessage) error {
 	data, err := json.Marshal(msg)
 	if err != nil {
 		return err
 	}
-	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, processWriteTimeout)
+	defer cancel()
+	select {
+	case t.writeGate <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-t.writeGate }()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// A cancelled write may leave a partial JSONL frame in the pipe. Close
+	// the connection to unblock the write and prevent later frames using it.
+	aborted := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = t.Close()
+		close(aborted)
+	})
 	_, err = t.in.Write(append(data, '\n'))
+	if !stop() {
+		<-aborted
+		return ctx.Err()
+	}
 	return err
 }
 
@@ -375,6 +459,7 @@ func (t *StdioTransport) deletePending(id string) {
 func (t *StdioTransport) closePending(err error) {
 	t.pendingMu.Lock()
 	defer t.pendingMu.Unlock()
+	t.exitErr = err
 	for id, ch := range t.pending {
 		delete(t.pending, id)
 		ch <- response{err: err}
@@ -382,17 +467,13 @@ func (t *StdioTransport) closePending(err error) {
 }
 
 func (t *StdioTransport) answerPermission(id json.RawMessage, params json.RawMessage) {
-	_ = t.write(t.permissionWire(id, t.resolvePermission(params)))
+	_ = t.write(context.Background(), t.permissionWire(id, t.resolvePermission(params)))
 }
 
 // resolvePermission runs the host permission decision with a fail-closed
-// timeout. A nil handler uses the configured mode; any timeout, handler error,
-// or absent decision yields "cancelled".
+// timeout. A missing handler or timed-out decision yields "cancelled".
 func (t *StdioTransport) resolvePermission(params json.RawMessage) PermissionResponse {
 	if t.handlers.Permission == nil {
-		if t.permissionMode == PermissionModeAutoApprove {
-			return autoApprovePermission(params)
-		}
 		return PermissionResponse{Outcome: PermissionOutcomeCancelled}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), permissionTimeout)
@@ -413,7 +494,7 @@ func (t *StdioTransport) resolvePermission(params json.RawMessage) PermissionRes
 func (t *StdioTransport) permissionWire(id json.RawMessage, res PermissionResponse) wireMessage {
 	wire := permissionResultWire{Outcome: permissionOutcomeWire{Outcome: PermissionOutcomeCancelled}}
 	if strings.TrimSpace(res.Outcome) == PermissionOutcomeSelected {
-		if optionID := strings.TrimSpace(res.SelectedOptionID); optionID != "" {
+		if optionID := res.SelectedOptionID; optionID != "" {
 			wire.Outcome.Outcome = PermissionOutcomeSelected
 			wire.Outcome.OptionID = optionID
 		}
@@ -423,13 +504,6 @@ func (t *StdioTransport) permissionWire(id json.RawMessage, res PermissionRespon
 		ID:      id,
 		Result:  mustMarshal(wire),
 	}
-}
-
-func autoApprovePermission(params json.RawMessage) PermissionResponse {
-	if id := AllowOptionID(params); id != "" {
-		return PermissionResponse{Outcome: PermissionOutcomeSelected, SelectedOptionID: id}
-	}
-	return PermissionResponse{Outcome: PermissionOutcomeCancelled}
 }
 
 // AllowOptionID returns the id of the permission option that grants access, or
@@ -443,23 +517,21 @@ func AllowOptionID(params json.RawMessage) string {
 			OptionID string `json:"optionId"`
 			ID       string `json:"id"`
 			Kind     string `json:"kind"`
-			Name     string `json:"name"`
 		} `json:"options"`
 	}
 	if err := json.Unmarshal(params, &payload); err != nil {
 		return ""
 	}
 	for _, option := range payload.Options {
-		id := strings.TrimSpace(option.OptionID)
+		id := option.OptionID
 		if id == "" {
-			id = strings.TrimSpace(option.ID)
+			id = option.ID
 		}
 		if id == "" {
 			continue
 		}
-		kind := strings.ToLower(strings.TrimSpace(option.Kind))
-		name := strings.ToLower(strings.TrimSpace(option.Name))
-		if strings.Contains(kind, "allow") || strings.Contains(name, "allow") || strings.Contains(kind, "approve") || strings.Contains(name, "approve") {
+		switch option.Kind {
+		case "allow_once", "allow_always":
 			return id
 		}
 	}

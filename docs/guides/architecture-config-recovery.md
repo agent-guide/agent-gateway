@@ -44,11 +44,22 @@ repeat adaptation and inspection. The tool can repair the adapted JSON if
 that JSON is the configuration you actually run. It does not rewrite the
 Caddyfile from adapted JSON.
 
+## Repair ACP launcher references
+
+Edit static Agent definitions in their source configuration. For a stored
+legacy Agent, include an explicit Agent `replace` operation with the intended
+`runtime.acp.launcher` in the repair batch. Choose a registered launcher or add
+an `acp_launchers` `create` operation with the executable, its fixed arguments
+and optional `cwd_flag`. Apply the batch with the normal stopped-service repair
+command and an unused backup path.
+
+Delete any stored row using a reserved name explicitly. Replace or delete its
+affected stored Agents in the same batch and update affected static definitions
+in their source configuration.
+
 ## Prepare an explicit batch
 
 Stop every service using the database or static file before repairing it.
-`--service-stopped` records this operational prerequisite; it is not a lock or
-a guarantee of coordination between processes.
 
 Write a JSON array of operations. This example converts one direct target,
 deletes an ambiguous route selected by the operator, and explicitly removes an
@@ -62,7 +73,9 @@ unenforced Agent budget:
 ]
 ```
 
-Supported families are `routes`, `agents`, and database-backed `connectors`, `provider_models` and `logical_models`.
+Supported families are `routes`, `agents`, and database-backed `connectors`,
+`provider_models`, `logical_models`, and `acp_launchers`. ACP launcher operations
+use `create`, `replace`, or `delete`. Resolve Agent references in the same batch.
 Use the legacy `mcp_services` family with `--convert-connectors` when repairing
 rows during the stopped-service conversion described below. `replace` supplies
 a complete raw record in `data`, with the same ID. Route replacement uses the persisted
@@ -96,7 +109,7 @@ Choose an unused backup filename; the tool never overwrites a backup.
 ```sh
 scripts/repair-architecture-config --db /absolute/path/gateway.db \
   --repair /absolute/path/repairs.json --target db \
-  --backup /absolute/path/gateway.before-repair.db --service-stopped
+  --backup /absolute/path/gateway.before-repair.db
 scripts/repair-architecture-config --db /absolute/path/gateway.db
 ```
 
@@ -112,8 +125,8 @@ Extension checks validate stored envelopes without starting module factories or
 resolving secrets.
 
 To repair the static file separately, use `--target static` with
-`--static-config`, `--repair`, `--backup`, and `--service-stopped`; optionally
-supply `--db` as read-only reference context. Static repair saves a private
+`--static-config`, `--repair`, and `--backup`. Supply `--db` when you need
+read-only reference context. Static repair saves a private
 backup and atomically replaces that file after rechecking the emitted bytes.
 Database and static repairs are separate operations, not a shared transaction.
 When both sources need repair, prepare and inspect repaired static input first
@@ -133,7 +146,7 @@ inline authentication and environment values may contain secrets. Run:
 
 ```sh
 scripts/repair-architecture-config --db /path/gateway.db --convert-connectors \
-  --backup /path/gateway.before-connectors.db --service-stopped
+  --backup /path/gateway.before-connectors.db
 ```
 
 The conversion validates the prospective configuration, atomically renames the

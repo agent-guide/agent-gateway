@@ -110,7 +110,7 @@ func acpSpanStub(ev usage.ACPUsageEvent) (tracetest.SpanStub, error) {
 	name := spanName("acp", ev.Operation)
 	attrs := commonAttributes(ev.InteractionEvent)
 	attrs = appendString(attrs, "agw.acp.service_id", ev.ServiceID)
-	attrs = appendString(attrs, "agw.acp.agent_type", ev.AgentType)
+	attrs = appendString(attrs, "agw.acp.agent_type", ev.LauncherID)
 	attrs = appendString(attrs, "agw.acp.operation", ev.Operation)
 	attrs = appendString(attrs, "agw.acp.session_id", ev.SessionID)
 	attrs = appendString(attrs, "agw.acp.thread_id", ev.ThreadID)

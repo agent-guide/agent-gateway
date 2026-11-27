@@ -339,7 +339,13 @@ session, and trace identifiers. Aggregate endpoints support `from`, `to`,
 protocol's `group_by` dimensions and filter keys (LLM:
 `route_id`/`provider_id`/`virtual_key_id`/`upstream_model`/`llm_api`; MCP:
 `route_id`/`service_id`/`virtual_key_id`/`method`/`tool_name`/`result_status`;
-ACP: `route_id`/`route_protocol`/`virtual_key_id`/`agent_type`/`operation`).
+ACP: `route_id`/`route_protocol`/`virtual_key_id`/`launcher_id`/`operation`).
+
+All ACP metrics endpoints accept a `launcher_id` filter. Use
+`group_by=launcher_id` on `timeseries`, `breakdown`, and `summary` to
+aggregate across Agents by launcher. Each ACP event exposes `launcher_id`,
+which records the launcher's ID at the time of the operation when available.
+
 For ACP events, `route_protocol=at` selects new Agent Turn Protocol events,
 `route_protocol=agent` selects historical turn events recorded under the old
 value, and `route_protocol=admin` selects audit spans from `/admin/acp`.

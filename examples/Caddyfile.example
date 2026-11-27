@@ -55,6 +55,9 @@
 	}
 
 	agent_gateway {
+		# Custom ACP launchers are registered through explicit offline SQLite repair.
+		# A launcher names the adapter's cwd_flag. Each Agent sets runtime.acp.cwd.
+
 		# provider_model openai-main gpt-4.1 {
 		#     streaming true
 		#     tools true
@@ -227,6 +230,7 @@
 			retention_days 30
 			max_agent_depth 0
 
+			# Filter or group ACP metrics by launcher_id through the Admin API.
 			# Optional OTLP usage-event export. Every LLM/MCP/ACP/builtin usage
 			# event is exported as an OpenTelemetry span in addition to SQLite
 			# event storage and the Prometheus exposition endpoint.

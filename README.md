@@ -177,6 +177,7 @@ implements the ACP, builtin, and HTTP backends selected by `Agent.runtime.type`.
   limits.
 - **Operations:** SQLite persistence, Admin APIs, declarative Bundles, durable
   usage events, interaction views, Prometheus metrics, and optional OTLP export.
+  ACP metrics support filtering and grouping by `launcher_id`.
 - **Ingress profiles:** OpenAI-compatible, Anthropic Messages, the separate
   Claude Code-compatible `cc` profile, MCP, common Agent turns, and A2A Protocol
   1.0 JSON-RPC.
@@ -237,8 +238,12 @@ production path.
   not implemented.
 - Interactive Agent tool permission decisions are implemented, but they are not
   a general human-task workflow system.
-- ACP execution requires a workspace and upstream authentication. For binary
-  deployments, install the selected adapter, `codex-acp` or `opencode`.
+- ACP execution requires a workspace and upstream authentication. Select the
+  `codex` or `opencode` launcher, or register another
+  [ACP v1 stdio launcher](docs/reference/acp-technical-spec.md#deployment-launchers)
+  in the gateway SQLite database using an explicit offline repair batch. The
+  launcher specifies the optional `cwd_flag` parameter name. The Agent sets its
+  default working directory in `runtime.acp.cwd`.
 - OAuth refresh requires the separately installed `agw-auth` command or a
   compatible external refresher.
 - Operational events and traces provide telemetry; they are not a compliance

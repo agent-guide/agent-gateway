@@ -37,26 +37,28 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	dbPath := flags.String("db", "", "existing SQLite file (inspection never starts the gateway)")
 	staticPath := flags.String("static-config", "", "static GatewayBundle YAML or adapted Caddy JSON")
 	caddy := flags.Bool("caddy-json", false, "static file is adapted Caddy JSON")
-	convertConnectors := flags.Bool("convert-connectors", false, "atomically convert legacy MCP services and Agent/route references")
-	operations := flags.String("repair", "", "JSON file containing an explicit repair operation array; omit for inspection")
+	convertConnectors := flags.Bool("convert-connectors", false, "convert legacy MCP services and Agent/route references after stopping services")
+	operations := flags.String("repair", "", "JSON file containing repair operations to apply after stopping services")
 	target := flags.String("target", "db", "repair target: db or static (the other source is read-only)")
 	backup := flags.String("backup", "", "unused backup filename, required for repairs")
-	stopped := flags.Bool("service-stopped", false, "confirm all services using these configuration files are stopped")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 || (*dbPath == "" && *staticPath == "") {
-		return fmt.Errorf("provide --db and/or --static-config; unexpected positional arguments are rejected")
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected positional arguments")
+	}
+	if *dbPath == "" && *staticPath == "" {
+		return fmt.Errorf("provide --db and/or --static-config")
 	}
 	if *target != "db" && *target != "static" {
 		return fmt.Errorf("--target must be db or static")
 	}
-	if (*operations != "" || *convertConnectors) && (!*stopped || *backup == "") {
-		return fmt.Errorf("repairs require --service-stopped and an unused --backup path")
+	if (*operations != "" || *convertConnectors) && *backup == "" {
+		return fmt.Errorf("repairs require an unused --backup path")
 	}
 	if *convertConnectors {
-		if *dbPath == "" || *staticPath != "" {
-			return fmt.Errorf("--convert-connectors requires only --db, --backup and --service-stopped")
+		if *dbPath == "" || *staticPath != "" || *target != "db" {
+			return fmt.Errorf("--convert-connectors requires --db and --backup for a SQLite-only conversion")
 		}
 		db, err := configrepair.OpenSQLite(*dbPath, true)
 		if err != nil {
@@ -70,7 +72,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 				return err
 			}
 		}
-		if err := configrepair.ConvertConnectors(ctx, db, *backup, *stopped, ops...); err != nil {
+		if err := configrepair.ConvertConnectors(ctx, db, *backup, ops...); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, "Connector conversion committed; backup:", *backup)
@@ -96,25 +98,29 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 	}
 	if *dbPath != "" {
-		db, err := configrepair.OpenSQLite(*dbPath, *operations != "" && *target == "db")
+		writeDB := *target == "db" && (*operations != "")
+		db, err := configrepair.OpenSQLite(*dbPath, writeDB)
 		if err != nil {
 			return err
 		}
 		defer db.Close()
-		records, err = configrepair.ReadSQLite(ctx, db)
-		if err != nil {
-			return err
-		}
-		if *operations != "" && *target == "db" {
-			ops, err := readOperations(*operations)
-			if err != nil {
-				return err
+		if writeDB {
+			var ops []configrepair.Operation
+			if *operations != "" {
+				ops, err = readOperations(*operations)
+				if err != nil {
+					return err
+				}
 			}
-			if err := configrepair.RepairSQLite(ctx, db, *backup, *stopped, static, ops); err != nil {
+			if err := configrepair.RepairSQLite(ctx, db, *backup, static, ops); err != nil {
 				return err
 			}
 			fmt.Fprintln(out, "Repair committed and rechecked; backup:", *backup)
 			return nil
+		}
+		records, err = configrepair.ReadSQLite(ctx, db)
+		if err != nil {
+			return err
 		}
 	}
 	if *operations == "" {
@@ -145,6 +151,11 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	ops, err := readOperations(*operations)
 	if err != nil {
 		return err
+	}
+	for _, op := range ops {
+		if op.Family == "acp_launchers" {
+			return fmt.Errorf("ACP launcher operations require --target db")
+		}
 	}
 	for i := range static {
 		static[i].Static = false
