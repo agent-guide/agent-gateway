@@ -59,7 +59,7 @@ LABEL org.opencontainers.image.title="Agent Gateway" \
 
 RUN addgroup -S -g 10001 agentgateway && \
     adduser -S -D -H -u 10001 -G agentgateway agentgateway && \
-    apk add --no-cache ca-certificates nodejs bash git ripgrep tini && \
+    apk add --no-cache ca-certificates nodejs bash git ripgrep tini python3 uv && \
     install -d -o 10001 -g 10001 /var/lib/agent-gateway /home/agentgateway && \
     install -d -m 0700 -o 10001 -g 10001 /home/agentgateway/.codex && \
     ln -s /opt/codex/node_modules/.bin/codex-acp /usr/local/bin/codex-acp && \
