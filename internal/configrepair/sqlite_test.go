@@ -392,14 +392,21 @@ func TestLegacyCustomACPConfigRequiresExplicitOfflineRepair(t *testing.T) {
 	if issues := Inspect([]Record{record}); len(issues) != 1 || issues[0].Field != "runtime.acp" {
 		t.Fatalf("inspection issues = %+v", issues)
 	}
+	if _, err := GenerateSQLiteRepairs(ctx, db, nil, nil, false); err == nil || !strings.Contains(err.Error(), "requires explicit Agent replacement and launcher selection") {
+		t.Fatalf("expected explicit launcher selection, got %v", err)
+	}
 	explicit := []Operation{
 		{Family: "acp_launchers", ID: "custom-codex", Action: "create", Data: json.RawMessage(`{"id":"custom-codex","command":"/opt/bin/codex-acp"}`)},
 		{Family: "agents", ID: "agent", Action: "replace", Data: json.RawMessage(`{"id":"agent","name":"Agent","runtime":{"type":"acp","acp":{"launcher":"custom-codex","args":["--profile","work"],"cwd":"/workspace"}}}`)},
 	}
+	ops, err := GenerateSQLiteRepairs(ctx, db, nil, explicit, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec(`CREATE TRIGGER ignore_agent_repair BEFORE UPDATE ON agents BEGIN SELECT RAISE(IGNORE); END`); err != nil {
 		t.Fatal(err)
 	}
-	if err := RepairSQLite(ctx, db, path+".failed.bak", nil, explicit); err == nil || !strings.Contains(err.Error(), "persisted repair") {
+	if err := RepairSQLite(ctx, db, path+".failed.bak", nil, ops); err == nil || !strings.Contains(err.Error(), "persisted repair") {
 		t.Fatalf("expected readback rejection, got %v", err)
 	}
 	var count int
@@ -409,7 +416,7 @@ func TestLegacyCustomACPConfigRequiresExplicitOfflineRepair(t *testing.T) {
 	if _, err := db.Exec(`DROP TRIGGER ignore_agent_repair`); err != nil {
 		t.Fatal(err)
 	}
-	if err := RepairSQLite(ctx, db, path+".bak", nil, explicit); err != nil {
+	if err := RepairSQLite(ctx, db, path+".bak", nil, ops); err != nil {
 		t.Fatal(err)
 	}
 	restarted := gateway.NewAgentGateway()

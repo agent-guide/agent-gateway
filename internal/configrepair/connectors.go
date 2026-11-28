@@ -4,15 +4,24 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 
 	"github.com/agent-guide/agent-gateway/internal/strictjson"
 )
 
+var ErrLegacyConnectorLayout = errors.New("legacy mcp_services table found, rerun with --convert-connectors")
+
+// CheckSQLiteLayout checks the layout required by normal gateway startup.
+func CheckSQLiteLayout(ctx context.Context, db *sql.DB) error {
+	return checkConnectorLayout(ctx, db, false)
+}
+
 // ConvertConnectors is an explicit stopped-service cutover. It never opens the
 // runtime stores, creates credentials, or modifies historical usage tables.
-func ConvertConnectors(ctx context.Context, db *sql.DB, backup string, operations ...Operation) error {
+// Static records provide read-only validation context.
+func ConvertConnectors(ctx context.Context, db *sql.DB, backup string, static []Record, operations ...Operation) error {
 	if backup == "" {
 		return fmt.Errorf("conversion requires an unused --backup path")
 	}
@@ -39,24 +48,26 @@ func ConvertConnectors(ctx context.Context, db *sql.DB, backup string, operation
 	if err != nil {
 		return err
 	}
-	records, err := stageConnectorConversion(original, operations)
+	records, err := stageConnectorConversion(append(original, static...), operations)
 	if err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `ALTER TABLE mcp_services RENAME TO connectors`); err != nil {
 		return err
 	}
-	var otherOps []Operation
+	var repairOps []Operation
+	repaired := make(map[[2]string]bool)
 	for _, op := range operations {
 		switch op.Family {
-		case "acp_launchers", "provider_models", "logical_models":
-			otherOps = append(otherOps, op)
+		case "routes", "agents", "acp_launchers", "provider_models", "logical_models":
+			repairOps = append(repairOps, op)
+			repaired[[2]string{op.Family, op.ID}] = true
 		}
 	}
-	if err := writeSQLiteRepair(ctx, tx, original, records, otherOps); err != nil {
+	if err := writeSQLiteRepair(ctx, tx, original, records, repairOps); err != nil {
 		return err
 	}
-	if err := writeConvertedConnectors(ctx, tx, original, records); err != nil {
+	if err := writeConvertedConnectors(ctx, tx, original, records, repaired); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -68,7 +79,7 @@ func checkConnectorLayout(ctx context.Context, db queryer, convert bool) error {
 		return err
 	}
 	if !convert && old != 0 {
-		return fmt.Errorf("legacy mcp_services table found, rerun with --convert-connectors")
+		return ErrLegacyConnectorLayout
 	}
 	if convert && old == 0 {
 		return fmt.Errorf("legacy mcp_services table not found")
@@ -91,6 +102,9 @@ func stageConnectorConversion(records []Record, operations []Operation) ([]Recor
 	}
 	for i := range records {
 		r := &records[i]
+		if r.Static {
+			continue
+		}
 		v, err := strictjson.Parse(r.Data, 4<<20, 64)
 		if err != nil {
 			return nil, fmt.Errorf("invalid raw %s/%s", r.Family, r.ID)
@@ -159,12 +173,17 @@ func stageConnectorConversion(records []Record, operations []Operation) ([]Recor
 	return records, nil
 }
 
-func writeConvertedConnectors(ctx context.Context, tx *sql.Tx, original, records []Record) error {
+func writeConvertedConnectors(ctx context.Context, tx *sql.Tx, original, records []Record, repaired map[[2]string]bool) error {
 	nextIDs := map[string]bool{}
 	for _, r := range records {
-		nextIDs[r.Family+"/"+r.ID] = true
+		if !r.Static {
+			nextIDs[r.Family+"/"+r.ID] = true
+		}
 	}
 	for _, r := range original {
+		if repaired[[2]string{r.Family, r.ID}] {
+			continue
+		}
 		family := r.Family
 		if family == "mcp_services" {
 			family = "connectors"
@@ -179,14 +198,16 @@ func writeConvertedConnectors(ctx context.Context, tx *sql.Tx, original, records
 		}
 	}
 	for _, r := range records {
-		if r.Family != "connectors" && r.Family != "agents" && r.Family != "routes" {
+		if r.Static || repaired[[2]string{r.Family, r.ID}] {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE `+r.Family+` SET config=? WHERE id=?`, string(r.Data), r.ID); err != nil {
-			return err
-		}
-		if r.Family == "connectors" {
-			if _, err := tx.ExecContext(ctx, `UPDATE connectors SET tag='mcp' WHERE id=?`, r.ID); err != nil {
+		switch r.Family {
+		case "connectors":
+			if _, err := tx.ExecContext(ctx, `UPDATE connectors SET config=?, tag='mcp' WHERE id=?`, string(r.Data), r.ID); err != nil {
+				return err
+			}
+		case "agents", "routes":
+			if _, err := tx.ExecContext(ctx, `UPDATE `+r.Family+` SET config=? WHERE id=?`, string(r.Data), r.ID); err != nil {
 				return err
 			}
 		}
@@ -195,30 +216,20 @@ func writeConvertedConnectors(ctx context.Context, tx *sql.Tx, original, records
 	if err != nil {
 		return err
 	}
-	if err = Validate(authoritative); err != nil {
-		return fmt.Errorf("conversion readback validation: %w", err)
+	if err := verifySQLiteRecords(records, authoritative); err != nil {
+		return fmt.Errorf("conversion readback: %w", err)
 	}
-	if len(authoritative) != len(records) {
-		return fmt.Errorf("conversion readback record count mismatch")
-	}
-	for i := range records {
-		if records[i].Family != authoritative[i].Family || records[i].ID != authoritative[i].ID { // tables order changes after legacy relocation
-			found := false
-			for _, r := range authoritative {
-				if r.Family == records[i].Family && r.ID == records[i].ID && jsonEqual(r.Data, records[i].Data) {
-					found = true
-					break
-				}
-			}
-			if !found {
-				return fmt.Errorf("conversion readback mismatch")
-			}
-		} else if !jsonEqual(records[i].Data, authoritative[i].Data) {
-			return fmt.Errorf("conversion readback mismatch")
+	for _, r := range records {
+		if r.Static {
+			authoritative = append(authoritative, r)
 		}
+	}
+	if err := Validate(authoritative); err != nil {
+		return fmt.Errorf("conversion readback validation: %w", err)
 	}
 	return nil
 }
+
 func moveField(obj map[string]any, old, next string) error {
 	v, ok := obj[old]
 	if !ok {
@@ -250,13 +261,4 @@ func moveBuiltin(v any) error {
 		}
 	}
 	return nil
-}
-func jsonEqual(a, b []byte) bool {
-	var x, y any
-	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
-		return false
-	}
-	xb, _ := json.Marshal(x)
-	yb, _ := json.Marshal(y)
-	return string(xb) == string(yb)
 }

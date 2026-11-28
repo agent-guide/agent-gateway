@@ -12,6 +12,83 @@ import (
 	"testing"
 )
 
+func TestReservedACPLauncherRepairRequiresExplicitAgentChoice(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.db")
+	db := openExportFixture(t, path, []string{
+		`CREATE TABLE acp_launchers(id TEXT PRIMARY KEY, config TEXT NOT NULL)`,
+		`INSERT INTO acp_launchers VALUES ('codex','{"id":"codex","command":"/opt/codex-acp"}')`,
+		`CREATE TABLE agents(id TEXT PRIMARY KEY, tag TEXT, config TEXT, updated_at DATETIME)`,
+		`INSERT INTO agents(id, config) VALUES ('writer','{"id":"writer","name":"Writer","runtime":{"type":"acp","acp":{"launcher":"codex","cwd":"/workspace"}}}')`,
+	})
+	args := []string{"--db", path}
+	plan := filepath.Join(dir, "repairs.json")
+	export := append(append([]string(nil), args...), "--export-repairs", plan)
+	var out bytes.Buffer
+	if err := run(t.Context(), export, &out); err == nil || !strings.Contains(err.Error(), "reserved built-in ACP launcher name") {
+		t.Fatalf("export without explicit operations: %v", err)
+	}
+
+	choices := filepath.Join(dir, "choices.json")
+	const deletion = `{"family":"acp_launchers","id":"codex","action":"delete"}`
+	if err := os.WriteFile(choices, []byte("["+deletion+"]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	export = append(export, "--repair", choices)
+	if err := run(t.Context(), export, &out); err == nil || !strings.Contains(err.Error(), `agents/writer still references ACP launcher override "codex"`) {
+		t.Fatalf("export without a replacement Agent: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE agents SET config = json_set(json_remove(config, '$.runtime.acp.launcher'), '$.runtime.acp.agent_type', 'codex') WHERE id = 'writer'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(t.Context(), export, &out); err == nil || !strings.Contains(err.Error(), `agents/writer still references ACP launcher override "codex"`) {
+		t.Fatalf("export with an automatically convertible Agent: %v", err)
+	}
+	if _, err := os.Stat(plan); !os.IsNotExist(err) {
+		t.Fatalf("export file should be absent, stat error = %v", err)
+	}
+
+	const explicit = `[
+		{"family":"acp_launchers","id":"site-codex","action":"create","data":{"id":"site-codex","command":"/opt/codex-acp"}},
+		{"family":"agents","id":"writer","action":"replace","data":{"id":"writer","name":"Writer","runtime":{"type":"acp","acp":{"launcher":"site-codex","cwd":"/workspace"}}}},
+		` + deletion + `
+	]`
+	if err := os.WriteFile(choices, []byte(explicit), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	static := filepath.Join(dir, "static.yaml")
+	if err := os.WriteFile(static, []byte(`apiVersion: gateway.agw/v1alpha1
+kind: GatewayBundle
+agents:
+  - id: reviewer
+    name: Reviewer
+    runtime: {type: acp, acp: {launcher: codex, cwd: /workspace}}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(t.Context(), append(export, "--static-config", static), &out); err == nil || !strings.Contains(err.Error(), `agents/reviewer still references ACP launcher override "codex"`) {
+		t.Fatalf("export with a static reference to the override: %v", err)
+	}
+
+	if err := run(t.Context(), export, &out); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(t.Context(), append(args, "--repair", plan, "--backup", path+".bak"), &out); err != nil {
+		t.Fatal(err)
+	}
+	var id, command string
+	if err := db.QueryRow(`SELECT id, json_extract(config, '$.command') FROM acp_launchers`).Scan(&id, &command); err != nil {
+		t.Fatal(err)
+	}
+	if id != "site-codex" || command != "/opt/codex-acp" {
+		t.Fatalf("stored launcher = %q with command %q", id, command)
+	}
+	out.Reset()
+	if err := run(t.Context(), args, &out); err != nil || out.String() != "[]\n" {
+		t.Fatalf("recheck = %q, err = %v", out.String(), err)
+	}
+}
+
 func TestModelRepairThroughCommand(t *testing.T) {
 	for _, family := range []string{"provider_models", "logical_models"} {
 		for _, action := range []string{"replace", "delete"} {
@@ -224,8 +301,13 @@ func TestCaddyJSONAndDeleteLastRoute(t *testing.T) {
 }
 
 func TestRepairRequiresBackupBeforeOpeningDatabase(t *testing.T) {
+	dir := t.TempDir()
+	plan := filepath.Join(dir, "repairs.json")
+	if err := os.WriteFile(plan, []byte(`[{"family":"routes","id":"chat","action":"delete"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var out bytes.Buffer
-	if err := run(context.Background(), []string{"--db", "missing.db", "--repair", "missing.json"}, &out); err == nil || !strings.Contains(err.Error(), "--backup") {
+	if err := run(t.Context(), []string{"--db", filepath.Join(dir, "missing.db"), "--repair", plan}, &out); err == nil || !strings.Contains(err.Error(), "--backup") {
 		t.Fatalf("error = %v", err)
 	}
 }

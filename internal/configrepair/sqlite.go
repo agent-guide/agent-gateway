@@ -113,6 +113,9 @@ func RepairSQLite(ctx context.Context, db *sql.DB, backup string, static []Recor
 	if backup == "" {
 		return fmt.Errorf("an unused --backup path is required")
 	}
+	if err := CheckSQLiteLayout(ctx, db); err != nil {
+		return err
+	}
 	file, err := os.OpenFile(backup, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("create backup: %w", err)
@@ -196,14 +199,14 @@ func writeSQLiteRepair(ctx context.Context, tx *sql.Tx, records, next []Record, 
 		}
 	}
 	for _, op := range operations {
+		r, remains := byKey[op.Family+"/"+op.ID]
 		if op.Family == "acp_launchers" {
-			if op.Action == "delete" {
+			if !remains {
 				if _, err := tx.ExecContext(ctx, "DELETE FROM acp_launchers WHERE id=?", op.ID); err != nil {
 					return err
 				}
 				continue
 			}
-			r := byKey[op.Family+"/"+op.ID]
 			if err := writeACPLauncher(ctx, tx, r); err != nil {
 				return err
 			}
@@ -213,29 +216,32 @@ func writeSQLiteRepair(ctx context.Context, tx *sql.Tx, records, next []Record, 
 			return fmt.Errorf("repair only supports routes, agents and connector records")
 		}
 		if op.Family == "provider_models" {
+			if op.Action == "create" {
+				continue // New models were inserted with the generated models above.
+			}
 			var key []string
 			if err := json.Unmarshal([]byte(op.ID), &key); err != nil || len(key) != 2 {
 				return fmt.Errorf("provider model repair requires compound JSON identity")
 			}
-			if op.Action == "delete" {
+			// A subsequent route conversion can recreate an explicitly deleted
+			// model. Persist the staged result for the existing SQLite key.
+			if !remains {
 				if _, err := tx.ExecContext(ctx, `DELETE FROM model_configs WHERE provider_id=? AND upstream_model=?`, key[0], key[1]); err != nil {
 					return err
 				}
 			} else {
-				r := byKey[op.Family+"/"+op.ID]
 				if _, err := tx.ExecContext(ctx, `UPDATE model_configs SET data=? WHERE provider_id=? AND upstream_model=?`, string(r.Data), key[0], key[1]); err != nil {
 					return err
 				}
 			}
 			continue
 		}
-		if op.Action == "delete" {
+		if !remains {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM `+op.Family+` WHERE id=?`, op.ID); err != nil {
 				return err
 			}
 			continue
 		}
-		r := byKey[op.Family+"/"+op.ID]
 		if op.Family == "logical_models" {
 			if _, err := tx.ExecContext(ctx, `UPDATE logical_models SET data=? WHERE id=?`, string(r.Data), op.ID); err != nil {
 				return err

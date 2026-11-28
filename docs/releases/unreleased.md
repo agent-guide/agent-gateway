@@ -14,8 +14,8 @@
   the built-in `codex` or `opencode` configuration, or register a third-party
   launcher in SQLite through the offline tool. Both gateway hosts load the
   registry from ConfigStore. Update source bundles to use the new Agent fields
-  and use [explicit SQLite repairs](../guides/architecture-config-recovery.md#repair-acp-launcher-references)
-  for stored legacy definitions.
+  and use [offline repair](../guides/architecture-config-recovery.md#repair-acp-launcher-references)
+  for stored legacy definitions. Export converts legacy built-in adapter settings.
   Explicit model selection now uses the model option advertised by the Agent.
 
 - ACP session reads cancel permission requests. Prompt and transcript buffer
@@ -28,3 +28,8 @@
   ACP session manager and config. ACP Admin metrics use `launcher_id` for
   filters, grouping, and event fields. Historical events retain their launcher
   IDs.
+
+- The offline SQLite recovery tool can export a validated repair batch
+  with `--export-repairs`. Review the generated operations before applying
+  them in a stopped-service repair with an unused `--backup` path. The
+  `--service-stopped` flag has been removed.
