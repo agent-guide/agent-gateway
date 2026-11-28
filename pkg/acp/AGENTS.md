@@ -15,13 +15,15 @@ status belong in `docs/architecture/acp-architecture.md`.
 - `pkg/acp/launcher` owns bundled per-agent launch presets and the persisted
   launcher record format. Launchers supply a trusted executable, arguments and
   optional cwd flag. `pkg/acp/session` applies the launcher to execution config.
-  Both gateway hosts load the `acp_launchers` ConfigStore at startup and validate
-  launcher references before Agent publication. Deployment operators manage
-  the registry offline. Repair export converts legacy built-in Agent settings.
-  Legacy custom executables and reserved-name overrides require explicit repair.
-  Agent-owned settings supply the default cwd, environment and session options.
-  The launcher supplies the optional adapter flag name. The effective cwd
-  is used for the subprocess and ACP session creation or loading.
+  Both hosts use the `acp_launchers` SQLite ConfigStore for custom definitions.
+  The launcher Admin API sets one definition per ID. `codex` and `opencode` are
+  reserved. Agent publication validates launcher references. Offline export maps
+  legacy built-in adapter settings to the equivalent Agent fields. Custom
+  executables and reserved-name overrides require explicit repair. Agent-owned
+  settings supply extra arguments, the default cwd, environment and session
+  options. Process startup appends the launcher-defined flag name and effective
+  cwd when configured. The effective cwd is used for the subprocess and ACP
+  session creation or loading regardless of whether a flag is configured.
   Supply `agent_id` separately as the runtime owner key and keep Agent
   control-plane dependencies out of `pkg/acp`.
 - Pooled instances record the config content fingerprint they were created
@@ -32,6 +34,7 @@ status belong in `docs/architecture/acp-architecture.md`.
   and are reaped by the janitor once idle. The manager also records the current
   accepted owner fingerprint and rechecks it before inserting a newly created
   process, so a pre-retirement request cannot repopulate the pool afterward.
+  Shutdown also rejects late launcher publications and process insertions.
   Never bypass the fingerprint check when adding pool creation, reuse, or
   adoption paths.
 

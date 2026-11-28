@@ -28,3 +28,8 @@ Model APIs use `/admin/llm/models/provider` for concrete compound identities and
 references only. Keep graph validation and deletion protection in composed managers,
 including disabled references. ProviderModel and LogicalModel PUT identities must
 match the path; no managed-model endpoint aliases remain.
+
+`GET /admin/acp/launchers` lists all registered launchers in ID order with
+`is_custom`. Bundle export uses the custom entries.
+`POST /admin/acp/launchers` sets one custom definition by ID for Bundle apply.
+Gateway owns validation, the store transaction, and runtime publication.

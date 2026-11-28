@@ -60,11 +60,13 @@ merge them or extend the Agent policy to other runtimes in this refactoring.
   definition materialized by the in-process ADK host). LLM and MCP are
   `resources`, not runtime types. `policy` is runtime-agnostic; ACP operational
   config stays under `Agent.runtime.acp`. The Agent projects common settings
-  and the resolved deployment launcher into `session.Config`. `runtime.acp.cwd`
+  and the resolved deployment launcher into `session.Config`. Optional
+  `runtime.acp.args` are appended to the launcher arguments. `runtime.acp.cwd`
   sets the Agent's default working directory. The adapter's optional cwd flag
-  name comes from the launcher. Optional `runtime.acp.args` are appended to
-  the launcher arguments. Manager writes,
-  stored loading and recovery validate the launcher reference before publication.
+  name comes from the launcher. Manager writes,
+  stored loading and recovery validate the arguments and launcher reference
+  before publication. Launcher writes share `WithDefinitionSnapshot` with
+  Agent mutations and publish ACP state from the locked definition snapshot.
   HTTP execution is governed by
   `docs/design/http-agent-runtime.md`: A2A Protocol 1.0 JSON-RPC is the first
   southbound dialect; `HTTPRuntime` uses `card_url` plus required `protocol`

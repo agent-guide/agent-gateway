@@ -18,7 +18,6 @@ import (
 
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
 	"github.com/agent-guide/agent-gateway/internal/statuserr"
-	acplauncher "github.com/agent-guide/agent-gateway/pkg/acp/launcher"
 	acpsession "github.com/agent-guide/agent-gateway/pkg/acp/session"
 	agentpkg "github.com/agent-guide/agent-gateway/pkg/agent"
 	builtinpkg "github.com/agent-guide/agent-gateway/pkg/agent/builtin"
@@ -93,6 +92,7 @@ type AgentGateway struct {
 	connectorManager    *connectorpkg.Manager
 	mcpRuntimeRegistry  *mcptracking.Registry
 	agentManager        *agentpkg.Manager
+	acpLaunchers        *acpLauncherRegistry
 	backends            *runtimebackend.Set
 	runtimeRegistry     *agentexecution.Registry
 	runRegistry         *agentexecution.RunRegistry
@@ -209,12 +209,13 @@ func (g *AgentGateway) Bootstrap(ctx context.Context, opts BootstrapOptions) err
 		Builtin:      builtinpkg.Config{Models: routedChatModelResolver{gateway: g}, Tools: g.connectorManager, Observer: g.usageObserver},
 		Registry:     g.runtimeRegistry,
 		Controls:     runtimebackend.RuntimeControls{Runs: g.runRegistry, Permissions: g.permissionBroker, Logger: opts.Logger},
-		ACPLaunchers: launchers, ACPRuntime: opts.ACPRuntime, HTTPBackend: opts.HTTPBackend,
+		ACPLaunchers: launchers.byName, ACPRuntime: opts.ACPRuntime, HTTPBackend: opts.HTTPBackend,
 	})
 	if err != nil {
 		return err
 	}
 	g.backends = backends
+	g.acpLaunchers = launchers
 	if g.agentRouteResolver != nil {
 		g.agentRouteResolver.SetA2AProxyLookup(backends.HTTP)
 	}
@@ -280,6 +281,7 @@ func (g *AgentGateway) CloseContext(ctx context.Context) (result error) {
 	result = errors.Join(result, g.backends.CloseContext(shutdown))
 	g.backends = nil
 	g.agentManager = nil
+	g.acpLaunchers = nil
 	g.runtimeRegistry = agentexecution.NewRegistry()
 	g.runRegistry = agentexecution.NewRunRegistry()
 	g.permissionBroker = agentexecution.NewPermissionBroker()
@@ -624,44 +626,7 @@ func (g *AgentGateway) configureConnectorManager(ctx context.Context, opts Boots
 	return g.connectorManager.Refresh(ctx)
 }
 
-func loadACPLaunchers(ctx context.Context, backend configstore.ConfigStoreBackend) (acplauncher.Launchers, error) {
-	launchers := acplauncher.DefaultLaunchers()
-	if backend == nil {
-		return launchers, nil
-	}
-	store, err := backend.Get(schema.StoreACPLaunchers)
-	if errors.Is(err, configstore.ErrUnknownStoreName) {
-		return launchers, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if store == nil {
-		return launchers, nil
-	}
-	records, err := store.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	seen := make(map[string]bool, len(records))
-	for _, record := range records {
-		definition, ok := record.(acplauncher.Definition)
-		if !ok {
-			return nil, fmt.Errorf("unexpected launcher record type %T", record)
-		}
-		if err := definition.ValidateCustom(); err != nil {
-			return nil, fmt.Errorf("ACP launcher %q: %w; use scripts/repair-architecture-config", definition.ID, err)
-		}
-		if seen[definition.ID] {
-			return nil, fmt.Errorf("duplicate stored ACP launcher %q", definition.ID)
-		}
-		seen[definition.ID] = true
-		launchers[definition.ID] = definition.Launcher
-	}
-	return launchers, nil
-}
-
-func (g *AgentGateway) configureAgentManager(ctx context.Context, configStoreBackend configstore.ConfigStoreBackend, launchers acplauncher.Launchers) error {
+func (g *AgentGateway) configureAgentManager(ctx context.Context, configStoreBackend configstore.ConfigStoreBackend, launchers *acpLauncherRegistry) error {
 	if g.agentManager != nil {
 		return nil
 	}
@@ -679,7 +644,8 @@ func (g *AgentGateway) configureAgentManager(ctx context.Context, configStoreBac
 		if runtime.Type != agentpkg.RuntimeTypeACP || runtime.ACP == nil {
 			return nil
 		}
-		_, err := runtime.ACP.HostConfig(launchers)
+		// Validation and launcher updates share the Agent mutation lock.
+		_, err := runtime.ACP.HostConfig(launchers.byName)
 		return err
 	})
 	if err := manager.Refresh(ctx); err != nil {

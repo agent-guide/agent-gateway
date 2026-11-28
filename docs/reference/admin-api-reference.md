@@ -341,6 +341,18 @@ protocol's `group_by` dimensions and filter keys (LLM:
 `route_id`/`service_id`/`virtual_key_id`/`method`/`tool_name`/`result_status`;
 ACP: `route_id`/`route_protocol`/`virtual_key_id`/`agent_type`/`operation`).
 
+### ACP launcher configuration
+
+- `GET /admin/acp/launchers` returns all registered launchers in `items`,
+  sorted by `id`. Each item has `id`, `command`, optional `args`, optional
+  `cwd_flag`, and a boolean `is_custom`. The built-in `codex` and `opencode`
+  have `is_custom: false`; deployment-defined launchers have `is_custom: true`.
+- `POST /admin/acp/launchers` accepts one definition with `id`, `command`,
+  optional `args`, and optional `cwd_flag`. It returns an `action` of
+  `create`, `update`, or `skip`. The IDs `codex` and `opencode` are reserved.
+
+Both endpoints inherit the Admin mount's authentication. Launcher definitions
+select the process the gateway will start for referencing Agents.
 For ACP events, `route_protocol=at` selects new Agent Turn Protocol events,
 `route_protocol=agent` selects historical turn events recorded under the old
 value, and `route_protocol=admin` selects audit spans from `/admin/acp`.

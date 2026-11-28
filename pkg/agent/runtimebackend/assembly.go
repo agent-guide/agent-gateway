@@ -33,6 +33,7 @@ type Set struct {
 	ACP     *acpsession.Manager
 	HTTP    *HTTPRuntimeManager
 	Builtin *builtinhost.Host
+	acp     *ACPBackend
 	once    sync.Once
 	err     error
 }
@@ -55,6 +56,7 @@ func Assemble(ctx context.Context, opts AssemblyOptions) (_ *Set, result error) 
 	}
 	var builtinBackend *BuiltinBackend
 	acp := NewACPBackend(server, opts.Controls)
+	set.acp = acp
 	if opts.ACPLaunchers != nil {
 		acp.launchers = opts.ACPLaunchers
 	}
@@ -135,6 +137,11 @@ func Assemble(ctx context.Context, opts AssemblyOptions) (_ *Set, result error) 
 		}
 	}
 	return set, nil
+}
+
+// PrepareACPLaunchers prepares an ACP-only update under the Agent mutation lock.
+func (s *Set) PrepareACPLaunchers(ctx context.Context, agents []agentpkg.Agent, launchers acplauncher.Launchers) agentpkg.DefinitionCommit {
+	return s.acp.prepareRuntimeConfigs(ctx, agents, launchers)
 }
 
 // CloseContext is called after shared run/permission controls stop admission.

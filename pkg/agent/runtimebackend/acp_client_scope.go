@@ -22,6 +22,10 @@ func acpClientThread(scope, thread string) string {
 const acpSessionOwnerCap = 1024
 
 type acpScopeKey struct{ agent, id string }
+type acpSessionKey struct {
+	agent, id  string
+	generation uint64
+}
 type acpSessionOwner struct {
 	scope  string
 	access uint64
@@ -33,26 +37,25 @@ type acpSessionOwner struct {
 // expiry policy; it does not replace native session listing/pagination.
 type acpClientScopes struct {
 	mu          sync.Mutex
-	sessions    map[acpScopeKey]acpSessionOwner
+	sessions    map[acpSessionKey]acpSessionOwner
 	permissions map[acpScopeKey]string
 	sequence    uint64
 }
 
-func (s *acpClientScopes) rememberSession(agent, id, scope string) error {
-	if scope == "" || id == "" {
+func (s *acpClientScopes) rememberSession(key acpSessionKey, scope string) error {
+	if scope == "" || key.id == "" {
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.sessions == nil {
-		s.sessions = make(map[acpScopeKey]acpSessionOwner)
+		s.sessions = make(map[acpSessionKey]acpSessionOwner)
 	}
-	key := acpScopeKey{agent, id}
 	if old, ok := s.sessions[key]; ok && old.scope != scope {
 		return agentexecution.NewError(agentexecution.ErrorSessionNotFound, "session is not available to this client")
 	}
 	if _, exists := s.sessions[key]; !exists && len(s.sessions) >= acpSessionOwnerCap {
-		var oldest acpScopeKey
+		var oldest acpSessionKey
 		var access uint64
 		first := true
 		for candidate, entry := range s.sessions {
@@ -66,13 +69,12 @@ func (s *acpClientScopes) rememberSession(agent, id, scope string) error {
 	s.sessions[key] = acpSessionOwner{scope, s.sequence}
 	return nil
 }
-func (s *acpClientScopes) ownsSession(agent, id, scope string) bool {
+func (s *acpClientScopes) ownsSession(key acpSessionKey, scope string) bool {
 	if scope == "" {
 		return true
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := acpScopeKey{agent, id}
 	entry, ok := s.sessions[key]
 	if !ok || entry.scope != scope {
 		return false
@@ -82,6 +84,17 @@ func (s *acpClientScopes) ownsSession(agent, id, scope string) bool {
 	s.sessions[key] = entry
 	return true
 }
+
+func (s *acpClientScopes) pruneSessions(configs map[string]acpAgentConfig) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key := range s.sessions {
+		if configs[key.agent].generation != key.generation {
+			delete(s.sessions, key)
+		}
+	}
+}
+
 func (s *acpClientScopes) bindPermission(agent, id, scope string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

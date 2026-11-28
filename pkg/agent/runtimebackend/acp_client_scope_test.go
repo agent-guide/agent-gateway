@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
+	"github.com/agent-guide/agent-gateway/pkg/acp/launcher"
 	acpsession "github.com/agent-guide/agent-gateway/pkg/acp/session"
 	agentpkg "github.com/agent-guide/agent-gateway/pkg/agent"
 	agentexecution "github.com/agent-guide/agent-gateway/pkg/agent/execution"
@@ -100,8 +101,29 @@ func TestACPClientScopesGuardNativeSessionsAndPermissions(t *testing.T) {
 	if native.decisions != 3 {
 		t.Fatalf("decisions = %d", native.decisions)
 	}
-	a.Runtime.ACP.CWD = "/other"
+	launchers := launcher.DefaultLaunchers()
+	launchers["opencode"] = launcher.Launcher{Command: "opencode-next", Args: []string{"acp"}}
+	if cleanup := backend.prepareRuntimeConfigs(t.Context(), []agentpkg.Agent{a}, launchers)(); cleanup != nil {
+		cleanup(t.Context())
+	}
 	if err := turn(one, sessions[0], 6); !errors.Is(err, agentexecution.ErrSessionNotFound) {
+		t.Fatalf("launcher update accepted an old session: %v", err)
+	}
+	if err := turn(one, "", 7); err != nil {
+		t.Fatalf("new session after launcher update: %v", err)
+	}
+	backend.RefreshRuntimeConfigs(t.Context(), []agentpkg.Agent{a})
+	if err := turn(one, sessions[3], 8); err != nil {
+		t.Fatalf("unchanged launcher lost an owned session: %v", err)
+	}
+	if cleanup := backend.prepareRuntimeConfigs(t.Context(), []agentpkg.Agent{a}, launcher.DefaultLaunchers())(); cleanup != nil {
+		cleanup(t.Context())
+	}
+	if err := turn(one, sessions[0], 9); !errors.Is(err, agentexecution.ErrSessionNotFound) {
+		t.Fatalf("restoring launcher settings revived a retired session: %v", err)
+	}
+	a.Runtime.ACP.CWD = "/other"
+	if err := turn(one, sessions[0], 10); !errors.Is(err, agentexecution.ErrSessionNotFound) {
 		t.Fatalf("changed runtime accepted old session: %v", err)
 	}
 }
@@ -135,14 +157,14 @@ func TestACPScopedSessionListingRetainsPaginationAndMetadata(t *testing.T) {
 func TestACPSessionOwnershipEvictionDoesNotGrantForeignAccess(t *testing.T) {
 	scopes := acpClientScopes{}
 	for i := 0; i <= acpSessionOwnerCap; i++ {
-		if err := scopes.rememberSession("agent", fmt.Sprint(i), "owner"); err != nil {
+		if err := scopes.rememberSession(acpSessionKey{"agent", fmt.Sprint(i), 1}, "owner"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if scopes.ownsSession("agent", "0", "owner") || scopes.ownsSession("agent", "0", "foreign") {
+	if scopes.ownsSession(acpSessionKey{"agent", "0", 1}, "owner") || scopes.ownsSession(acpSessionKey{"agent", "0", 1}, "foreign") {
 		t.Fatal("evicted ownership became authority")
 	}
-	if !scopes.ownsSession("agent", fmt.Sprint(acpSessionOwnerCap), "owner") {
+	if !scopes.ownsSession(acpSessionKey{"agent", fmt.Sprint(acpSessionOwnerCap), 1}, "owner") {
 		t.Fatal("lost current owner")
 	}
 	if len(scopes.sessions) > acpSessionOwnerCap {
