@@ -14,7 +14,7 @@ import (
 )
 
 func TestExtractLogicalModelsOfflineAndRestart(t *testing.T) {
-	for _, scenario := range []string{"unknown-field", "missing-enabled", "rollback"} {
+	for _, scenario := range []string{"unknown-field", "missing-enabled", "missing-provider-model", "rollback"} {
 		t.Run(scenario, func(t *testing.T) {
 			failReadback := scenario == "rollback"
 			ctx := context.Background()
@@ -27,6 +27,9 @@ func TestExtractLogicalModelsOfflineAndRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, name := range []string{"a", "b"} {
+				if name == "a" && scenario == "missing-provider-model" {
+					continue
+				}
 				data, _ := json.Marshal(modelcatalog.ProviderModel{ProviderID: "p", UpstreamModel: name, Enabled: true})
 				if name == "a" {
 					data = []byte(`{"provider_id":"p","upstream_model":"a","enabled":true,"unknown":true}`)
@@ -45,7 +48,17 @@ func TestExtractLogicalModelsOfflineAndRestart(t *testing.T) {
 			}
 			ops := repairOperations()
 			ops[0].Action = "extract-models"
-			ops = append(ops, Operation{Family: "provider_models", ID: recordKey([]string{"p", "a"}), Action: "replace", Data: json.RawMessage(`{"provider_id":"p","upstream_model":"a","enabled":true}`)})
+			modelRepair := Operation{Family: "provider_models", ID: recordKey([]string{"p", "a"}), Action: "replace", Data: json.RawMessage(`{"provider_id":"p","upstream_model":"a","enabled":true}`)}
+			if scenario == "missing-provider-model" {
+				modelRepair.Action = "create"
+				var err error
+				ops, err = GenerateSQLiteRepairs(ctx, db, nil, append(ops[1:], modelRepair), false)
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				ops = append(ops, modelRepair)
+			}
 			err := RepairSQLite(ctx, db, path+".bak", nil, ops)
 			if failReadback {
 				if err == nil {

@@ -16,22 +16,24 @@ restoring them together.
    `mcp_services` table prevents normal startup; the conversion must run before
    the new server or CLI opens the store. Inspect the complete database and
    static configuration with `scripts/repair-architecture-config`.
-2. Convert the legacy MCP service layout using `--convert-connectors` and an
-   unused `--backup` path. Use the repair tool's `--help` in the target checkout
-   for version-specific flags. Update source Bundles to
+2. Convert the legacy MCP service layout using `--convert-connectors`,
+   `--service-stopped` and an unused `--backup` path. The preview.1 converter
+   accepts SQLite input only. Update source Bundles to
    `connectors`, nested MCP connection settings and Connector references;
    replace `/admin/mcp/services` integrations with `/admin/connectors`.
    Conversion preserves IDs and stored references. Connector definitions are
    dynamic resources; static definitions are rejected.
 3. Rename Bundle `managedModels` to `providerModels`, define independent
    `logicalModels`, and expose explicit references in LLM `model_targets`.
-   For persisted inline logical targets, prepare `extract-models` operations.
+   Prepare explicit `extract-models` operations for persisted inline logical
+   targets.
    For Provider-only targets, use `convert-target` with an explicit
    `data.models` allowlist. ProviderModel routes use one Provider and real
    upstream model names; aliases and cross-provider selection require
    LogicalModels. Apply repairs with all applicable static configuration.
-   If legacy layout conversion also reports model hazards, include their
-   repairs in the conversion batch as described in the recovery guide.
+   A database that needs both Connector layout conversion and model repairs
+   requires a newer target version with support for combined repairs. Follow
+   that version's release notes and recovery guide.
 4. Inspect again until the tool reports an empty array with exit code zero.
    Update Caddyfile/static inputs, automation and Bundle sources to match.
    Start the target version and check all three manifests for
@@ -85,8 +87,7 @@ The historical `cliauth_credentials` table is unchanged.
 3. Follow the [offline recovery guide](architecture-config-recovery.md) to
    prepare explicit conversions, budget removals and route replacements or
    deletions. Stop all services using the files before applying repairs and
-   supply an unused backup path. Use the repair tool's `--help` in the v0.7.3
-   checkout for its required flags. Conflicting Provider targets
+   supply `--service-stopped` and an unused `--backup` path. Conflicting Provider targets
    require an explicit choice. Database and static-file repairs are separate
    operations, so validate the complete prospective configuration together.
 4. Repeat inspection until it reports an empty array with exit code zero.

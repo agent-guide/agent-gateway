@@ -17,7 +17,8 @@ status belong in `docs/architecture/acp-architecture.md`.
   optional cwd flag. `pkg/acp/session` applies the launcher to execution config.
   Both gateway hosts load the `acp_launchers` ConfigStore at startup and validate
   launcher references before Agent publication. Deployment operators manage
-  the registry offline.
+  the registry offline. Repair export converts legacy built-in Agent settings.
+  Legacy custom executables and reserved-name overrides require explicit repair.
   Agent-owned settings supply the default cwd, environment and session options.
   The launcher supplies the optional adapter flag name. The effective cwd
   is used for the subprocess and ACP session creation or loading.

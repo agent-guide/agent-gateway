@@ -65,11 +65,11 @@ Releases use `vX.Y.Z-preview.N` or stable `vX.Y.Z` tags with matching
 prereleases and never advance GitHub/container `latest`. See
 `docs/development/README.md` for candidate preparation.
 
-Offline configuration inspection and explicit transactional repairs use
-`scripts/repair-architecture-config`; see
+Offline configuration inspection, repair batch export, and transactional repairs use
+`scripts/repair-architecture-config`. See
 `docs/guides/architecture-config-recovery.md`. Recovery reads raw records without
-normal startup decoding. Keep its checks aligned with route and Agent contracts;
-strict validation changes must retain a tested offline recovery path.
+normal startup decoding. Keep its checks aligned with route and Agent contracts.
+Strict validation changes must retain a tested offline recovery path.
 
 ```bash
 # Build the main gateway binary, standalone daemon, and management CLI

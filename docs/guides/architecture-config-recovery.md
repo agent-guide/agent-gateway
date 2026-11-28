@@ -5,7 +5,9 @@ toolchain to inspect an existing SQLite configuration database and the static
 configuration that will be loaded with it. It does not start the gateway, call
 Admin, perform Agent Card requests, or run schema migrations. Inspection opens
 SQLite read-only and reports resource IDs, fields, and repair actions as JSON.
-An empty array and exit code zero indicate a successful recheck.
+An existing legacy `mcp_services` table requires conversion even when empty.
+An empty array and exit code zero indicate a successful recheck. Use absolute
+paths when invoking the script from another directory.
 
 ```sh
 scripts/repair-architecture-config --db /absolute/path/gateway.db \
@@ -22,12 +24,11 @@ registered concrete or logical model references, and standalone static bundles c
 `virtualKeys` or `extensions`. Database-backed logical-model
 routes and those persisted resource families remain supported.
 
-Agent `resources` declarations may retain deleted Provider, MCP connector, or
-VirtualKey IDs. HTTP Agent `auth_ref` may likewise retain a revoked credential;
-runtime readiness and execution enforce credential eligibility. These retained
-links do not block offline repair. Agent route dependencies and ingress targets
-must still exist and have the expected kind; builtin definition checks remain
-in force.
+Agent `resources` declarations may retain deleted Provider or VirtualKey IDs.
+HTTP Agent `auth_ref` may retain a revoked credential. Runtime readiness and
+execution enforce credential eligibility. Connector references, Agent route
+dependencies, and ingress targets must still exist and have the expected kind.
+Builtin definition checks remain in force.
 
 For Caddy, adapt the Caddyfile without provisioning the server, then inspect
 the resulting JSON:
@@ -46,18 +47,66 @@ Caddyfile from adapted JSON.
 
 ## Repair ACP launcher references
 
-Edit static Agent definitions in their source configuration. For a stored
-legacy Agent, include an explicit Agent `replace` operation with the intended
-`runtime.acp.launcher` in the repair batch. Choose a registered launcher or add
-an `acp_launchers` `create` operation with the executable, its fixed arguments
-and optional `cwd_flag`. Apply the batch with the normal stopped-service repair
-command and an unused backup path.
+The exporter can convert stored legacy Codex and OpenCode Agents that use the
+built-in executable. It sets `runtime.acp.launcher` and carries legacy Codex
+adapter arguments into `runtime.acp.args`. For legacy Codex Agents, it removes
+the previously unused `default_model` field so Codex continues to select its
+model from its own configuration. To enable gateway model selection, supply an
+explicit Agent replacement with a model supported by the adapter's advertised
+ACP option. Edit static Agent definitions in their source configuration.
 
-Delete any stored row using a reserved name explicitly. Replace or delete its
-affected stored Agents in the same batch and update affected static definitions
-in their source configuration.
+For a legacy Agent that specifies a different executable or options that require
+a deployment decision, include an explicit Agent `replace` operation in the
+repair batch. Choose an existing launcher or include an `acp_launchers`
+`create` operation with the executable, its fixed startup arguments and optional
+`cwd_flag`. Use a custom ID for an adapter you need to preserve.
 
-## Prepare an explicit batch
+The names `codex` and `opencode` are reserved. If a database has a row under
+either name, explicitly delete it and replace or delete each affected stored
+Agent in the same batch. Update any affected static Agent definitions in their
+source configuration before applying the database repair.
+
+## Generate a repair batch from SQLite
+
+Run the exporter against the old database. It opens SQLite read-only, validates
+the prospective configuration in memory, and writes the operations to a new
+file with owner-only permissions.
+
+```sh
+./scripts/repair-architecture-config --db /absolute/path/gateway.db \
+  --export-repairs ./repairs.json
+```
+
+The exporter extracts stored inline logical models, removes unsupported Agent
+budgets, and converts legacy ACP Agents that use built-in adapters. Review the
+generated operations before applying them with `--repair`.
+
+Include the deployment's `--static-config` on export, apply, and recheck when
+applicable. For an old `mcp_services` table, include `--convert-connectors` on
+export and apply. A successful export always creates the specified file. When
+there are no record changes, the file contains `[]`. Applying an empty batch
+performs the read-only recheck. If connector table conversion is the only
+required change, apply the batch with `--convert-connectors` and `--backup`.
+
+Some repairs need a deployment decision. For a legacy Provider-only route,
+specify the allowed upstream models explicitly. Repeat `--allow-model` to expose
+more than one model or to select models for other routes.
+
+```sh
+./scripts/repair-architecture-config --db /absolute/path/gateway.db \
+  --export-repairs ./repairs.json --allow-model chat-prod=gpt-4.1
+```
+
+Escape `=` in a route ID as `\=` and quote the argument in the shell, as in
+`--allow-model 'chat\=prod=gpt-4.1'`. Keep `=` in upstream model names literal.
+
+For other explicit choices, such as which competing route to keep, save the
+chosen operations in `choices.json` using the format below. Rerun export with
+`--repair ./choices.json` to include them in the validated batch. The tool
+reports remaining issues and only writes a file after the full recheck passes.
+Choose an unused output filename.
+
+## Prepare explicit repair operations
 
 Stop every service using the database or static file before repairing it.
 
@@ -67,7 +116,7 @@ unenforced Agent budget:
 
 ```json
 [
-  {"family":"routes","id":"chat","action":"convert-target","data":{"models":[{"name":"chat","upstream_model":"gpt-4.1","capability_overrides":{"streaming":true,"tools":true}}]}},
+  {"family":"routes","id":"chat","action":"convert-target","data":{"models":[{"name":"gpt-4.1","upstream_model":"gpt-4.1","capability_overrides":{"streaming":true,"tools":true}}]}},
   {"family":"routes","id":"duplicate-chat","action":"delete"},
   {"family":"agents","id":"assistant","action":"remove-budget"}
 ]
@@ -75,7 +124,9 @@ unenforced Agent budget:
 
 Supported families are `routes`, `agents`, and database-backed `connectors`,
 `provider_models`, `logical_models`, and `acp_launchers`. ACP launcher operations
-use `create`, `replace`, or `delete`. Resolve Agent references in the same batch.
+use `create` for new definitions, `replace` for existing definitions, and
+`delete` when removing a definition. Resolve its Agent references in the same
+repair batch.
 Use the legacy `mcp_services` family with `--convert-connectors` when repairing
 rows during the stopped-service conversion described below. `replace` supplies
 a complete raw record in `data`, with the same ID. Route replacement uses the persisted
@@ -149,6 +200,12 @@ scripts/repair-architecture-config --db /path/gateway.db --convert-connectors \
   --backup /path/gateway.before-connectors.db
 ```
 
+Include `--static-config` when the gateway loads static configuration. If the
+static input also needs edits, prepare the updated source before running the
+conversion and pass that file as context. Export and apply use it to validate
+references and route conflicts across both sources. Conversion writes only the
+SQLite database.
+
 The conversion validates the prospective configuration, atomically renames the
 physical table to `connectors`, nests MCP connection fields, and rewrites stored
 Agent and MCP-route references and target discriminators. It preserves IDs,
@@ -169,7 +226,8 @@ stored in SQLite `model_configs`, plus a separate `logical_models` table. Curren
 Bundles use `providerModels` and `logicalModels`. Rename the former
 `managedModels` Bundle field explicitly when editing your deployment files.
 
-For each persisted route with inline `model_targets[].candidates`, select:
+The exporter selects persisted routes with inline `model_targets[].candidates`.
+Use the following operation to select one manually.
 
 ```json
 [
@@ -183,18 +241,24 @@ route-scoped LogicalModel ID for each old target, preserves route-visible names,
 ProviderModel bindings, effective strategy and fallback, and replaces the route
 policy with `type: models` references. The operation inserts independent models
 and updates routes in one SQLite transaction, checks the complete graph, and
-reads it back before commit. Missing concrete models or conflicting generated IDs
-require explicit repairs. Inspection reports old inline fields without requiring
-normal startup decoding. After extraction, restart and use Admin/Bundle to manage
-or consolidate shared definitions. There is no automatic runtime migration.
+reads it back before commit. For each missing concrete model, include an explicit
+`create` operation in the same repair batch or in the choices supplied to the
+exporter. Conflicting generated IDs require explicit route repair. Inspection
+reports old inline fields without requiring normal startup decoding. After
+extraction, restart and use Admin or Bundle to manage shared definitions.
 
-To replace a damaged ProviderModel, use family `provider_models` with its compound
-storage ID encoded as a JSON tuple string, for example `"id":"[\"p\",\"m\"]"`.
-The replacement `data` must contain matching `provider_id` and `upstream_model`,
-and an explicit `enabled` boolean. Stored records with omitted or null `enabled`
-are rejected and reported by inspection; replace them with `enabled: true` to
-retain an enabled legacy binding, or explicitly choose `false` to disable it.
-Extraction does not guess the intended value.
+Use family `provider_models` with a compound storage ID encoded as a JSON tuple
+string. Use `create` for a missing model and `replace` for a damaged model.
+Both operations require matching `provider_id` and `upstream_model` and an
+explicit `enabled` boolean in `data`.
+
+```json
+{"family":"provider_models","id":"[\"p\",\"m\"]","action":"create","data":{"provider_id":"p","upstream_model":"m","enabled":true}}
+```
+
+Inspection reports stored records with omitted or null `enabled`. Replace them
+with `enabled: true` to retain an enabled legacy binding, or set it to `false`
+to disable the binding.
 LogicalModel replacement uses family `logical_models` and its ordinary `id`.
 Both replacements participate in the normal backup, graph validation and readback
 transaction; delete is available after releasing all references.
