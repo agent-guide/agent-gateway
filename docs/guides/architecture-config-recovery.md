@@ -6,8 +6,8 @@ configuration that will be loaded with it. It does not start the gateway, call
 Admin, perform Agent Card requests, or run schema migrations. Inspection opens
 SQLite read-only and reports resource IDs, fields, and repair actions as JSON.
 An existing legacy `mcp_services` table requires conversion even when empty.
-An empty array and exit code zero indicate a successful recheck. Use absolute
-paths when invoking the script from another directory.
+An empty array and exit code zero indicate a successful recheck. Relative file
+paths are resolved from the directory where you invoke the script.
 
 ```sh
 scripts/repair-architecture-config --db /absolute/path/gateway.db \
@@ -19,10 +19,9 @@ inspecting a standalone static file. Supply the complete configuration: repairs
 check resource references against the union of both sources, including empty
 families. Route and Agent IDs must be explicit. Use concrete values for fields
 containing environment substitutions when preparing inspection inputs.
-Static input is also checked against startup restrictions: LLM routes must expose
-registered concrete or logical model references, and standalone static bundles cannot contain
-`virtualKeys` or `extensions`. Database-backed logical-model
-routes and those persisted resource families remain supported.
+Static input is also checked against startup restrictions. Standalone startup
+Bundles accept only `providers`, `providerModels`, `logicalModels` and
+`llmRoutes`. LLM routes must expose registered concrete or logical model references.
 
 Agent `resources` declarations may retain deleted Provider or VirtualKey IDs.
 HTTP Agent `auth_ref` may retain a revoked credential. Runtime readiness and
@@ -53,7 +52,8 @@ adapter arguments into `runtime.acp.args`. For legacy Codex Agents, it removes
 the previously unused `default_model` field so Codex continues to select its
 model from its own configuration. To enable gateway model selection, supply an
 explicit Agent replacement with a model supported by the adapter's advertised
-ACP option. Edit static Agent definitions in their source configuration.
+ACP option. Update the Agent definitions in any source Bundles you still use
+for online apply.
 
 For a legacy Agent that specifies a different executable or options that require
 a deployment decision, include an explicit Agent `replace` operation in the
@@ -63,8 +63,10 @@ repair batch. Choose an existing launcher or include an `acp_launchers`
 
 The names `codex` and `opencode` are reserved. If a database has a row under
 either name, explicitly delete it and replace or delete each affected stored
-Agent in the same batch. Update any affected static Agent definitions in their
-source configuration before applying the database repair.
+Agent in the same batch. Update any affected Agent definitions in your source
+Bundles as well. For routine adapter
+registration on a running gateway, use `acpLaunchers` in a
+[GatewayBundle](bundle-yaml.md).
 
 ## Generate a repair batch from SQLite
 

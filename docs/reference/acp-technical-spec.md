@@ -44,18 +44,53 @@ turn stream. Session listing and transcript replay cancel permission requests.
 
 ### Deployment launchers
 
-Select a registered launcher by name. The defaults are `codex` (`codex-acp`) and
-`opencode` (`opencode acp --cwd <cwd>`). Deployment-owned definitions are stored
-in `acp_launchers` in the same SQLite database as the Agents. The built-in names are reserved.
+The gateway reserves `codex` (`codex-acp`) and `opencode`
+(`opencode acp --cwd <cwd>`) for its built-in launchers. Use `acpLaunchers`
+in a GatewayBundle to register a deployment-owned ACP v1 stdio adapter.
+Use `GET /admin/acp/launchers` to discover registered launchers and their
+settings. The `is_custom` field identifies deployment-defined entries.
+A launcher defines `command`, fixed `args`, and the optional `cwd_flag` parameter
+name accepted by the adapter. Set the default directory for each Agent in
+`runtime.acp.cwd`. This example assumes the adapter accepts the `acp` subcommand
+and the `--profile` and `--cwd` options.
 
-Register a custom adapter using an explicit [SQLite repair batch](../guides/architecture-config-recovery.md#repair-acp-launcher-references).
-Its definition contains `command`, fixed `args`, and the optional `cwd_flag`
-parameter name accepted by the adapter. Set the default directory for each
-Agent in `runtime.acp.cwd`. The gateway passes the launcher arguments, the
-Agent's `runtime.acp.args`, and the flag and effective directory when the flag is
-configured. The gateway uses the effective directory as the subprocess working
-directory and sends it in `session/new` and `session/load`. Both hosts load the
-SQLite launcher registry at startup.
+```yaml
+apiVersion: gateway.agw/v1alpha1
+kind: GatewayBundle
+acpLaunchers:
+  - id: coding-agent
+    command: /opt/agents/bin/coding-agent
+    args: [acp]
+    cwd_flag: --cwd
+agents:
+  - id: reviewer
+    name: Reviewer
+    runtime:
+      type: acp
+      acp:
+        launcher: coding-agent
+        args: ["--profile", "review workspace"]
+        cwd: /workspace
+```
+
+Run `agwctl apply -f gateway.yaml` against a running gateway. Apply sets
+launchers before Agents. Each custom ID identifies one SQLite record.
+Reapplying a changed definition replaces it and updates referring Agents'
+effective launch settings. Apply skips identical definitions and rejects
+repeated IDs within one file. `agwctl export` includes custom launchers.
+
+The gateway passes each list entry as a single argument. It passes the shared
+launcher arguments first, the Agent's optional `args` second, and the launcher
+cwd flag and effective working directory last when configured. For the example,
+the argument vector is `["acp", "--profile", "review workspace", "--cwd", "/workspace"]`.
+The executable defines how it handles repeated flags.
+
+Both hosts load the SQLite launcher registry at startup and publish changed
+settings during apply. The gateway resolves
+executables by name using its PATH and resolves explicit relative paths from
+its own working directory. The gateway uses the effective directory as the
+subprocess working directory and sends it in `session/new` and `session/load`,
+including when `cwd_flag` is omitted.
 
 The process must negotiate ACP v1 over stdio using JSON-RPC 2.0.
 Session listing and loading require the advertised capabilities. The agent

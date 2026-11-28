@@ -70,12 +70,19 @@ func (b *ACPBackend) PrepareRuntimeConfigs(ctx context.Context, agents []agentpk
 	if b == nil {
 		return nil
 	}
+	b.configMu.RLock()
+	launchers := b.launchers
+	b.configMu.RUnlock()
+	return b.prepareRuntimeConfigs(ctx, agents, launchers)
+}
+
+func (b *ACPBackend) prepareRuntimeConfigs(ctx context.Context, agents []agentpkg.Agent, launchers acplauncher.Launchers) agentpkg.DefinitionCommit {
 	next := make(map[string]acpAgentConfig, len(agents))
 	for _, a := range agents {
 		if a.Runtime.Type != agentpkg.RuntimeTypeACP || a.Runtime.ACP == nil {
 			continue
 		}
-		runtimeCfg, err := a.Runtime.ACP.HostConfig(b.launchers)
+		runtimeCfg, err := a.Runtime.ACP.HostConfig(launchers)
 		disabled := a.Disabled
 		var fingerprint string
 		if err == nil {
@@ -105,30 +112,41 @@ func (b *ACPBackend) PrepareRuntimeConfigs(ctx context.Context, agents []agentpk
 				retireCleanups = append(retireCleanups, func() { retirer.RetireOwner(agentID, keep) })
 			}
 		}
-		// Establish accepted fingerprints before publishing the new Agent
-		// generation. Disabled or invalid configs accept no fingerprint.
+		var permissionCleanups []func(context.Context) int
+		var cancelAgents []string
+		claimPermissions := func(agentID string) {
+			if b.permissions != nil {
+				permissionCleanups = append(permissionCleanups, b.permissions.ClaimAgent(agentID))
+			}
+		}
+		// Establish accepted fingerprints before publishing new configs.
 		for agentID, entry := range next {
+			old, exists := prev[agentID]
+			if exists && old.fingerprint == entry.fingerprint &&
+				old.disabled == entry.disabled && old.configError == entry.configError {
+				continue
+			}
 			keep := entry.fingerprint
 			if entry.disabled || entry.configError != "" {
 				keep = ""
 			}
 			retire(agentID, keep)
-		}
-		var permissionCleanups []func(context.Context) int
-		var cancelAgents []string
-		for agentID, prevEntry := range prev {
-			nextEntry, exists := next[agentID]
-			changed := !exists || nextEntry.fingerprint != prevEntry.fingerprint || nextEntry.disabled != prevEntry.disabled || nextEntry.configError != prevEntry.configError
-			if !exists {
-				retire(agentID, "")
-			}
-			if changed && b.permissions != nil {
-				permissionCleanups = append(permissionCleanups, b.permissions.ClaimAgent(agentID))
-			}
-			if !exists || (changed && (nextEntry.disabled || nextEntry.configError != "")) {
-				cancelAgents = append(cancelAgents, agentID)
+			if exists {
+				claimPermissions(agentID)
+				if keep == "" {
+					cancelAgents = append(cancelAgents, agentID)
+				}
 			}
 		}
+		for agentID := range prev {
+			if _, exists := next[agentID]; exists {
+				continue
+			}
+			retire(agentID, "")
+			claimPermissions(agentID)
+			cancelAgents = append(cancelAgents, agentID)
+		}
+		b.launchers = launchers
 		b.configs = next
 		b.configMu.Unlock()
 
@@ -341,7 +359,7 @@ func (b *ACPBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req agente
 		return agentexecution.NewError(agentexecution.ErrorAgentDisabled, "acp runtime is disabled")
 	}
 	scope := agentClientScope(ctx, a)
-	if req.SessionID != "" && !b.clientScopes.ownsSession(a.ID, req.SessionID, scope) {
+	if req.SessionID != "" && !b.clientScopes.ownsSession(acpSessionKey{a.ID, req.SessionID, entry.fingerprint}, scope) {
 		return agentexecution.NewError(agentexecution.ErrorSessionNotFound, "session is not available to this client")
 	}
 	opts.ThreadID = acpClientThread(scope, opts.ThreadID)
@@ -404,7 +422,7 @@ func (b *ACPBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req agente
 	}
 	err = b.runtime.ServeConfiguredTurn(ctx, a.ID, runtimeCfg, nativeReq, func(ev acpsession.TurnEvent) error {
 		registeredPermission := false
-		if err := b.clientScopes.rememberSession(a.ID, ev.SessionID, scope); err != nil {
+		if err := b.clientScopes.rememberSession(acpSessionKey{a.ID, ev.SessionID, entry.fingerprint}, scope); err != nil {
 			return err
 		}
 		if ev.SessionID != "" && b.runs != nil {
@@ -428,10 +446,9 @@ func (b *ACPBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req agente
 				if tokenErr != nil {
 					return agentexecution.WrapError(agentexecution.ErrorTurnFailed, "generate permission continuation token", tokenErr)
 				}
-				b.storeACPContinuation(token, acpPermissionContinuation{runtime: resolver, requestID: ev.RequestID})
-				_, regErr := b.permissions.Register(agentexecution.PendingPermission{RequestID: ev.RequestID, AgentID: a.ID, RuntimeType: a.Runtime.Type, RunID: req.RunID, SessionID: ev.SessionID, ExpiresAt: ev.PermissionExpiresAt, Actions: acpPermissionActions(ev.Data), Options: acpPermissionOptions(ev.Data), ResumeMode: agentexecution.PermissionResumeActiveStream}, token, b)
+				record := agentexecution.PendingPermission{RequestID: ev.RequestID, AgentID: a.ID, RuntimeType: a.Runtime.Type, RunID: req.RunID, SessionID: ev.SessionID, ExpiresAt: ev.PermissionExpiresAt, Actions: acpPermissionActions(ev.Data), Options: acpPermissionOptions(ev.Data), ResumeMode: agentexecution.PermissionResumeActiveStream}
+				regErr := b.registerACPContinuation(entry.fingerprint, record, token, acpPermissionContinuation{runtime: resolver, requestID: ev.RequestID})
 				if regErr != nil {
-					b.acpContinuation(token, true)
 					return regErr
 				}
 				registeredPermission = true
@@ -454,6 +471,21 @@ func (b *ACPBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req agente
 		terminalState = agentexecution.RunStateFailed
 	}
 	return mapACPError(err)
+}
+
+func (b *ACPBackend) registerACPContinuation(fingerprint string, permission agentexecution.PendingPermission, token string, continuation acpPermissionContinuation) error {
+	b.configMu.RLock()
+	defer b.configMu.RUnlock()
+	entry := b.configs[permission.AgentID]
+	if entry.disabled || entry.fingerprint != fingerprint {
+		return agentexecution.NewError(agentexecution.ErrorBackendUnavailable, "ACP runtime configuration changed")
+	}
+	b.storeACPContinuation(token, continuation)
+	_, err := b.permissions.Register(permission, token, b)
+	if err != nil {
+		b.acpContinuation(token, true)
+	}
+	return err
 }
 
 func (b *ACPBackend) CancelRun(ctx context.Context, a agentpkg.Agent, req agentexecution.CancelRequest) (agentexecution.CancelResult, error) {
@@ -484,17 +516,18 @@ func (b *ACPBackend) ListSessions(ctx context.Context, a agentpkg.Agent, req age
 	if !ok {
 		return agentexecution.ListSessionsResponse{}, agentexecution.NewError(agentexecution.ErrorCapabilityNotSupported, "session listing is not supported")
 	}
-	cfg, err := b.runtimeConfig(ctx, a)
+	entry, err := b.readyConfig(a.ID)
 	if err != nil {
 		return agentexecution.ListSessionsResponse{}, err
 	}
-	resp, err := provider.ListConfiguredSessions(ctx, a.ID, cfg, acpsession.ListSessionsRequest{CWD: req.CWD, Cursor: req.Cursor})
+	resp, err := provider.ListConfiguredSessions(ctx, a.ID, entry.config, acpsession.ListSessionsRequest{CWD: req.CWD, Cursor: req.Cursor})
 	if err != nil {
 		return agentexecution.ListSessionsResponse{}, mapACPError(err)
 	}
 	out := agentexecution.ListSessionsResponse{NextCursor: resp.NextCursor, Sessions: make([]agentexecution.Session, 0, len(resp.Sessions))}
+	scope := agentClientScope(ctx, a)
 	for _, s := range resp.Sessions {
-		if !b.clientScopes.ownsSession(a.ID, s.SessionID, agentClientScope(ctx, a)) {
+		if !b.clientScopes.ownsSession(acpSessionKey{a.ID, s.SessionID, entry.fingerprint}, scope) {
 			continue
 		}
 		out.Sessions = append(out.Sessions, agentexecution.Session{SessionID: s.SessionID, Title: s.Title, UpdatedAt: s.UpdatedAt, Details: s.Meta})
@@ -503,7 +536,11 @@ func (b *ACPBackend) ListSessions(ctx context.Context, a agentpkg.Agent, req age
 }
 
 func (b *ACPBackend) LoadTranscript(ctx context.Context, a agentpkg.Agent, req agentexecution.TranscriptRequest) (agentexecution.TranscriptResponse, error) {
-	if !b.clientScopes.ownsSession(a.ID, req.SessionID, agentClientScope(ctx, a)) {
+	entry, err := b.readyConfig(a.ID)
+	if err != nil {
+		return agentexecution.TranscriptResponse{}, err
+	}
+	if !b.clientScopes.ownsSession(acpSessionKey{a.ID, req.SessionID, entry.fingerprint}, agentClientScope(ctx, a)) {
 		return agentexecution.TranscriptResponse{}, agentexecution.NewError(agentexecution.ErrorSessionNotFound, "session is not available to this client")
 	}
 
@@ -513,11 +550,7 @@ func (b *ACPBackend) LoadTranscript(ctx context.Context, a agentpkg.Agent, req a
 	if !ok {
 		return agentexecution.TranscriptResponse{}, agentexecution.NewError(agentexecution.ErrorCapabilityNotSupported, "transcript loading is not supported")
 	}
-	cfg, err := b.runtimeConfig(ctx, a)
-	if err != nil {
-		return agentexecution.TranscriptResponse{}, err
-	}
-	resp, err := provider.LoadConfiguredTranscript(ctx, a.ID, cfg, acpsession.TranscriptRequest{SessionID: req.SessionID, CWD: req.CWD})
+	resp, err := provider.LoadConfiguredTranscript(ctx, a.ID, entry.config, acpsession.TranscriptRequest{SessionID: req.SessionID, CWD: req.CWD})
 	if err != nil {
 		return agentexecution.TranscriptResponse{}, mapACPError(err)
 	}
@@ -613,15 +646,15 @@ func (b *ACPBackend) Health(_ context.Context, a agentpkg.Agent) (agentexecution
 	return agentexecution.Health{Healthy: healthy, State: state, CheckedAt: time.Now().UTC()}, err
 }
 
-func (b *ACPBackend) runtimeConfig(_ context.Context, a agentpkg.Agent) (acpsession.Config, error) {
-	entry, err := b.agentRuntimeConfig(a.ID)
+func (b *ACPBackend) readyConfig(agentID string) (acpAgentConfig, error) {
+	entry, err := b.agentRuntimeConfig(agentID)
 	if err != nil {
-		return acpsession.Config{}, err
+		return acpAgentConfig{}, err
 	}
 	if entry.disabled {
-		return acpsession.Config{}, agentexecution.NewError(agentexecution.ErrorAgentDisabled, "acp runtime is disabled")
+		return acpAgentConfig{}, agentexecution.NewError(agentexecution.ErrorAgentDisabled, "acp runtime is disabled")
 	}
-	return entry.config, nil
+	return entry, nil
 }
 
 // BuiltinBackend is the permanent Agent runtime adapter over the in-process

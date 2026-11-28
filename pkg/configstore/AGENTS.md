@@ -23,7 +23,7 @@ Current store names:
 - `routes`
 - `connectors`
 - `agents`
-- `acp_launchers` — deployment-managed command registry loaded at startup
+- `acp_launchers` — custom ACP adapter registry loaded at startup and updated by online Bundle apply
 - `virtual_keys`
 - `provider_models` — concrete models, persisted in `model_configs`
 - `logical_models` — independent candidate selection definitions

@@ -112,6 +112,11 @@ export AGW_ADMIN_BASIC_AUTH=admin:your-password
 allow option automatically; `interactive` emits a permission event for an
 explicit client or operator decision.
 
+To reuse a launcher across Agents with different startup options, set
+`runtime.acp.args` on each Agent that needs additional arguments. The gateway
+appends these entries to the shared launcher arguments. See the
+[ACP launcher configuration](../reference/acp-technical-spec.md#deployment-launchers).
+
 ## 3. Send A Turn
 
 ```bash

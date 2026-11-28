@@ -813,10 +813,24 @@ func TestACPRefreshTracksEffectiveLaunchSettings(t *testing.T) {
 		t.Fatalf("updated launcher arguments = %v, retirements = %v, err = %v", updated.config.Args, native.retirements, err)
 	}
 
+	cfg.Args = []string{"--setting", "two words", ""}
+	backend.RefreshRuntimeConfigs(t.Context(), []agent.Agent{a})
+	custom, err := backend.agentRuntimeConfig(a.ID)
+	want := []string{"--profile", "work", "--setting", "two words", ""}
+	if err != nil || !slices.Equal(custom.config.Args, want) || custom.fingerprint == updated.fingerprint ||
+		len(native.retirements) != 3 || native.retirements[2] != a.ID+"|"+custom.fingerprint {
+		t.Fatalf("custom arguments = %v, retirements = %v, err = %v", custom.config.Args, native.retirements, err)
+	}
+	cfg.Args[1] = "changed"
+	base := backend.launchers["codex"]
+	if custom.config.Args[3] != "two words" || !slices.Equal(base.Args, []string{"--profile", "work"}) {
+		t.Fatalf("custom arguments = %v, shared arguments = %v", custom.config.Args, base.Args)
+	}
+
 	cfg.Launcher = "unknown"
 	backend.RefreshRuntimeConfigs(t.Context(), []agent.Agent{a})
 	if _, err := backend.agentRuntimeConfig(a.ID); !errors.Is(err, agentexecution.ErrBackendUnavailable) ||
-		len(native.retirements) != 3 || native.retirements[2] != a.ID+"|" {
+		len(native.retirements) != 4 || native.retirements[3] != a.ID+"|" {
 		t.Fatalf("unknown launcher retained an accepted fingerprint: %v, err = %v", native.retirements, err)
 	}
 }

@@ -196,10 +196,14 @@ Responses 转 Chat 时自动使用可逆别名展开工具；原生 Responses �
 - Memory、持久化 Workflow、Schedule、持久化 Human Task、企业 IAM/SSO、组织
   Role、成本预算和持久化合规审计账本尚未实现。
 - 交互式 Agent 工具权限决策已经实现，但它不是通用 Human Task 工作流系统。
-- ACP 执行需要 Workspace 和上游鉴权。可选用 `codex` 或 `opencode`
-  启动配置，也可以通过显式离线修复批次将其他
-  [ACP v1 stdio 启动配置](docs/reference/acp-technical-spec.md#deployment-launchers) 注册到网关的 SQLite 数据库。
-  Launcher 的 `cwd_flag` 定义参数名，Agent 的 `runtime.acp.cwd` 设置默认工作目录。
+- ACP 执行需要 Workspace 和上游鉴权。可选用内置的 `codex` 或 `opencode`，
+  也可以通过 `agwctl apply` 注册 GatewayBundle 的 `acpLaunchers` 中声明的
+  ACP v1 stdio adapter。Launcher 定义可执行文件、固定启动参数和可选的工作目录参数名
+  `cwd_flag`。每个 Agent 通过 `runtime.acp.cwd` 设置默认工作目录，也可以通过
+  `runtime.acp.args` 追加自己的参数。
+  参见[部署级 Launcher](docs/reference/acp-technical-spec.md#deployment-launchers)。
+- 独立服务的启动配置加载 Provider、模型声明和 LLM 路由。通过
+  `agwctl apply` 应用 Agent 定义以及 Agent/MCP 路由。
 - OAuth 刷新需要单独安装 `agw-auth` 命令或兼容的外部刷新程序。
 - 运维 Event 和 Trace 提供遥测证据，但不构成合规记录。
 

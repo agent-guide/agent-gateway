@@ -80,6 +80,18 @@ func (m *Manager) SetRuntimeValidator(validate func(Runtime) error) {
 	m.validateRuntime = validate
 }
 
+// WithDefinitionSnapshot serializes a runtime dependency update with Agent
+// writes. The callback may publish derived runtime state for the supplied
+// definitions and must not reenter Agent mutations.
+func (m *Manager) WithDefinitionSnapshot(ctx context.Context, update func([]Agent) error) error {
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return update(m.Snapshot())
+}
+
 func (m *Manager) validateDefinition(a Agent) error {
 	if err := a.Validate(); err != nil {
 		return err

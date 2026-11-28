@@ -345,7 +345,20 @@ All ACP metrics endpoints accept a `launcher_id` filter. Use
 `group_by=launcher_id` on `timeseries`, `breakdown`, and `summary` to
 aggregate across Agents by launcher. Each ACP event exposes `launcher_id`,
 which records the launcher's ID at the time of the operation when available.
+The ID matches `items[].id` in `GET /admin/acp/launchers`.
 
+### ACP launcher configuration
+
+- `GET /admin/acp/launchers` returns all registered launchers in `items`,
+  sorted by `id`. Each item has `id`, `command`, optional `args`, optional
+  `cwd_flag`, and a boolean `is_custom`. The built-in `codex` and `opencode`
+  have `is_custom: false`; deployment-defined launchers have `is_custom: true`.
+- `POST /admin/acp/launchers` accepts one definition with `id`, `command`,
+  optional `args`, and optional `cwd_flag`. It returns an `action` of
+  `create`, `update`, or `skip`. The IDs `codex` and `opencode` are reserved.
+
+Both endpoints inherit the Admin mount's authentication. Launcher definitions
+select the process the gateway will start for referencing Agents.
 For ACP events, `route_protocol=at` selects new Agent Turn Protocol events,
 `route_protocol=agent` selects historical turn events recorded under the old
 value, and `route_protocol=admin` selects audit spans from `/admin/acp`.

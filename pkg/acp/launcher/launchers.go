@@ -27,11 +27,25 @@ type Definition struct {
 
 func DecodeDefinition(data []byte) (Definition, error) {
 	var def Definition
-	if err := strictjson.Decode(data, &def, 4<<20, 16); err != nil {
-		return Definition{}, fmt.Errorf("decode ACP launcher: %w", err)
+	if err := def.UnmarshalJSON(data); err != nil {
+		return Definition{}, err
 	}
-	def.Command = strings.TrimSpace(def.Command)
 	return def, def.Validate()
+}
+
+func (def *Definition) UnmarshalJSON(data []byte) error {
+	type plain Definition
+	var value plain
+	if err := strictjson.Decode(data, &value, 4<<20, 16); err != nil {
+		return fmt.Errorf("decode ACP launcher: %w", err)
+	}
+	*def = Definition(value)
+	def.Normalize()
+	return nil
+}
+
+func (def *Definition) Normalize() {
+	def.Command = strings.TrimSpace(def.Command)
 }
 
 func (def Definition) Validate() error {

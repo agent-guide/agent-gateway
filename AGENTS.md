@@ -66,10 +66,10 @@ prereleases and never advance GitHub/container `latest`. See
 `docs/development/README.md` for candidate preparation.
 
 Offline configuration inspection, repair batch export, and transactional repairs use
-`scripts/repair-architecture-config`. See
+`scripts/repair-architecture-config`; see
 `docs/guides/architecture-config-recovery.md`. Recovery reads raw records without
-normal startup decoding. Keep its checks aligned with route and Agent contracts.
-Strict validation changes must retain a tested offline recovery path.
+normal startup decoding. Keep its checks aligned with route and Agent contracts;
+strict validation changes must retain a tested offline recovery path.
 
 ```bash
 # Build the main gateway binary, standalone daemon, and management CLI
@@ -292,6 +292,8 @@ The main config lives in the global `agent_gateway` block.
 Important current directives:
 
 - internal extensions are independent of Caddyfile and use ConfigStore as their sole configuration source; manage them through Admin API or Bundle apply. Caddyfile/Caddy JSON and standalone static Bundles reject extension configuration
+- Standalone static Bundles load Providers, ProviderModels, LogicalModels and
+  LLM routes. Manage Agents and Agent/MCP routes through Admin or Bundle apply.
 - `online.agentguide.community.limiter` schema 1 selects a linked backend using
   `backend_module_id`, `backend_type`, `timeout_ms` (1–1000, default 100) and
   `failure_mode` (default `closed`). Defaults use memory; alternate providers must
@@ -305,14 +307,17 @@ Important current directives:
 - providers use `provider_type <name>`
 - LLM `type: models` routes expose named `provider-model` references (Provider ID + upstream model) or `logical-model` references (`logical_model_id`). ProviderModels and LogicalModels are independent catalog resources; scheduling and fallback belong to LogicalModel. Model registration never implicitly expands route exposure. Caddyfile/Caddy JSON and standalone static Bundles support model declarations and references. Static models are read-only through Admin; static/dynamic identity conflicts fail loading. Old inline logical definitions require offline `extract-models` repair.
 - LLM routes use `protocol <openai|anthropic|cc>` and MCP routes use `protocol mcp`. Agent ingress routes use Agent Turn Protocol (`protocol: at`, the default) or native A2A (`protocol: a2a`, HTTP Agent Path A). Legacy AgentRoute input `protocol: agent` normalizes to `at` in Admin, Bundle, and persisted route loading. See `docs/design/http-agent-runtime.md`.
-- `runtime.acp.launcher` names a deployment-owned ACP v1 stdio adapter. The
-  launcher defines its executable, fixed arguments, and optional `cwd_flag`
+- `runtime.acp.launcher` names a deployment-owned ACP v1 stdio adapter. A launcher
+  defines its executable, fixed startup arguments, and optional `cwd_flag`
   parameter name. Each Agent sets its default directory in `runtime.acp.cwd`
   and can append Agent-specific `runtime.acp.args` before the cwd flag.
-  Both hosts load custom definitions from the `acp_launchers` ConfigStore.
-  The built-in names `codex` and `opencode` are reserved.
-  Agent writes and stored loading validate launcher references. Explicit SQLite
-  repairs can update launcher definitions and Agent references transactionally.
+  The built-in names `codex` (`codex-acp`) and `opencode` are reserved.
+  Online `acpLaunchers` in GatewayBundle creates or updates each custom launcher
+  by ID in the `acp_launchers` SQLite ConfigStore before applying Agents.
+  Duplicate IDs within a Bundle and launcher entries in startup-only config are
+  rejected. Live updates share the Agent mutation lock and publish new ACP
+  fingerprints. Offline export converts legacy Agents using built-in adapters.
+  Custom executables and reserved-name overrides require explicit repairs.
 - `agent_route_dispatcher` uses `llm_api <name>`, `mcp`, and `agent`
 - dispatcher `max_llm_request_body_bytes` (Caddyfile/Caddy JSON) and standalone
   `--max-llm-request-body-bytes` bound the received LLM JSON body. Omitted/zero
@@ -345,7 +350,9 @@ Implemented families:
   replace the event actor or correlation.
 - `GET /admin/manifest` and `GET /admin/extensions`, `GET|PUT|DELETE /admin/extensions/{module_id}` (reference-preserving module configuration)
 - MCP: `/admin/connectors/...`, `/admin/mcp/routes/...`, `/admin/mcp/runtime/...` (discovery, execution, dispatcher runtime inspection)
-- ACP: `/admin/acp/runtime/...` (native diagnostics keyed by `agent_id`)
+- ACP: `GET /admin/acp/launchers` lists all registered launchers with
+  `is_custom`. `POST /admin/acp/launchers` sets a custom launcher by ID.
+  `/admin/acp/runtime/...` provides native diagnostics keyed by `agent_id`.
 - builtin: `/admin/builtin/runtime/...`
 - agents: `/admin/agents/...` plus unified route CRUD under `/admin/agents/routes`;
   per-Agent usage includes builtin turn/resume counts and latency alongside
@@ -355,8 +362,8 @@ Implemented families:
   `POST /admin/llm/providers/{id}/recover`. Unconfirmed outcomes block new
   execution and conflicting writes until verified; recovery never replays writes.
 - metrics: summaries (with combined drop/failure, rejected-event and public sink health counters), per-protocol LLM/MCP/ACP timeseries and breakdowns, unified interaction summary/timeseries across all typed event tables, recent interaction events, and the Prometheus exposition endpoint `GET /admin/metrics/prometheus`
-
   ACP metrics use `launcher_id` for launcher filters, grouping, and event responses.
+
 Stubbed families currently return `501 Not Implemented`:
 
 - `/admin/memory/...` (reserved; memory is not implemented)

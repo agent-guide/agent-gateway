@@ -2,7 +2,38 @@
 
 Read every section between the installed version and the target version. Back
 up the SQLite store and retain the current binaries or image digest before
-starting a new release.
+starting a new release. Run recovery commands from the checkout for the
+version you are installing. For a direct upgrade to a build with ACP launchers,
+use the first section's recovery commands to prepare the database, and consult
+the older sections for changes to source configuration and integrations.
+
+## Upgrading from v0.8.0-preview.1 to a build with ACP launchers
+
+Use the target source checkout to inspect and prepare the database before
+starting the new gateway.
+
+1. Update the Agent definitions in source Bundles to use
+   `runtime.acp.launcher`. Move built-in adapter arguments to `runtime.acp.args`.
+   For custom executables, define deployment launchers and point the affected
+   Agents at their IDs. Online Bundles use `acpLaunchers`. Existing Agents that
+   need a custom launcher at startup need a SQLite repair batch.
+2. Export and review the SQLite changes with
+   `scripts/repair-architecture-config --db /absolute/path/gateway.db --export-repairs ./repairs.json`.
+   The exporter can convert stored Agents that use built-in adapters. Supply
+   explicit operations for custom executables and reserved-name overrides.
+   If upgrading directly from an older release with an `mcp_services` table,
+   include `--convert-connectors` to stage Connector and Agent repairs together.
+   Include the complete static configuration when applicable.
+3. Stop every service using the database. Apply the reviewed batch with
+   `--repair ./repairs.json` and an unused `--backup` path. Use the same static
+   configuration and include `--convert-connectors` when the export used it.
+   Recheck the database before starting the target binaries.
+4. Update ACP metrics queries to use `launcher_id`. Go integrations that use
+   ACP or MCP runtime types must update their imports and adopt the current
+   types before rebuilding. See the
+   [ACP reference](../reference/acp-technical-spec.md),
+   [offline recovery guide](architecture-config-recovery.md), and
+   [MCP architecture](../architecture/mcp-architecture.md).
 
 ## Upgrading to v0.8.0-preview.1
 
@@ -16,9 +47,9 @@ restoring them together.
    `mcp_services` table prevents normal startup; the conversion must run before
    the new server or CLI opens the store. Inspect the complete database and
    static configuration with `scripts/repair-architecture-config`.
-2. Convert the legacy MCP service layout using `--convert-connectors`,
-   `--service-stopped` and an unused `--backup` path. The preview.1 converter
-   accepts SQLite input only. Update source Bundles to
+2. With the `v0.8.0-preview.1` checkout, convert the legacy MCP service layout
+   using `--convert-connectors`, `--service-stopped` and an unused `--backup`
+   path. The preview.1 converter accepts SQLite input only. Update source Bundles to
    `connectors`, nested MCP connection settings and Connector references;
    replace `/admin/mcp/services` integrations with `/admin/connectors`.
    Conversion preserves IDs and stored references. Connector definitions are
@@ -87,7 +118,8 @@ The historical `cliauth_credentials` table is unchanged.
 3. Follow the [offline recovery guide](architecture-config-recovery.md) to
    prepare explicit conversions, budget removals and route replacements or
    deletions. Stop all services using the files before applying repairs and
-   supply `--service-stopped` and an unused `--backup` path. Conflicting Provider targets
+   supply `--service-stopped` and an unused `--backup` path with the `v0.7.3`
+   checkout. Conflicting Provider targets
    require an explicit choice. Database and static-file repairs are separate
    operations, so validate the complete prospective configuration together.
 4. Repeat inspection until it reports an empty array with exit code zero.

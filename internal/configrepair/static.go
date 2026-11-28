@@ -113,6 +113,7 @@ func (d *StaticDocument) Records() ([]Record, error) {
 		{"llmRoutes", "routes", "llm"}, {"mcpRoutes", "routes", "mcp"}, {"agentRoutes", "routes", "agent"},
 		{"agents", "agents", ""}, {"providers", "providers", ""}, {"connectors", "connectors", ""}, {"virtualKeys", "virtual_keys", ""},
 		{"providerModels", "provider_models", ""}, {"logicalModels", "logical_models", ""}, {"extensions", "extensions", ""},
+		{"acpLaunchers", "acp_launchers", ""},
 	} {
 		key := f.key
 		if d.caddy {

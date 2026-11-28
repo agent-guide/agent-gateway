@@ -28,6 +28,13 @@ import (
 )
 
 func main() {
+	// The wrapper runs the Go toolchain in the module directory.
+	if dir := os.Getenv("AGW_CONFIG_REPAIR_CALLER_DIR"); dir != "" {
+		if err := os.Chdir(dir); err != nil {
+			fmt.Fprintf(os.Stderr, "restore caller's working directory: %v\n", err)
+			os.Exit(1)
+		}
+	}
 	if err := run(context.Background(), os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

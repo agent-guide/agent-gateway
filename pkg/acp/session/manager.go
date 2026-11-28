@@ -223,6 +223,10 @@ func (m *Manager) RetireOwnerDeferred(ownerID, keepFingerprint string) (int, fun
 	var victims []*instance
 	marked := 0
 	m.mu.Lock()
+	if m.closed() {
+		m.mu.Unlock()
+		return 0, func() {}
+	}
 	if m.owners == nil {
 		m.owners = map[string]ownerRuntime{}
 	}
@@ -500,7 +504,7 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 	// turn resolves a given scope at a time and the janitor skips active scopes;
 	// no other goroutine mutates this scope's pool entry while we are here.
 	m.mu.Lock()
-	if enforceOwnerFingerprint && !m.ownerFingerprintCurrentLocked(cfg.OwnerID, fingerprint) {
+	if m.closed() || enforceOwnerFingerprint && !m.ownerFingerprintCurrentLocked(cfg.OwnerID, fingerprint) {
 		m.mu.Unlock()
 		return nil, fmt.Errorf("%w: owner %q", ErrRuntimeConfigRetired, cfg.OwnerID)
 	}
@@ -538,7 +542,7 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 	}
 
 	m.mu.Lock()
-	if enforceOwnerFingerprint && !m.ownerFingerprintCurrentLocked(cfg.OwnerID, fingerprint) {
+	if m.closed() || enforceOwnerFingerprint && !m.ownerFingerprintCurrentLocked(cfg.OwnerID, fingerprint) {
 		m.mu.Unlock()
 		_ = inst.close()
 		return nil, fmt.Errorf("%w: owner %q", ErrRuntimeConfigRetired, cfg.OwnerID)
@@ -551,6 +555,15 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 	m.instances[scope] = &managedInstance{instance: inst, idleTTL: cfg.IdleTTL, lastUsed: time.Now().UTC(), fingerprint: fingerprint}
 	m.mu.Unlock()
 	return inst, nil
+}
+
+func (m *Manager) closed() bool {
+	select {
+	case <-m.done:
+		return true
+	default:
+		return false
+	}
 }
 
 func (m *Manager) ownerFingerprintCurrentLocked(ownerID, fingerprint string) bool {

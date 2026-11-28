@@ -102,6 +102,8 @@ func (h *Handler) Routes() []Route {
 		{Method: http.MethodGet, Path: "/admin/connectors/{id}/prompts", Handler: h.handleListMCPPrompts},
 		{Method: http.MethodPost, Path: "/admin/connectors/{id}/prompts/get", Handler: h.handleGetMCPPrompt},
 
+		{Method: http.MethodGet, Path: "/admin/acp/launchers", Handler: h.handleListACPLaunchers},
+		{Method: http.MethodPost, Path: "/admin/acp/launchers", Handler: h.handleSetACPLauncher},
 		// Runtime-specific ACP operator details remain under /admin/acp/runtime.
 		{Method: http.MethodGet, Path: "/admin/acp/runtime", Handler: h.handleGetACPRuntime},
 		{Method: http.MethodGet, Path: "/admin/acp/runtime/inflight", Handler: h.handleListACPInFlight},

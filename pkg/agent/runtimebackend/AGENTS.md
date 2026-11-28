@@ -32,11 +32,15 @@ Read pkg/acp, pkg/agent/builtin and pkg/a2a AGENTS before changing behavior.
 
 `ACPBackend` builds the canonical `agent_id -> session.Config`
 snapshot from `Agent.runtime.acp` and deployment-owned launchers during the
-three-stage Agent definition commit. The fingerprint covers effective host settings including
-the resolved command and arguments. A changed fingerprint, disabled state,
-runtime switch, or deletion retires stale pools and drains pending permissions before the
-replacement generation becomes dispatchable. There is no ACP service store or
-fallback configuration source. ACP session capability values come from Host
+three-stage Agent definition commit. The fingerprint covers effective host settings
+including the resolved command and combined launcher and Agent arguments. A
+changed fingerprint, disabled state, runtime switch, or deletion retires stale
+pools and drains pending permissions before the replacement generation becomes
+dispatchable. Online launcher writes use the same ACP prepare/commit/cleanup
+path under the Agent mutation lock and leave unrelated runtime listeners idle.
+Session ownership uses the effective ACP config fingerprint. Permission
+registration and retirement share the config lock to fence old requests.
+ACP session capability values come from Host
 handshake evidence for the current fingerprint. Before evidence is available,
 expose discovery pending and let the actual operation negotiate support.
 

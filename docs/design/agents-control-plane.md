@@ -229,8 +229,9 @@ the runtime backend belong under `runtime.<type>`, not under `policy`:
   the builtin host. Non-null `policy.budget` is unsupported and rejected.
   Budget execution, retention and transcript-visibility policy remain Proposed;
   schedule policy belongs to the upper-layer workbench.
-- `runtime.acp` owns the launcher name, cwd/allowed roots, default model,
-  environment, config overrides, pool limits, and permission mode.
+- `runtime.acp` owns the launcher name, additional startup arguments,
+  cwd/allowed roots, default model, environment, config overrides, pool limits,
+  and permission mode.
 - `runtime.http` owns the Agent Card URL, southbound `protocol` (A2A Protocol
   1.0 JSON-RPC first), auth, and timeouts. The actual service URL and tenant
   come from the selected, validated Card interface. See
@@ -243,11 +244,15 @@ remain generic identity/lifecycle metadata and are not repeated inside
 This leaves one source of truth without erasing the runtime-specific schema.
 
 The host owns normalization and validation of ACP execution settings. A
-deployment-owned launcher names an executable and argument vector in ConfigStore.
-Offline operators manage that registry. Agent writes select a launcher by name,
-and the runtime prepares the effective `session.Config`
-before publication. All launchers use the same ACP v1 stdio client. The ACP
-packages remain below the Agent control plane.
+deployment-owned launcher names an executable, shared arguments, and an
+optional cwd flag in ConfigStore. Bundle apply sets custom launchers by ID,
+with `codex` and `opencode` reserved. A launcher write validates and verifies
+persistence under the Agent mutation lock before publishing derived ACP
+configuration. Agent writes select a launcher by name and can append arguments through
+`runtime.acp.args`. The runtime prepares and fingerprints the effective
+`session.Config` before publication. At launch it passes the shared arguments,
+Agent arguments, then any cwd flag and its value. All launchers use the same
+ACP v1 stdio client. The ACP packages remain below the Agent control plane.
 
 #### Source of truth: `runtime` vs `routes`
 

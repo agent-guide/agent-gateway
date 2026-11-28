@@ -111,6 +111,28 @@ func transportOf(t *testing.T, inst *instance) *fakePoolTransport {
 	return tr
 }
 
+func TestClosedManagerRejectsLateLauncherPublication(t *testing.T) {
+	m := newTestManager()
+	cfg := testRuntimeConfig(t)
+	cfg.factory = func(acpclient.OpenRequest) (acpclient.Agent, error) {
+		t.Fatal("closed manager attempted to open an ACP process")
+		return nil, nil
+	}
+	fingerprint, err := cfg.Fingerprint(cfg.OwnerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Close()
+	m.RetireOwner(cfg.OwnerID, fingerprint)
+	if len(m.owners) != 0 {
+		t.Fatal("late publication repopulated the closed manager")
+	}
+	err = m.ServeConfiguredTurn(t.Context(), cfg.OwnerID, cfg, TurnRequest{ThreadID: "t1", Input: "hi"}, func(TurnEvent) error { return nil })
+	if !errors.Is(err, ErrRuntimeConfigRetired) {
+		t.Fatalf("turn on closed manager: %v", err)
+	}
+}
+
 func TestResolveInstanceReusesLiveInstance(t *testing.T) {
 	atomic.StoreInt32(&fakeOpenCount, 0)
 	m := newTestManager()

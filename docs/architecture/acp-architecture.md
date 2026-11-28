@@ -24,9 +24,17 @@ helper.
   persisted launcher record format.
 - `pkg/acp/session.Config` normalizes and validates ACP execution settings.
   The Agent references a deployment-owned launcher by name. Both gateway hosts
-  load `acp_launchers` from ConfigStore and resolve its executable and arguments
-  before publishing Agent definitions. Deployment operators manage the registry
-  through the offline SQLite tool.
+  load `acp_launchers` from ConfigStore. The backend combines the selected
+  executable and shared arguments with `runtime.acp.args` before publishing
+  Agent definitions. Process startup passes the shared arguments, Agent
+  arguments, then the launcher-defined `cwd_flag` and effective directory when
+  that flag is configured. `runtime.acp.cwd` supplies the Agent's default
+  directory. The effective directory goes to the subprocess and the ACP session
+  request even when the launcher omits the flag. Bundle apply
+  sets custom launchers by ID through `POST /admin/acp/launchers` before
+  applying the Agent definitions. `GET /admin/acp/launchers` lists the
+  published built-in and custom configurations with an `is_custom` flag.
+  Bundle export includes the custom definitions.
 - `pkg/acp/client` provides one stdio client for all launchers. It sends
   standard ACP v1 requests and uses the same JSON-RPC transport for bundled
   `codex-acp`, OpenCode, and deployment-provided agents.
@@ -59,6 +67,11 @@ request from repopulating retired state. Optional session capabilities are
 recorded from the ACP handshake for the current fingerprint. The Admin
 capabilities response reports discovery pending until an ordinary turn or
 session read produces evidence.
+
+A launcher update takes the Agent mutation lock, verifies the store operation
+inside a transaction, and publishes revised ACP fingerprints for the loaded
+Agent definitions after commit. The update reuses the ACP retirement and
+cleanup path. Other runtime listeners remain idle.
 
 ## Request Flow
 

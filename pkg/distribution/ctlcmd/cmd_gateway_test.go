@@ -1233,7 +1233,7 @@ providers:
 func TestGatewayExportCommand(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/admin/extensions":
+		case "/admin/extensions", "/admin/acp/launchers":
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
 		case "/admin/auth/login":
 			_ = json.NewEncoder(w).Encode(map[string]string{
@@ -1348,7 +1348,7 @@ func TestGatewayExportThenValidateRoundTrip(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/admin/extensions":
+		case "/admin/extensions", "/admin/acp/launchers":
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
 		case "/admin/auth/login":
 			_ = json.NewEncoder(w).Encode(map[string]string{
@@ -1445,7 +1445,7 @@ func TestGatewayExportThenValidateRoundTrip(t *testing.T) {
 func TestGatewayExportCommandIncludesConnectorsAndRoutes(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/admin/extensions":
+		case "/admin/extensions", "/admin/acp/launchers":
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
 		case "/admin/auth/login":
 			_ = json.NewEncoder(w).Encode(map[string]string{"token": "test-token", "username": "admin"})

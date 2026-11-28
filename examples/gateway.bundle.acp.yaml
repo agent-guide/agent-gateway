@@ -22,6 +22,13 @@ kind: GatewayBundle
 #                  stream and resolve via POST /<agent-route>/permission or
 #                  `agwctl agent decide`
 
+# Optional ACP v1 stdio adapter. Apply the definition before Agents that reference it.
+# acpLaunchers:
+#   - id: coding-agent
+#     command: /opt/agents/bin/coding-agent
+#     args: [acp]
+#     cwd_flag: --cwd  # Adapter option name. The Agent supplies the directory.
+
 agents:
 
   - id: codex-main
@@ -30,6 +37,7 @@ agents:
       type: acp
       acp:
         launcher: codex
+        # args: []  # Supply extra arguments supported by the launcher executable.
         cwd: /workspaces/codex-main
         allowed_roots: [/workspaces/codex-main]
         env:
