@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agent-guide/agent-gateway/pkg/acp/launcher"
 	agentpkg "github.com/agent-guide/agent-gateway/pkg/agent"
 	connectorpkg "github.com/agent-guide/agent-gateway/pkg/connector"
 	agentroute "github.com/agent-guide/agent-gateway/pkg/gateway/agentroute"
@@ -45,6 +46,7 @@ type GatewayBundle struct {
 	MCPRoutes      []mcproute.MCPRoute            `json:"mcpRoutes,omitempty"`
 	AgentRoutes    []agentroute.AgentRouteConfig  `json:"agentRoutes,omitempty"`
 	Agents         []agentpkg.Agent               `json:"agents,omitempty"`
+	ACPLaunchers   []launcher.Definition          `json:"acpLaunchers,omitempty"`
 }
 
 type BundleVirtualKey struct {
@@ -198,11 +200,26 @@ func (b *GatewayBundle) ValidateForStaticConfig() error {
 	return b.validateStatic()
 }
 func (b *GatewayBundle) validateStatic() error {
+	if len(b.ACPLaunchers) > 0 {
+		return fmt.Errorf("acpLaunchers are not supported in static config; use agwctl apply")
+	}
 	if len(b.Connectors) > 0 {
 		return fmt.Errorf("connectors are not supported in static config; use Admin or online Bundle apply")
 	}
 	if err := b.validate(false); err != nil {
 		return err
+	}
+	for _, family := range []struct {
+		name  string
+		count int
+	}{
+		{"agents", len(b.Agents)},
+		{"agentRoutes", len(b.AgentRoutes)},
+		{"mcpRoutes", len(b.MCPRoutes)},
+	} {
+		if family.count > 0 {
+			return fmt.Errorf("%s are not supported in static config; use agwctl apply", family.name)
+		}
 	}
 	for i := range b.LLMRoutes {
 		route, err := llmroutepkg.NewLLMRouteFromConfig(b.LLMRoutes[i])
@@ -248,6 +265,19 @@ func (b *GatewayBundle) validate(_ bool) error {
 		errs.Append(fmt.Errorf("kind is required"))
 	} else if b.Kind != KindGatewayBundle {
 		errs.Append(fmt.Errorf("kind must be %q", KindGatewayBundle))
+	}
+
+	launcherIDs := make(map[string]bool, len(b.ACPLaunchers))
+	for i := range b.ACPLaunchers {
+		def := &b.ACPLaunchers[i]
+		def.Normalize()
+		if err := def.ValidateCustom(); err != nil {
+			errs.Append(fmt.Errorf("acpLaunchers[%d]: %w", i, err))
+		}
+		if launcherIDs[def.ID] {
+			errs.Append(fmt.Errorf("acpLaunchers[%q]: duplicate id", def.ID))
+		}
+		launcherIDs[def.ID] = true
 	}
 
 	providerIDs := map[string]struct{}{}

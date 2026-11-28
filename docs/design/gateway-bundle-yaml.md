@@ -94,10 +94,10 @@ Static bundle objects are intentionally equivalent to Caddyfile-owned static obj
 - they are read-only through Admin API mutation paths
 - they are merged with dynamic objects at read time
 
-Static route limitation:
-
-- standalone `--static-config` supports both model declarations and explicit route references
-- logical-model routes remain valid in config-store bundle workflows such as `agwctl apply`
+Standalone `--static-config` accepts `providers`, `providerModels`,
+`logicalModels`, and `llmRoutes`. Agent definitions, ACP launchers, and
+Agent and MCP routes enter through the configuration store via Admin or online
+Bundle apply.
 
 Dynamic objects remain writable through the Admin API and are persisted in SQLite.
 
@@ -116,11 +116,17 @@ Configuration-type objects are:
 - `virtualKeys`
 - `connectors`
 - `mcpRoutes`
+- `acpLaunchers`
 - `agents`
 - `agentRoutes`
 - `extensions`
 
-These objects are expected to converge on one declarative workflow centered on gateway bundle YAML.
+These objects share the declarative Bundle workflow. Online apply sets
+`acpLaunchers` before Agents. Each custom ID identifies one persisted ACP v1
+stdio adapter definition containing its executable, fixed arguments and optional
+cwd flag. The Agent owns execution settings. Duplicate entries and reserved
+built-in IDs fail validation. The launcher section is available through online
+apply and export.
 
 Managed `credentials` are also configuration-type objects, but they are the
 one current exception: bundle apply/export does not include them. An exported
@@ -358,6 +364,10 @@ in one run. Extension validation returns its error before those resource checks.
 
 `agwctl apply -f gateway.yaml` is a declarative create-or-update operation.
 
+Before applying any changes, the CLI verifies that each ACP Agent's launcher is
+built in, declared in the Bundle, or already registered on the target gateway.
+Offline validation checks the file shape. It has no target launcher inventory.
+
 Current behavior:
 
 - create object if it does not exist
@@ -374,9 +384,10 @@ Current object application order:
 5. `llmRoutes`
 6. `connectors`
 7. `mcpRoutes`
-8. `agents`
-9. `agentRoutes`
-10. `virtualKeys`
+8. `acpLaunchers`
+9. `agents`
+10. `agentRoutes`
+11. `virtualKeys`
 
 Current non-behavior:
 

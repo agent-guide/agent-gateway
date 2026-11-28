@@ -12,11 +12,13 @@
 
 - ACP Agents share one ACP v1 stdio client. Use `runtime.acp.launcher` and
   the built-in `codex` or `opencode` configuration, or register a third-party
-  launcher in SQLite through the offline tool. Both gateway hosts load the
-  registry from ConfigStore. Update source bundles to use the new Agent fields
-  and use [offline repair](../guides/architecture-config-recovery.md#repair-acp-launcher-references)
-  for stored legacy definitions. Export converts legacy built-in adapter settings.
-  Explicit model selection now uses the model option advertised by the Agent.
+  launcher through `acpLaunchers` in GatewayBundle. Apply sets custom launchers
+  by ID before Agents. Export includes custom launchers. Agents sharing a
+  launcher can append different startup arguments via `runtime.acp.args`.
+  The built-in names `codex` and `opencode` are reserved. The offline exporter
+  converts legacy Agents that use built-in adapters. Legacy custom executables
+  and reserved-name overrides require [explicit repairs](../guides/architecture-config-recovery.md#repair-acp-launcher-references).
+  Explicit model selection uses the model option advertised by the Agent.
 
 - ACP session reads cancel permission requests. Prompt and transcript buffer
   overflow surfaces an explicit error. Optional session capabilities reflect
@@ -31,3 +33,6 @@
   with `--export-repairs`. Review the generated operations before applying
   them in a stopped-service repair with an unused `--backup` path. The
   `--service-stopped` flag has been removed.
+
+- Standalone startup Bundles reject `agents`, `agentRoutes`, and `mcpRoutes`.
+  Apply those resources to a running gateway with `agwctl apply`.

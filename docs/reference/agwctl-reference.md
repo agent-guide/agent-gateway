@@ -64,6 +64,10 @@ Export remote gateway objects as bundle YAML:
   export -f ./gateway.bundle.yaml
 ```
 
+Bundle apply sets custom ACP launchers from `acpLaunchers` before applying
+Agents. Bundle export includes the custom launcher definitions. See the
+[ACP launcher example](acp-technical-spec.md#deployment-launchers).
+
 The exported bundle does not include managed upstream credentials. Preserve
 credentials separately through `/admin/credentials`; bundle export is not a
 complete gateway backup.

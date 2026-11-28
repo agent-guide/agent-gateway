@@ -79,6 +79,8 @@ environment expansion and local validation. CLI apply/export execution belongs
 in `pkg/distribution/ctlcmd`; standalone startup consumes the shared schema.
 Keep Bundle loading outside the request path and the gateway runtime core
 independent of this configuration entry package.
+Static Bundles accept Providers, ProviderModels, LogicalModels and LLM routes.
+Reject Agent definitions and Agent/MCP routes in startup-only Bundles.
 
 ## Route id convention (`llmroute`, `mcproute`, `agentroute`)
 
@@ -283,7 +285,13 @@ references; cross-provider selection and aliases belong to LogicalModels. Never
 mix target kinds. Caddyfile concrete syntax is `target model <provider-id> <upstream-model>`.
 
 
-ACP executable launchers are deployment-owned. Bootstrap loads the shared
-`acp_launchers` ConfigStore and validates Agent references before publishing
-definitions. Explicit SQLite repairs can update launcher definitions and
-Agent references in the same transaction.
+ACP launchers supply the deployment-owned adapter executable, fixed startup
+arguments and optional cwd flag.
+Bootstrap loads the `acp_launchers` ConfigStore and validates Agent references
+before publishing definitions. The Admin inventory lists all published
+launchers. Online Bundle apply sets custom definitions by ID before Agents,
+and export contains custom definitions. `codex` and
+`opencode` remain reserved. Launcher writes hold the Agent mutation lock,
+confirm the store write, and replace the affected ACP runtime fingerprints
+before releasing the lock. Explicit offline repairs can update launcher
+definitions and Agent references in the same transaction.

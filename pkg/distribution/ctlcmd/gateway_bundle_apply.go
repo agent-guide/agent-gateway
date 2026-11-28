@@ -10,6 +10,7 @@ import (
 
 	"github.com/agent-guide/agent-gateway/pkg/extension"
 
+	"github.com/agent-guide/agent-gateway/pkg/acp/launcher"
 	adminclient "github.com/agent-guide/agent-gateway/pkg/admin/client"
 	agentpkg "github.com/agent-guide/agent-gateway/pkg/agent"
 	connectorpkg "github.com/agent-guide/agent-gateway/pkg/connector"
@@ -56,6 +57,9 @@ func (s *commandState) runGatewayApply(ctx context.Context, path string) error {
 	}
 
 	client := s.newGatewayClient()
+	if err := checkACPLauncherReferences(ctx, client, bundle); err != nil {
+		return err
+	}
 	summary := gatewayApplySummary{
 		File:   path,
 		Status: "ok",
@@ -110,7 +114,17 @@ func (s *commandState) runGatewayApply(ctx context.Context, path string) error {
 	if err := applyMCPRoutes(ctx, client, bundle, record); err != nil {
 		return err
 	}
-	if err := applyAgents(ctx, client, bundle, record); err != nil {
+	failedLaunchers := make(map[string]bool)
+	for _, def := range bundle.ACPLaunchers {
+		action, err := client.SetACPLauncher(ctx, def)
+		if err != nil {
+			failedLaunchers[def.ID] = true
+			record("acp_launcher", def.ID, "error", fmt.Errorf("ACP launcher %q: %w", def.ID, err))
+			continue
+		}
+		record("acp_launcher", def.ID, action, nil)
+	}
+	if err := applyAgents(ctx, client, bundle, failedLaunchers, record); err != nil {
 		return err
 	}
 	if err := applyAgentRoutes(ctx, client, bundle, record); err != nil {
@@ -129,6 +143,36 @@ func (s *commandState) runGatewayApply(ctx context.Context, path string) error {
 	}
 	if len(applyErrs) > 0 {
 		return fmt.Errorf("apply finished with %d error(s)", len(applyErrs))
+	}
+	return nil
+}
+
+func checkACPLauncherReferences(ctx context.Context, client *adminclient.Client, bundle *bundlepkg.GatewayBundle) error {
+	known := make(map[string]bool, len(bundle.ACPLaunchers))
+	for _, def := range bundle.ACPLaunchers {
+		known[def.ID] = true
+	}
+	var external []agentpkg.Agent
+	for _, agent := range bundle.Agents {
+		if cfg := agent.Runtime.ACP; cfg != nil && !launcher.IsBuiltin(cfg.Launcher) && !known[cfg.Launcher] {
+			external = append(external, agent)
+		}
+	}
+	if len(external) == 0 {
+		return nil
+	}
+	items, err := client.ListACPLaunchers(ctx)
+	if err != nil {
+		return fmt.Errorf("check ACP launcher references: %w", err)
+	}
+	for _, item := range items {
+		known[item.ID] = true
+	}
+	for _, agent := range external {
+		id := agent.Runtime.ACP.Launcher
+		if !known[id] {
+			return fmt.Errorf("agent %q references ACP launcher %q, which must be registered on the gateway or supplied in acpLaunchers", agent.ID, id)
+		}
 	}
 	return nil
 }
@@ -504,7 +548,7 @@ func applyAgentRoutes(ctx context.Context, client *adminclient.Client, bundle *b
 	return nil
 }
 
-func applyAgents(ctx context.Context, client *adminclient.Client, bundle *bundlepkg.GatewayBundle, record func(kind, id, action string, err error)) error {
+func applyAgents(ctx context.Context, client *adminclient.Client, bundle *bundlepkg.GatewayBundle, failedLaunchers map[string]bool, record func(kind, id, action string, err error)) error {
 	if len(bundle.Agents) == 0 {
 		return nil
 	}
@@ -523,6 +567,10 @@ func applyAgents(ctx context.Context, client *adminclient.Client, bundle *bundle
 	for _, desired := range bundle.Agents {
 		desired.Normalize()
 		id := desired.ID
+		if cfg := desired.Runtime.ACP; cfg != nil && failedLaunchers[cfg.Launcher] {
+			record("agent", id, "error", fmt.Errorf("agent %q: applying ACP launcher %q failed", id, cfg.Launcher))
+			continue
+		}
 		if err := refs.validate(desired); err != nil {
 			record("agent", id, "error", err)
 			continue

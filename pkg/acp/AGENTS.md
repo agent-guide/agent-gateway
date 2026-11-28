@@ -16,7 +16,7 @@ status belong in `docs/architecture/acp-architecture.md`.
   launcher record format. Launchers supply a trusted executable, arguments and
   optional cwd flag. `pkg/acp/session` applies the launcher to execution config.
   Both hosts use the `acp_launchers` SQLite ConfigStore for custom definitions.
-  The launcher Admin API sets one definition per ID. `codex` and `opencode` are
+  Online Bundle apply sets one definition per ID. `codex` and `opencode` are
   reserved. Agent publication validates launcher references. Offline export maps
   legacy built-in adapter settings to the equivalent Agent fields. Custom
   executables and reserved-name overrides require explicit repair. Agent-owned

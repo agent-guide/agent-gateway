@@ -340,8 +340,9 @@ Current status:
   - `pkg/mcp/tracking` tracks in-flight requests and progress for the MCP dispatcher
   - `streamable_http`, `stdio`, and legacy `sse` are integrated upstream transports
 - `pkg/acp/`
-  - `Agent.runtime.acp.launcher` selects a deployment-owned executable and arguments. The backend resolves these into `session.Config` before publishing the Agent.
-  - one stdio ACP v1 client drives all launchers. Bundled defaults run `codex-acp` and `opencode acp --cwd <cwd>`. Both hosts load deployment-owned `acp_launchers` records from ConfigStore at startup.
+  - `Agent.runtime.acp.launcher` selects a deployment-owned executable and shared arguments. Optional `runtime.acp.args` appends Agent-specific arguments before the cwd flag. The backend resolves the combined command into `session.Config` before publishing the Agent.
+  - one stdio ACP v1 client drives all launchers. The reserved names `codex` and `opencode` run `codex-acp` and `opencode acp --cwd <cwd>`. Both hosts load custom adapter launchers from `acp_launchers`. A launcher supplies the executable, its fixed startup arguments, and an optional cwd flag. Online Bundle apply publishes the affected ACP runtime configurations before applying Agents.
+  - `GET /admin/acp/launchers` reads the published launcher inventory and identifies custom entries through `is_custom`. Bundle export includes the custom definitions.
   - the repository container build supplies `opencode`, `codex-acp`, and the
     Codex CLI. The default entry point uses Tini to forward signals to the
     gateway and reap orphaned ACP subprocesses.
@@ -601,6 +602,10 @@ HTTP admin request
 ```
 
 This is why the project can support operational changes without treating the Caddyfile as the only mutable state.
+
+Standalone startup Bundles provide static Providers, ProviderModels,
+LogicalModels and LLM routes. Admin and online Bundle apply manage Agents and
+Agent/MCP routes in the configuration store.
 
 The application coordinator in `pkg/gateway/controlplane.go` attaches mutation
 guards to composed managers, so direct calls, Admin and Bundle use the same

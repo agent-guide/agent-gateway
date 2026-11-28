@@ -212,7 +212,7 @@ func Inspect(records []Record) []Issue {
 			}
 		case "acp_launchers":
 			if r.StaticInput {
-				add("record", "store the ACP launcher through offline SQLite repair")
+				add("record", "apply the ACP launcher with agwctl apply")
 			} else if _, err := acplauncher.DecodeDefinition(r.Data); err != nil {
 				add("record", "replace or delete the stored ACP launcher")
 			} else if acplauncher.IsBuiltin(r.ID) {
@@ -226,7 +226,7 @@ func Inspect(records []Record) []Issue {
 				} else if name == "" {
 					add("runtime.acp.launcher", "replace with a registered ACP launcher name")
 				} else if _, known := launchers[name]; !known {
-					add("runtime.acp.launcher", fmt.Sprintf("register ACP launcher %q in an explicit SQLite repair batch", name))
+					add("runtime.acp.launcher", fmt.Sprintf("register ACP launcher %q with agwctl apply or in an explicit SQLite repair batch", name))
 				}
 			}
 			if value, ok := obj["policy"]; ok && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {

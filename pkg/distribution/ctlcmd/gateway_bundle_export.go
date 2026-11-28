@@ -7,6 +7,7 @@ import (
 	"os"
 	"sort"
 
+	"github.com/agent-guide/agent-gateway/pkg/acp/launcher"
 	adminclient "github.com/agent-guide/agent-gateway/pkg/admin/client"
 	bundlepkg "github.com/agent-guide/agent-gateway/pkg/gateway/bundle"
 )
@@ -54,12 +55,21 @@ func (s *commandState) runGatewayExport(ctx context.Context, path string) error 
 	if err != nil {
 		return err
 	}
+	launchers, err := client.ListACPLaunchers(ctx)
+	if err != nil {
+		return err
+	}
 
 	bundle := &bundlepkg.GatewayBundle{
 		Extensions:    extensions,
 		LogicalModels: logicalModels,
 		APIVersion:    bundlepkg.APIVersionV1Alpha1,
 		Kind:          bundlepkg.KindGatewayBundle,
+	}
+	for _, item := range launchers {
+		if item.IsCustom {
+			bundle.ACPLaunchers = append(bundle.ACPLaunchers, launcher.Definition{ID: item.ID, Launcher: item.Launcher})
+		}
 	}
 	for _, item := range providers {
 		bundle.Providers = append(bundle.Providers, item.ProviderConfig)
@@ -117,6 +127,7 @@ func (s *commandState) runGatewayExport(ctx context.Context, path string) error 
 }
 
 func sortGatewayBundle(bundle *bundlepkg.GatewayBundle) {
+	sort.Slice(bundle.ACPLaunchers, func(i, j int) bool { return bundle.ACPLaunchers[i].ID < bundle.ACPLaunchers[j].ID })
 	sort.Slice(bundle.LogicalModels, func(i, j int) bool { return bundle.LogicalModels[i].ID < bundle.LogicalModels[j].ID })
 	sort.Slice(bundle.Extensions, func(i, j int) bool { return bundle.Extensions[i].ModuleID < bundle.Extensions[j].ModuleID })
 	sort.Slice(bundle.Providers, func(i, j int) bool {

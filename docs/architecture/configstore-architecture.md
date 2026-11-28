@@ -387,9 +387,10 @@ store.Delete(ctx, providerID, upstreamModel)
 - timestamped: no
 - decoded type: `launcher.Definition`
 
-Both hosts load a startup snapshot of these deployment-managed records. The
-offline SQLite tool applies explicit changes to launcher definitions and Agent
-references in one transaction.
+Both hosts load a startup snapshot of the custom launcher records. Online
+Bundle apply sets a custom definition by ID. The gateway verifies the
+transaction before publishing new ACP execution settings. Explicit SQLite
+repairs commit launcher changes together with any Agent reference changes.
 
 ### 6.9 Extensions
 

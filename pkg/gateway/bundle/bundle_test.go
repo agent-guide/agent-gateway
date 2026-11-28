@@ -3,6 +3,7 @@ package bundle
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -597,6 +598,28 @@ virtualKeys:
 	}
 }
 
+func TestValidateForStaticConfigRejectsDynamicAgentsAndRoutes(t *testing.T) {
+	for family, object := range map[string]string{
+		"agents":      `{id: reviewer, name: Reviewer, runtime: {type: acp, acp: {launcher: codex, cwd: /workspace}}}`,
+		"agentRoutes": `{id: review, agent_id: reviewer, match_policy: {path_prefix: /review}}`,
+		"mcpRoutes":   `{id: tools, connector_id: tools, match_policy: {path_prefix: /tools}}`,
+	} {
+		t.Run(family, func(t *testing.T) {
+			raw := "apiVersion: gateway.agw/v1alpha1\nkind: GatewayBundle\n" + family + ":\n  - " + object + "\n"
+			bundle, err := DecodeYAML([]byte(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := bundle.ValidateForConfigStore(); err != nil {
+				t.Fatalf("dynamic definition rejected: %v", err)
+			}
+			if err := bundle.ValidateForStaticConfig(); err == nil || !strings.Contains(err.Error(), family+" are not supported in static config") {
+				t.Fatalf("static validation = %v", err)
+			}
+		})
+	}
+}
+
 func TestValidateForStaticConfigAcceptsProviderModels(t *testing.T) {
 	bundle, err := DecodeYAML([]byte(`
 apiVersion: gateway.agw/v1alpha1
@@ -843,6 +866,7 @@ agents:
       type: acp
       acp:
         launcher: codex
+        args: ["--setting", "two words", ""]
         cwd: /workspace
         allowed_roots: [/workspace]
         permission_mode: deny
@@ -881,6 +905,17 @@ virtualKeys:
 	}
 	if strings.Count(string(exported), "protocol: at") != len(bundle.AgentRoutes) {
 		t.Fatalf("export must use the canonical protocol:\n%s", exported)
+	}
+	roundTrip, err := DecodeYAML(exported)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := roundTrip.Agents[0].Runtime.ACP.Args; !slices.Equal(got, []string{"--setting", "two words", ""}) {
+		t.Fatalf("exported ACP args = %q", got)
+	}
+	roundTrip.Agents[0].Runtime.ACP.Args = []string{"bad\x00arg"}
+	if err := roundTrip.ValidateForConfigStore(); err == nil || !strings.Contains(err.Error(), "arguments must contain no NUL") {
+		t.Fatalf("invalid ACP args validation error = %v", err)
 	}
 }
 

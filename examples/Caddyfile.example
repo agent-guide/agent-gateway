@@ -9,6 +9,7 @@
 # This is the consolidated Caddyfile reference. It runs as-is with the shared
 # SQLite config store; providers and routes can be managed through the Admin API
 # or gateway bundles (shared schema: pkg/gateway/bundle).
+# Use Admin or online Bundle apply for Agent definitions and Agent/MCP routes.
 # Go Admin API callers use pkg/admin/client (package client).
 # Optional static-provider and OTLP profiles are included
 # below as commented examples.
@@ -55,8 +56,10 @@
 	}
 
 	agent_gateway {
-		# Custom ACP launchers are registered through explicit offline SQLite repair.
+		# Apply acpLaunchers from a GatewayBundle to register custom ACP v1 stdio adapters.
+		# GET /admin/acp/launchers lists built-in and custom launchers.
 		# A launcher names the adapter's cwd_flag. Each Agent sets runtime.acp.cwd.
+		# In Agent Bundles, runtime.acp.args appends per-Agent arguments to the launcher.
 
 		# provider_model openai-main gpt-4.1 {
 		#     streaming true
@@ -229,8 +232,8 @@
 		metrics {
 			retention_days 30
 			max_agent_depth 0
-
 			# Filter or group ACP metrics by launcher_id through the Admin API.
+
 			# Optional OTLP usage-event export. Every LLM/MCP/ACP/builtin usage
 			# event is exported as an OpenTelemetry span in addition to SQLite
 			# event storage and the Prometheus exposition endpoint.

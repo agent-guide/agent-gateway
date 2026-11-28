@@ -60,6 +60,7 @@ func (s *commandState) initGateway() {
 						"mcp_routes":      len(bundle.MCPRoutes),
 						"agent_routes":    len(bundle.AgentRoutes),
 						"agents":          len(bundle.Agents),
+						"acp_launchers":   len(bundle.ACPLaunchers),
 					},
 				})
 			}

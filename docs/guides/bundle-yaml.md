@@ -6,13 +6,13 @@ This guide covers the gateway bundle YAML workflow used by `agwctl` and `agwd`.
 
 Bundle YAML is the declarative configuration format for gateway objects such as:
 
-- provider types
 - providers
-- provider models
+- provider models and logical models
 - LLM routes
 - VirtualKeys
-- MCP connectors
+- MCP and HTTP API connectors
 - MCP routes
+- ACP launchers, Agents, and Agent routes
 - registered extension envelopes
 
 It is intentionally for configuration objects, not every runtime operation.
@@ -47,7 +47,7 @@ Use this when you want startup-only read-only static config:
 
 Behavior:
 
-- `--static-config` loads the bundle at startup
+- `--static-config` loads providers, provider models, logical models, and LLM routes at startup
 - `--provider-type` is startup-only provider type availability; repeat it to allow multiple types
 - `--credential-refresh-command` selects the external request-time credential refresher; repeat `--credential-refresh-arg` for static arguments (together they default to `agw-auth refresh`)
 - loaded objects are treated as static read-only runtime objects
@@ -109,14 +109,21 @@ and [configuration guide](logical-model-routing.md).
 
 Current static restrictions:
 
-- `agwd --static-config` supports model declarations and references
-- `agwd --static-config` supports read-only `providerModels` and `logicalModels`
-- `agwd --static-config` does not support `virtualKeys`
+- `agwd --static-config` accepts `providers`, `providerModels`, `logicalModels`, and `llmRoutes`
+- Use `agwctl apply` to load `acpLaunchers`, `agents`, `agentRoutes`, `connectors`,
+  `mcpRoutes`, `virtualKeys`, and `extensions` through the Admin API
 
 Current dynamic workflow behavior:
 
 - `agwctl apply` supports logical-model routes
 - `agwctl apply` supports provider models
+- `acpLaunchers` registers custom ACP v1 stdio adapters by executable, fixed startup
+  arguments, and optional cwd flag. Apply sets launchers before Agents and
+  updates existing custom IDs in place. The built-in names `codex` and
+  `opencode` are reserved.
+- Apply checks launcher references in ACP Agents before writing anything. An
+  Agent can reference a built-in launcher, a definition in the file, or an
+  adapter already registered on the target gateway.
 - `agentRoutes` defaults to Agent Turn Protocol (`at`). Existing bundles with
   `protocol: agent` import as `at`, and exports use `at`.
 - VirtualKeys are valid in config-store-backed bundle workflows
@@ -157,6 +164,7 @@ Common top-level sections:
 - `virtualKeys`
 - `connectors`
 - `mcpRoutes`
+- `acpLaunchers`
 - `agents`
 - `agentRoutes`
 - `extensions`
@@ -174,6 +182,7 @@ Some older example files in the repository still use older field names in parts 
 - [../reference/agwctl-reference.md](../reference/agwctl-reference.md)
 - [../design/gateway-bundle-yaml.md](../design/gateway-bundle-yaml.md)
 - [logical-model-routing.md](logical-model-routing.md)
+- [ACP launcher example](../reference/acp-technical-spec.md#deployment-launchers)
 
 ## Linked extension configuration
 
