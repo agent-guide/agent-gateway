@@ -72,7 +72,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 				return err
 			}
 		}
-		if err := configrepair.ConvertConnectors(ctx, db, *backup, ops...); err != nil {
+		if err := configrepair.ConvertConnectors(ctx, db, *backup, nil, ops...); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, "Connector conversion committed; backup:", *backup)

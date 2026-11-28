@@ -110,8 +110,14 @@ func ReadSQLite(ctx context.Context, db queryer) ([]Record, error) {
 // every service using the database. VACUUM INTO captures committed WAL contents
 // in a standalone backup before writes.
 func RepairSQLite(ctx context.Context, db *sql.DB, backup string, static []Record, operations []Operation) error {
+	if err := validateSQLiteRepairOperations(operations, false); err != nil {
+		return err
+	}
 	if backup == "" {
 		return fmt.Errorf("an unused --backup path is required")
+	}
+	if err := CheckSQLiteLayout(ctx, db); err != nil {
+		return err
 	}
 	file, err := os.OpenFile(backup, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -159,6 +165,25 @@ func RepairSQLite(ctx context.Context, db *sql.DB, backup string, static []Recor
 	return tx.Commit()
 }
 
+func validateSQLiteRepairOperations(operations []Operation, convertConnectors bool) error {
+	for _, op := range operations {
+		switch op.Family {
+		case "routes", "agents", "provider_models", "logical_models", "acp_launchers":
+		case "connectors":
+			if convertConnectors {
+				return fmt.Errorf("use family %q for legacy connector repairs during conversion", "mcp_services")
+			}
+		case "mcp_services":
+			if !convertConnectors {
+				return fmt.Errorf("repair family %q requires --convert-connectors", op.Family)
+			}
+		default:
+			return fmt.Errorf("SQLite repair does not support family %q", op.Family)
+		}
+	}
+	return nil
+}
+
 func writeSQLiteRepair(ctx context.Context, tx *sql.Tx, records, next []Record, operations []Operation) error {
 	byKey := map[string]Record{}
 	for _, r := range next {
@@ -196,46 +221,46 @@ func writeSQLiteRepair(ctx context.Context, tx *sql.Tx, records, next []Record, 
 		}
 	}
 	for _, op := range operations {
+		r, remains := byKey[op.Family+"/"+op.ID]
 		if op.Family == "acp_launchers" {
-			if op.Action == "delete" {
+			if !remains {
 				if _, err := tx.ExecContext(ctx, "DELETE FROM acp_launchers WHERE id=?", op.ID); err != nil {
 					return err
 				}
 				continue
 			}
-			r := byKey[op.Family+"/"+op.ID]
 			if err := writeACPLauncher(ctx, tx, r); err != nil {
 				return err
 			}
 			continue
 		}
-		if op.Family != "routes" && op.Family != "agents" && op.Family != "connectors" && op.Family != "mcp_services" && op.Family != "logical_models" && op.Family != "provider_models" {
-			return fmt.Errorf("repair only supports routes, agents and connector records")
-		}
 		if op.Family == "provider_models" {
+			if op.Action == "create" {
+				continue // New models were inserted with the generated models above.
+			}
 			var key []string
 			if err := json.Unmarshal([]byte(op.ID), &key); err != nil || len(key) != 2 {
 				return fmt.Errorf("provider model repair requires compound JSON identity")
 			}
-			if op.Action == "delete" {
+			// A subsequent route conversion can recreate an explicitly deleted
+			// model. Persist the staged result for the existing SQLite key.
+			if !remains {
 				if _, err := tx.ExecContext(ctx, `DELETE FROM model_configs WHERE provider_id=? AND upstream_model=?`, key[0], key[1]); err != nil {
 					return err
 				}
 			} else {
-				r := byKey[op.Family+"/"+op.ID]
 				if _, err := tx.ExecContext(ctx, `UPDATE model_configs SET data=? WHERE provider_id=? AND upstream_model=?`, string(r.Data), key[0], key[1]); err != nil {
 					return err
 				}
 			}
 			continue
 		}
-		if op.Action == "delete" {
+		if !remains {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM `+op.Family+` WHERE id=?`, op.ID); err != nil {
 				return err
 			}
 			continue
 		}
-		r := byKey[op.Family+"/"+op.ID]
 		if op.Family == "logical_models" {
 			if _, err := tx.ExecContext(ctx, `UPDATE logical_models SET data=? WHERE id=?`, string(r.Data), op.ID); err != nil {
 				return err

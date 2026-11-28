@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/agent-guide/agent-gateway/internal/strictjson"
 	acplauncher "github.com/agent-guide/agent-gateway/pkg/acp/launcher"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/llmroute"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
@@ -42,6 +43,9 @@ func recordKey(values []string) string {
 }
 
 func object(data []byte) (map[string]json.RawMessage, error) {
+	if _, err := strictjson.Parse(data, len(data), 64); err != nil {
+		return nil, err
+	}
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(data, &obj); err != nil {
 		return nil, err
@@ -192,8 +196,11 @@ func Inspect(records []Record) []Issue {
 				if _, err := CanonicalTarget(r.Data); err != nil {
 					add("target_policy", err.Error())
 				} else {
-					add("target_policy", "convert-target with an explicit model allowlist to ProviderModel references")
+					add("target_policy", "convert-target with an explicit model allowlist to ProviderModel references. For export, use --allow-model route-id=upstream-model")
 				}
+			}
+			if hasInlineModelTargets(policy) {
+				add("target_policy.model_targets", "extract-models for a stored route or explicitly replace the static route")
 			}
 			if kind == "models" {
 				var p llmroute.RouteModelPolicy
@@ -215,7 +222,7 @@ func Inspect(records []Record) []Issue {
 			if _, acp, err := rawACP(obj); err == nil && acp != nil {
 				name := acpLauncherReference(acp)
 				if hasLegacyACPFields(acp) {
-					add("runtime.acp", "explicitly replace the legacy Agent ACP configuration")
+					add("runtime.acp", "use --export-repairs for legacy built-in defaults or explicitly replace the Agent ACP configuration")
 				} else if name == "" {
 					add("runtime.acp.launcher", "replace with a registered ACP launcher name")
 				} else if _, known := launchers[name]; !known {
@@ -228,7 +235,7 @@ func Inspect(records []Record) []Issue {
 					add("policy", "replace invalid policy")
 					continue
 				}
-				if budget, ok := policy["budget"]; ok && !bytes.Equal(bytes.TrimSpace(budget), []byte("null")) {
+				if hasAgentBudget(policy) {
 					add("policy.budget", "budget is not enforced; explicitly remove-budget or replace/delete the Agent")
 				}
 			}
@@ -244,6 +251,28 @@ func Inspect(records []Record) []Issue {
 	return issues
 }
 
+func hasAgentBudget(policy map[string]json.RawMessage) bool {
+	budget, ok := policy["budget"]
+	return ok && !bytes.Equal(bytes.TrimSpace(budget), []byte("null"))
+}
+
+func removeAgentBudget(data json.RawMessage) (json.RawMessage, error) {
+	obj, err := object(data)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := object(obj["policy"])
+	if err != nil {
+		return nil, err
+	}
+	delete(policy, "budget")
+	obj["policy"], err = json.Marshal(policy)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(obj)
+}
+
 type Operation struct {
 	Family string          `json:"family"`
 	ID     string          `json:"id"`
@@ -254,6 +283,24 @@ type Operation struct {
 // Apply stages the whole batch. It never modifies the caller's records.
 // Validation and persistence belong to the enclosing offline transaction.
 func Apply(records []Record, operations []Operation) ([]Record, error) {
+	out, err := applyOperations(records, operations)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateACPLauncherRemovals(records, operations); err != nil {
+		return nil, err
+	}
+	if issues := Inspect(out); len(issues) > 0 {
+		var errs []error
+		for _, i := range issues {
+			errs = append(errs, fmt.Errorf("%s/%s %s: %s", i.Family, i.ID, i.Field, i.Action))
+		}
+		return nil, errors.Join(errs...)
+	}
+	return out, nil
+}
+
+func applyOperations(records []Record, operations []Operation) ([]Record, error) {
 	out := append([]Record(nil), records...)
 	seen := map[string]bool{}
 	for _, op := range operations {
@@ -269,12 +316,12 @@ func Apply(records []Record, operations []Operation) ([]Record, error) {
 				break
 			}
 		}
-		if op.Family == "acp_launchers" && op.Action == "create" {
+		if op.Action == "create" && (op.Family == "acp_launchers" || op.Family == "provider_models") {
 			if index >= 0 {
 				return nil, fmt.Errorf("record %s already exists", key)
 			}
 			// The final inspection validates the stored definition and its identity.
-			out = append(out, Record{Family: op.Family, ID: op.ID, Data: op.Data})
+			out = append(out, Record{Family: op.Family, ID: op.ID, Data: bytes.Clone(op.Data)})
 			continue
 		}
 		if index < 0 {
@@ -309,7 +356,7 @@ func Apply(records []Record, operations []Operation) ([]Record, error) {
 		case "extract-models":
 			converted, models, err := ExtractModels(*r)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("%s: %w", key, err)
 			}
 			out[index] = converted
 			for _, m := range models {
@@ -326,7 +373,7 @@ func Apply(records []Record, operations []Operation) ([]Record, error) {
 			}
 			converted, models, err := ConvertProviderRoute(*r, op.Data)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("%s: %w", key, err)
 			}
 			out[index] = converted
 			for _, m := range models {
@@ -345,30 +392,14 @@ func Apply(records []Record, operations []Operation) ([]Record, error) {
 			if op.Family != "agents" {
 				return nil, fmt.Errorf("remove-budget requires agents")
 			}
-			obj, err := object(r.Data)
+			data, err := removeAgentBudget(r.Data)
 			if err != nil {
 				return nil, err
 			}
-			policy, err := object(obj["policy"])
-			if err != nil {
-				return nil, err
-			}
-			delete(policy, "budget")
-			obj["policy"], _ = json.Marshal(policy)
-			r.Data, _ = json.Marshal(obj)
+			r.Data = data
 		default:
 			return nil, fmt.Errorf("unsupported action %q", op.Action)
 		}
-	}
-	if err := validateACPLauncherRemovals(records, operations); err != nil {
-		return nil, err
-	}
-	if issues := Inspect(out); len(issues) > 0 {
-		var errs []error
-		for _, i := range issues {
-			errs = append(errs, fmt.Errorf("%s/%s %s: %s", i.Family, i.ID, i.Field, i.Action))
-		}
-		return nil, errors.Join(errs...)
 	}
 	return out, nil
 }
