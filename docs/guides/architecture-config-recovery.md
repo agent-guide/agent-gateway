@@ -6,8 +6,8 @@ configuration that will be loaded with it. It does not start the gateway, call
 Admin, perform Agent Card requests, or run schema migrations. Inspection opens
 SQLite read-only and reports resource IDs, fields, and repair actions as JSON.
 An existing legacy `mcp_services` table requires conversion even when empty.
-An empty array and exit code zero indicate a successful recheck. Use absolute
-paths when invoking the script from another directory.
+An empty array and exit code zero indicate a successful recheck. Relative file
+paths are resolved from the directory where you invoke the script.
 
 ```sh
 scripts/repair-architecture-config --db /absolute/path/gateway.db \

@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+AGW_CONFIG_REPAIR_CALLER_DIR=$(pwd -P)
+export AGW_CONFIG_REPAIR_CALLER_DIR
 repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-cd "$repo_dir"
-exec go run ./scripts/repair-architecture-config-go "$@"
+exec go -C "$repo_dir" run ./scripts/repair-architecture-config-go "$@"

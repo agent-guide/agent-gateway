@@ -7,10 +7,56 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestRepairScriptResolvesRelativePathsFromCaller(t *testing.T) {
+	script, err := filepath.Abs("../repair-architecture-config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	work := filepath.Join(dir, "caller directory")
+	if err := os.Mkdir(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(dir, "config.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE agents (id TEXT PRIMARY KEY, tag TEXT, config TEXT, created_at DATETIME, updated_at DATETIME);
+		INSERT INTO agents (id, config) VALUES ('assistant',
+			'{"id":"assistant","name":"Assistant","runtime":{"type":"acp","acp":{"launcher":"codex","cwd":"/workspace"}},"policy":{"budget":{}}}')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "static.yaml"), []byte("apiVersion: gateway.agw/v1alpha1\nkind: GatewayBundle\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "choices.json"), []byte(`[{"family":"agents","id":"assistant","action":"remove-budget"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"--export-repairs", "./repair plan.json", "--repair", "./choices.json"},
+		{"--repair", "./repair plan.json", "--backup", "../before repair.db"},
+	} {
+		cmd := exec.CommandContext(t.Context(), script, append([]string{"--db=../config.db", "--static-config", "./static.yaml"}, args...)...)
+		cmd.Dir = work
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", args[0], err, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "before repair.db")); err != nil {
+		t.Fatal(err)
+	}
+	var removed bool
+	if err := db.QueryRow(`SELECT json_type(config, '$.policy.budget') IS NULL FROM agents WHERE id='assistant'`).Scan(&removed); err != nil || !removed {
+		t.Fatalf("budget removed = %v, err = %v", removed, err)
+	}
+}
 
 func TestReservedACPLauncherRepairRequiresExplicitAgentChoice(t *testing.T) {
 	dir := t.TempDir()
