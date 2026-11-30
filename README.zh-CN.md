@@ -168,6 +168,8 @@ MCP 协议类型与上游连接使用官方 Go SDK。Streamable HTTP 和 stdio �
   Credential、VirtualKey，以及按领域区分的准入限流。
 - **运维：**SQLite 持久化、Admin API、声明式 Bundle、持久化 Usage Event、
   Interaction 视图、Prometheus 指标和可选 OTLP 导出。
+  ACP 指标支持按 `launcher_id` 筛选和分组。使用新二进制打开现有
+  SQLite 数据库时，请参阅[升级指南](docs/guides/upgrade.md#upgrading-the-sqlite-usage-schema)。
 - **入口 Profile：**OpenAI 兼容、Anthropic Messages、独立的 Claude Code 兼容
   `cc` Profile、MCP、通用 Agent Turn 和 A2A Protocol 1.0 JSON-RPC。
 - **分发模式：**用于 Caddy Runtime 的 `agw`、独立守护进程 `agwd`，以及负责

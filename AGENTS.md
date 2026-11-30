@@ -364,6 +364,9 @@ Implemented families:
   `POST /admin/llm/providers/{id}/recover`. Unconfirmed outcomes block new
   execution and conflicting writes until verified; recovery never replays writes.
 - metrics: summaries (with combined drop/failure, rejected-event and public sink health counters), per-protocol LLM/MCP/ACP timeseries and breakdowns, unified interaction summary/timeseries across all typed event tables, recent interaction events, and the Prometheus exposition endpoint `GET /admin/metrics/prometheus`
+  ACP metrics use `launcher_id` in SQLite, launcher filters, grouping, and event
+  responses.
+
 Stubbed families currently return `501 Not Implemented`:
 
 - `/admin/memory/...` (reserved; memory is not implemented)

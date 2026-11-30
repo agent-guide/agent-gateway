@@ -675,6 +675,8 @@ The current implementation includes:
 - SQLite-backed usage metrics summaries and recent interaction event inspection,
   including unified AgentRoute dimensions and typed ACP/builtin/A2A persistence;
   Agent ingress carries direct `agent_id`, `run_id`, and `runtime_type`.
+  SQLite and the ACP metrics API store and query the recorded launcher by
+  `launcher_id`.
 - bounded-label Prometheus counters grouped by `route_kind` and `runtime_type`
 - OTLP span export of usage events to an OpenTelemetry collector (opt-in via the `metrics.otlp` config)
 

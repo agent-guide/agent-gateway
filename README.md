@@ -181,6 +181,9 @@ publishing routes serve the handshake-based HTTP POST/JSON profile. [MCP archite
   limits.
 - **Operations:** SQLite persistence, Admin APIs, declarative Bundles, durable
   usage events, interaction views, Prometheus metrics, and optional OTLP export.
+  ACP metrics support filtering and grouping by `launcher_id`. Follow the
+  [upgrade guide](docs/guides/upgrade.md#upgrading-the-sqlite-usage-schema)
+  when reusing a SQLite database with a newer binary.
 - **Ingress profiles:** OpenAI-compatible, Anthropic Messages, the separate
   Claude Code-compatible `cc` profile, MCP, common Agent turns, and A2A Protocol
   1.0 JSON-RPC.

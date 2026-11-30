@@ -230,13 +230,13 @@ func TestUnifiedAgentACPSpanHasCommonIdentityWithoutServiceIdentity(t *testing.T
 	ev := testInteraction()
 	ev.RouteID, ev.RouteKind, ev.RouteProtocol = "agent:reviewer:review", "agent", "at"
 	ev.AgentID, ev.RuntimeType, ev.RunID = "reviewer", "acp", "run-123"
-	stub, err := spanStub(usage.ACPUsageEvent{InteractionEvent: ev, AgentType: "codex", Operation: "turn"})
+	stub, err := spanStub(usage.ACPUsageEvent{InteractionEvent: ev, LauncherID: "codex", Operation: "turn"})
 	if err != nil {
 		t.Fatalf("spanStub() error = %v", err)
 	}
 	for key, want := range map[string]string{
 		"agw.route.kind": "agent", "agw.route.protocol": "at", "agw.agent.id": "reviewer",
-		"agw.agent.runtime_type": "acp", "agw.agent.run_id": "run-123",
+		"agw.agent.runtime_type": "acp", "agw.agent.run_id": "run-123", "agw.acp.agent_type": "codex",
 	} {
 		v, ok := attrValue(t, stub.Attributes, key)
 		if !ok || v.AsString() != want {

@@ -35,6 +35,13 @@ starting the new gateway.
    [offline recovery guide](architecture-config-recovery.md), and
    [MCP architecture](../architecture/mcp-architecture.md).
 
+## Upgrading the SQLite usage schema
+
+Stop the gateway and back up SQLite before upgrading. Startup renames the
+historical ACP `agent_type` column to `launcher_id`. Update ACP metrics
+filters and grouping to use `launcher_id` and use `agent_id` when reading
+confirmed Agent interaction history.
+
 ## Upgrading to v0.8.0-preview.1
 
 This upgrade changes MCP services to Connectors and extracts LogicalModels

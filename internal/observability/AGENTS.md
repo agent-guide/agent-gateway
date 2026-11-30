@@ -15,8 +15,9 @@ operational descriptions in the architecture documentation rather than here.
   bounded `runtime_type` while preserving `route_kind=agent`.
   `route_protocol=at` identifies Agent Turn Protocol ingress and
   `route_protocol=a2a` identifies native A2A ingress. Stamp `agent_id` directly
-  from AgentRoute; never use the historical ACP `service_id` column as an
-  active Agent identity.
+  from AgentRoute.
+- ACP events record the launcher ID from the Agent definition at execution.
+  SQLite and Admin event queries use `launcher_id`.
 - A failed span without an explicit `error_type` maps 4xx statuses to
   `client_error` and other statuses to `internal_error`.
 - When the dispatcher passes an unhandled request to the next handler, call

@@ -182,11 +182,8 @@ func mergeBuiltin(dst *BuiltinExtension, src BuiltinExtension) {
 }
 
 func mergeACP(dst *ACPExtension, src ACPExtension) {
-	if src.ServiceID != "" {
-		dst.ServiceID = src.ServiceID
-	}
-	if src.AgentType != "" {
-		dst.AgentType = src.AgentType
+	if src.LauncherID != "" {
+		dst.LauncherID = src.LauncherID
 	}
 	if src.Operation != "" {
 		dst.Operation = src.Operation

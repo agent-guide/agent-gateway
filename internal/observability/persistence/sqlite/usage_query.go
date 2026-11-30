@@ -59,7 +59,14 @@ func (q *UsageQueries) ListEvents(kind string, opts usage.EventListOptions) (usa
 	if err != nil {
 		return usage.EventListResponse{}, err
 	}
-	response, err := q.listRows("SELECT * FROM "+table, table, filters, opts)
+	columns := "*"
+	switch kind {
+	case "mcp":
+		columns = strings.Join(mcpUsageInsertColumns, ", ")
+	case "acp":
+		columns = strings.Join(acpUsageInsertColumns, ", ")
+	}
+	response, err := q.listRows("SELECT "+columns+" FROM "+table, table, filters, opts)
 	if err != nil {
 		return response, err
 	}
@@ -114,7 +121,7 @@ func interactionListBaseQuery() string {
 	query := "SELECT * FROM (" +
 		"SELECT " + baseCols + ", NULL AS service_id, NULL AS session_id, NULL AS operation, NULL AS permission_request_id, NULL AS link_trace_id, NULL AS link_span_id, NULL AS tool_name, upstream_model, " + llmExtra + " FROM llm_usage_events UNION ALL " +
 		"SELECT " + baseCols + ", service_id, NULL AS session_id, NULL AS operation, NULL AS permission_request_id, NULL AS link_trace_id, NULL AS link_span_id, tool_name, NULL AS upstream_model, " + nullExtra + " FROM mcp_usage_events UNION ALL " +
-		"SELECT " + baseCols + ", service_id, session_id, operation, permission_request_id, NULL AS link_trace_id, NULL AS link_span_id, NULL AS tool_name, NULL AS upstream_model, " + nullExtra + " FROM acp_usage_events UNION ALL " +
+		"SELECT " + baseCols + ", NULL AS service_id, session_id, operation, permission_request_id, NULL AS link_trace_id, NULL AS link_span_id, NULL AS tool_name, NULL AS upstream_model, " + nullExtra + " FROM acp_usage_events UNION ALL " +
 		"SELECT " + baseCols + ", NULL AS service_id, session_id, operation, permission_request_id, link_trace_id, link_span_id, NULL AS tool_name, NULL AS upstream_model, " + nullExtra + " FROM builtin_usage_events UNION ALL " +
 		"SELECT " + baseCols + ", NULL AS service_id, NULL AS session_id, NULL AS operation, NULL AS permission_request_id, NULL AS link_trace_id, NULL AS link_span_id, NULL AS tool_name, NULL AS upstream_model, " + nullExtra + " FROM a2a_usage_events) interactions"
 	return query
@@ -142,7 +149,7 @@ var (
 		COALESCE(AVG(latency_ms),0) AS avg_latency_ms`
 
 	acpGroups = map[string]string{
-		"route_id": "route_id", "route_protocol": "route_protocol", "service_id": "service_id", "virtual_key_id": "virtual_key_id", "agent_type": "agent_type", "operation": "operation", "run_id": "run_id", "runtime_type": "runtime_type",
+		"route_id": "route_id", "route_protocol": "route_protocol", "virtual_key_id": "virtual_key_id", "launcher_id": "launcher_id", "operation": "operation", "run_id": "run_id", "runtime_type": "runtime_type",
 	}
 	acpMeasures = `COUNT(*) AS request_count, COALESCE(SUM(CASE WHEN operation='turn' THEN 1 ELSE 0 END),0) AS turn_count,
 		COALESCE(SUM(success),0) AS success_count, COALESCE(SUM(CASE WHEN success=0 THEN 1 ELSE 0 END),0) AS failure_count,
@@ -211,7 +218,7 @@ func interactionAggregateTable() string {
 	return "(" +
 		"SELECT " + baseCols + ", NULL AS service_id, NULL AS session_id FROM llm_usage_events UNION ALL " +
 		"SELECT " + baseCols + ", service_id, NULL AS session_id FROM mcp_usage_events UNION ALL " +
-		"SELECT " + baseCols + ", service_id, session_id FROM acp_usage_events UNION ALL " +
+		"SELECT " + baseCols + ", NULL AS service_id, session_id FROM acp_usage_events UNION ALL " +
 		"SELECT " + baseCols + ", NULL AS service_id, session_id FROM builtin_usage_events WHERE COALESCE(operation, '') <> 'permission_expire' UNION ALL " +
 		"SELECT " + baseCols + ", NULL AS service_id, NULL AS session_id FROM a2a_usage_events) interactions"
 }
@@ -419,8 +426,8 @@ func eventTable(kind string) (string, map[string]string, error) {
 		}, nil
 	case "acp":
 		return "acp_usage_events", map[string]string{
-			"route_id": "route_id", "route_protocol": "route_protocol", "service_id": "service_id", "virtual_key_id": "virtual_key_id",
-			"agent_type": "agent_type", "operation": "operation", "thread_id": "thread_id", "session_id": "session_id",
+			"route_id": "route_id", "route_protocol": "route_protocol", "virtual_key_id": "virtual_key_id",
+			"launcher_id": "launcher_id", "operation": "operation", "thread_id": "thread_id", "session_id": "session_id",
 			"agent_id": "agent_id", "run_id": "run_id", "runtime_type": "runtime_type",
 		}, nil
 	case "builtin":

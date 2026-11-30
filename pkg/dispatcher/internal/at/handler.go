@@ -275,7 +275,7 @@ func setAgentOperationExtension(ctx context.Context, a agentpkg.Agent, operation
 			launcherID = a.Runtime.ACP.Launcher
 		}
 		span.SetExtension(usage.ACPExtension{
-			AgentType: launcherID, Operation: operation, SessionID: strings.TrimSpace(sessionID), ResultStatus: resultStatus,
+			LauncherID: launcherID, Operation: operation, SessionID: strings.TrimSpace(sessionID), ResultStatus: resultStatus,
 		})
 	case agentpkg.RuntimeTypeBuiltin:
 		span.SetExtension(usage.BuiltinExtension{Operation: operation, SessionID: strings.TrimSpace(sessionID), ResultStatus: resultStatus})

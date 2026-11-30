@@ -2442,7 +2442,7 @@ func TestACPAdminAuditUsesDirectAgentIdentityWithoutServiceID(t *testing.T) {
 		t.Fatalf("status/events = %d/%#v", rec.Code, sink.events)
 	}
 	ev, ok := sink.events[0].(usage.ACPUsageEvent)
-	if !ok || ev.RouteID != "/admin/acp" || ev.RouteKind != "acp" || ev.RouteProtocol != "admin" || ev.AgentID != "acp-agent" || ev.RuntimeType != agentpkg.RuntimeTypeACP || ev.ServiceID != "" || ev.Operation != "thread_close" || ev.ThreadID != "thread-1" || ev.ResultStatus != "error" {
+	if !ok || ev.RouteID != "/admin/acp" || ev.RouteKind != "acp" || ev.RouteProtocol != "admin" || ev.AgentID != "acp-agent" || ev.RuntimeType != agentpkg.RuntimeTypeACP || ev.Operation != "thread_close" || ev.ThreadID != "thread-1" || ev.ResultStatus != "error" {
 		t.Fatalf("ACP Admin audit = %#v", sink.events[0])
 	}
 }

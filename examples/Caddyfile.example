@@ -232,7 +232,8 @@
 		metrics {
 			retention_days 30
 			max_agent_depth 0
-			# Filter or group ACP metrics by launcher_id through the Admin API.
+			# SQLite stores launcher_id for ACP metrics and the Admin API can
+			# filter or group by it. See docs/guides/upgrade.md for existing stores.
 
 			# Optional OTLP usage-event export. Every LLM/MCP/ACP/builtin usage
 			# event is exported as an OpenTelemetry span in addition to SQLite

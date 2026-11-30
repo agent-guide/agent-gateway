@@ -30,6 +30,33 @@ func TestUsageFinalizedHasNoSQLDefault(t *testing.T) {
 	}
 }
 
+func TestMigrateACPLauncherID(t *testing.T) {
+	backend, err := configsqlite.Open(t.Context(), configsqlite.Config{SQLitePath: t.TempDir() + "/usage.db"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	db := backend.Database()
+	if err := MigrateUsageTables(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []string{
+		`ALTER TABLE acp_usage_events RENAME COLUMN launcher_id TO agent_type`,
+		`INSERT INTO acp_usage_events (event_id, span_id, started_at, finished_at, agent_type) VALUES ('old-acp', 'span', 1, 2, 'codex')`,
+	} {
+		if err := db.Exec(statement).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := MigrateUsageTables(db); err != nil {
+		t.Fatal(err)
+	}
+	events, err := NewUsageQueries(db).ListEvents("acp", usage.EventListOptions{Filters: map[string]string{"launcher_id": "codex"}})
+	if err != nil || len(events.Items) != 1 || events.Items[0]["event_id"] != "old-acp" {
+		t.Fatalf("ACP events = %#v, error = %v", events.Items, err)
+	}
+}
+
 func TestUsageWriterColumnsMatchSchema(t *testing.T) {
 	backend, err := configsqlite.Open(t.Context(), configsqlite.Config{SQLitePath: t.TempDir() + "/usage.db"}, nil)
 	if err != nil {
@@ -533,18 +560,16 @@ func TestInteractionAggregatesSupportUnifiedFilters(t *testing.T) {
 		t.Fatalf("MigrateUsageTables() error = %v", err)
 	}
 	now := time.Now().UTC()
-	// Two ACP sessions on the same service plus an LLM event that carries neither
-	// a service_id nor a session_id. The new filters must narrow to just the
-	// matching ACP rows.
+	// Service filters select MCP rows. Session and run filters select ACP rows.
 	if err := InsertACPUsageEvent(db, usage.ACPUsageEvent{
 		InteractionEvent: usage.InteractionEvent{EventID: "acp-a", SpanID: "s1", StartedAt: now, FinishedAt: now, RouteID: "acp-route", RouteKind: "acp", Success: true, StatusCode: 200, RunID: "run-1"},
-		ServiceID:        "codex-main", AgentType: "codex", Operation: "turn", SessionID: "sess-1",
+		LauncherID:       "codex", Operation: "turn", SessionID: "sess-1",
 	}); err != nil {
 		t.Fatalf("insert acp-a: %v", err)
 	}
 	if err := InsertACPUsageEvent(db, usage.ACPUsageEvent{
 		InteractionEvent: usage.InteractionEvent{EventID: "acp-b", SpanID: "s2", StartedAt: now, FinishedAt: now, RouteID: "acp-route", RouteKind: "acp", Success: true, StatusCode: 200, RunID: "run-2"},
-		ServiceID:        "codex-main", AgentType: "codex", Operation: "turn", SessionID: "sess-2",
+		LauncherID:       "codex", Operation: "turn", SessionID: "sess-2",
 	}); err != nil {
 		t.Fatalf("insert acp-b: %v", err)
 	}
@@ -554,19 +579,24 @@ func TestInteractionAggregatesSupportUnifiedFilters(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("insert llm-1: %v", err)
 	}
+	if err := InsertMCPUsageEvent(db, usage.MCPUsageEvent{
+		InteractionEvent: usage.InteractionEvent{EventID: "mcp-1", SpanID: "s4", StartedAt: now, FinishedAt: now, RouteKind: "mcp"},
+		ServiceID:        "docs",
+	}); err != nil {
+		t.Fatalf("insert mcp-1: %v", err)
+	}
 
 	q := NewUsageQueries(db)
 
-	// service_id narrows to both ACP rows (the LLM row projects NULL service_id).
-	byService, err := q.InteractionsSummary(usage.BreakdownOptions{GroupBy: "route_kind", Limit: 10, Filters: map[string]string{"service_id": "codex-main"}})
+	byService, err := q.InteractionsSummary(usage.BreakdownOptions{GroupBy: "route_kind", Limit: 10, Filters: map[string]string{"service_id": "docs"}})
 	if err != nil {
 		t.Fatalf("InteractionsSummary(service_id) error = %v", err)
 	}
-	if len(byService.Items) != 1 || byService.Items[0]["group_value"] != "acp" {
-		t.Fatalf("service_id summary = %#v, want only acp group", byService.Items)
+	if len(byService.Items) != 1 || byService.Items[0]["group_value"] != "mcp" {
+		t.Fatalf("service_id summary = %#v, want only mcp group", byService.Items)
 	}
-	if rc := byService.Items[0]["request_count"]; rc != int64(2) {
-		t.Fatalf("service_id summary request_count = %v, want 2", rc)
+	if rc := byService.Items[0]["request_count"]; rc != int64(1) {
+		t.Fatalf("service_id summary request_count = %v, want 1", rc)
 	}
 
 	// session_id narrows to a single ACP session.
@@ -584,11 +614,12 @@ func TestInteractionAggregatesSupportUnifiedFilters(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		filters map[string]string
+		kind    string
 		want    int64
 	}{
-		{name: "service", filters: map[string]string{"service_id": "codex-main"}, want: 2},
-		{name: "session", filters: map[string]string{"session_id": "sess-1"}, want: 1},
-		{name: "run", filters: map[string]string{"run_id": "run-1"}, want: 1},
+		{name: "service", filters: map[string]string{"service_id": "docs"}, kind: "mcp", want: 1},
+		{name: "session", filters: map[string]string{"session_id": "sess-1"}, kind: "acp", want: 1},
+		{name: "run", filters: map[string]string{"run_id": "run-1"}, kind: "acp", want: 1},
 	} {
 		t.Run("timeseries_"+tc.name, func(t *testing.T) {
 			series, err := q.InteractionsTimeseries(usage.TimeseriesOptions{
@@ -597,8 +628,8 @@ func TestInteractionAggregatesSupportUnifiedFilters(t *testing.T) {
 			if err != nil {
 				t.Fatalf("InteractionsTimeseries() error = %v", err)
 			}
-			if len(series.Items) != 1 || series.Items[0]["group_value"] != "acp" {
-				t.Fatalf("InteractionsTimeseries() items = %#v, want only acp", series.Items)
+			if len(series.Items) != 1 || series.Items[0]["group_value"] != tc.kind {
+				t.Fatalf("InteractionsTimeseries() items = %#v, want only %s", series.Items, tc.kind)
 			}
 			if got := series.Items[0]["request_count"]; got != tc.want {
 				t.Fatalf("InteractionsTimeseries() request_count = %v, want %d", got, tc.want)
@@ -621,9 +652,18 @@ func TestAgentAttributionDoesNotUseHistoricalACPServiceID(t *testing.T) {
 	// active Agent identity after the unified route cutover.
 	if err := InsertACPUsageEvent(db, usage.ACPUsageEvent{
 		InteractionEvent: usage.InteractionEvent{EventID: "acp-svc-only", SpanID: "s1", StartedAt: now, FinishedAt: now, RouteID: "unlisted-route", RouteKind: "acp", Success: true, StatusCode: 200},
-		ServiceID:        "codex-main", AgentType: "codex", Operation: "turn", SessionID: "sess-1",
+		LauncherID:       "codex", Operation: "turn", SessionID: "sess-1",
 	}); err != nil {
 		t.Fatalf("insert acp: %v", err)
+	}
+	if err := db.Exec(`ALTER TABLE acp_usage_events ADD COLUMN service_id TEXT`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`UPDATE acp_usage_events SET service_id = 'codex-main' WHERE event_id = 'acp-svc-only'`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateUsageTables(db); err != nil {
+		t.Fatal(err)
 	}
 	// Untagged MCP event whose service_id COLLIDES with the agent's ACP service id
 	// (acp_services and connectors are separate stores with no global id
@@ -636,7 +676,7 @@ func TestAgentAttributionDoesNotUseHistoricalACPServiceID(t *testing.T) {
 	}
 	if err := InsertACPUsageEvent(db, usage.ACPUsageEvent{
 		InteractionEvent: usage.InteractionEvent{EventID: "agent-acp", SpanID: "s3", StartedAt: now, FinishedAt: now, RouteID: "agent-route", RouteKind: "agent", RouteProtocol: "at", Success: true, StatusCode: 200, AgentID: "coding-agent", RunID: "run-1", RuntimeType: "acp"},
-		AgentType:        "codex", Operation: "turn", SessionID: "sess-new",
+		LauncherID:       "codex", Operation: "turn", SessionID: "sess-new",
 	}); err != nil {
 		t.Fatalf("insert unified acp: %v", err)
 	}
@@ -821,7 +861,7 @@ func TestUsageWriterQuerySummaryAndEvents(t *testing.T) {
 	}
 	if err := InsertACPUsageEvent(db, usage.ACPUsageEvent{
 		InteractionEvent: usage.InteractionEvent{EventID: "ev-3", SpanID: "span-3", StartedAt: now, FinishedAt: now, RouteID: "acp-route", RouteKind: "acp", RouteProtocol: "acp", Success: true, StatusCode: 200},
-		ServiceID:        "acp-svc", AgentType: "codex", Operation: "turn",
+		LauncherID:       "codex", Operation: "turn",
 	}); err != nil {
 		t.Fatalf("InsertACPUsageEvent() error = %v", err)
 	}
@@ -832,7 +872,7 @@ func TestUsageWriterQuerySummaryAndEvents(t *testing.T) {
 	if len(acpSummary.Items) != 1 || acpSummary.Items[0]["group_value"] != "turn" {
 		t.Fatalf("acp summary = %#v, want turn", acpSummary.Items)
 	}
-	acpSeries, err := q.ACPTimeseries(usage.TimeseriesOptions{Bucket: "hour", GroupBy: "agent_type"})
+	acpSeries, err := q.ACPTimeseries(usage.TimeseriesOptions{Bucket: "hour", GroupBy: "launcher_id"})
 	if err != nil {
 		t.Fatalf("ACPTimeseries() error = %v", err)
 	}

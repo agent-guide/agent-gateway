@@ -91,8 +91,7 @@ type MCPUsageEvent struct {
 
 type ACPUsageEvent struct {
 	InteractionEvent
-	ServiceID           string
-	AgentType           string
+	LauncherID          string
 	Operation           string
 	ThreadID            string
 	SessionID           string
@@ -181,8 +180,7 @@ type MCPExtension struct {
 }
 
 type ACPExtension struct {
-	ServiceID           string
-	AgentType           string
+	LauncherID          string
 	Operation           string
 	ThreadID            string
 	SessionID           string
