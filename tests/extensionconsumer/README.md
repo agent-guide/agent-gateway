@@ -25,14 +25,16 @@ replacement belongs in this module's checked-in files.
 
 The checked-in dependency pins published Community `v0.7.0` with module and
 go.mod checksums. `make test-extension-consumer-release` verifies that dependency
-using fresh caches, `GOWORK=off` and no replacement. Both this gate and the
-independent paired consumer's release gate passed; the paired Linux release CI
-also passed. The designated production surfaces follow the package/symbol/tag
+using fresh caches, `GOWORK=off` and no replacement. It runs the dependency graph
+check and Community process tests from the pinned module source. The designated
+production surfaces follow the package/symbol/tag
 protection recorded in [release notes](../../docs/releases/v0.7.0.md).
 
 For development, `make test-extension-consumer-candidate COMMUNITY_COMMIT=<exact-commit>`
 archives the committed candidate rather than consuming uncommitted worktree
 changes. Checkout/candidate success does not replace a published-dependency gate.
+Checkout and candidate gates enable the `agw_candidate` test tag to exercise
+public APIs introduced after the pinned release, including OTLP HTTP client spans.
 
 `entry_test.go` walks the transitive public signature types, verifies defensive
 metadata snapshots and the CLI validation projection, rejects direct imports
@@ -65,7 +67,7 @@ three command manifests, both server modes, CLI validate/apply/export with
 configuration preservation, authenticated read-only probes and Community/body
 contracts, OpenAI/Anthropic/cc batch and SSE responses, upstream cancellation,
 MCP tool execution and persisted LLM/MCP usage, selected-backend events, rejection before
-upstream I/O, and shutdown drain. `contracttest.SecretReferences` separately
+upstream I/O, and shutdown drain. `pkg/extension/contracttest.SecretReferences` separately
 checks syntax-only validation and manager/store reference preservation with the
 environment absent and present. These helpers are test infrastructure; they do
 not add protected production APIs.

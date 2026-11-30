@@ -87,6 +87,8 @@ The first command checks the working checkout using a temporary modfile. The
 candidate command archives the exact Git commit, so local edits cannot change
 its evidence. Release mode downloads the consumer's pinned tag with fresh
 module/build caches, disables workspaces and rejects checked-in replacements.
+The Community dependency graph and process tests come from the selected source
+in each mode, so the test harness and binaries share the same Admin API.
 Candidate proof never satisfies the published-tag gate.
 
 A separately maintained repository can instantiate public

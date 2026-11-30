@@ -3,6 +3,7 @@
 # temporary modfile, never in the checked-in consumer go.mod or a go.work.
 set -eu
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+community=$repo
 work=$(mktemp -d "${TMPDIR:-/tmp}/agw-extension-consumer.XXXXXX")
 cleanup() {
  cleanup_status=$?
@@ -27,11 +28,16 @@ export GOWORK=off
 case "${1:-checkout}" in
  checkout)
   if [ "$#" -ne 0 ]; then echo "usage: $0 [candidate COMMIT | release]" >&2; exit 2; fi
+  # Go selects the toolchain from the checked-in module, even with -modfile.
+  # Carry the candidate's toolchain into the consumer's older module.
+  GOTOOLCHAIN=$(cd "$repo" && go env GOVERSION)
+  export GOTOOLCHAIN
   go mod edit -modfile="$work/go.mod" -replace="github.com/agent-guide/agent-gateway=$repo"
   # The checked-in module graph stays pinned to the published version. Reconcile
   # only the temporary modfile against the candidate dependency graph.
   cd "$repo/tests/extensionconsumer"
   go mod tidy -modfile="$work/go.mod"
+  set -- -tags=agw_candidate
   ;;
  candidate)
   if [ "$#" -ne 2 ]; then echo "usage: $0 candidate COMMIT" >&2; exit 2; fi
@@ -57,17 +63,19 @@ PYTAG
   export GOCACHE="$work/build-cache"
   go mod download -modfile="$work/go.mod"
   echo "Released Community dependency: $(go list -modfile="$work/go.mod" -mod=readonly -m github.com/agent-guide/agent-gateway)"
+  community=$(go list -modfile="$work/go.mod" -mod=readonly -m -f '{{.Dir}}' github.com/agent-guide/agent-gateway)
+  set --
   ;;
  *) echo "usage: $0 [candidate COMMIT | release]" >&2; exit 2 ;;
 esac
 cd "$repo/tests/extensionconsumer"
-go test -modfile="$work/go.mod" -mod=readonly -race ./...
+go test -modfile="$work/go.mod" -mod=readonly -race "$@" ./...
 for command in agw agwd agwctl; do
  go build -modfile="$work/go.mod" -mod=readonly -o "$work/bin/$command" "./cmd/$command"
 done
 AGW_DISTRIBUTION_BIN_DIR="$work/bin" go test -modfile="$work/go.mod" -mod=readonly -race -run TestDistributionProcessContract -count=1 -v .
-cd "$repo"
-go list -deps -f '{{.ImportPath}}' ./cmd/... > "$work/community-deps"
+cd "$community"
+go list -mod=readonly -deps -f '{{.ImportPath}}' ./cmd/... > "$work/community-deps"
 if grep -E '^github.com/agent-guide/agent-gateway-enterprise(/|$)' "$work/community-deps"; then
  echo 'Community commands link private Enterprise code' >&2
  exit 1
@@ -77,4 +85,4 @@ else
   exit "$import_status"
  fi
 fi
-AGW_DISTRIBUTION_BIN_DIR="$work/bin" go test ./tests/distribution -count=1 -v
+AGW_DISTRIBUTION_BIN_DIR="$work/bin" go test -mod=readonly ./tests/distribution -count=1 -v
