@@ -18,7 +18,6 @@ import (
 	"github.com/agent-guide/agent-gateway/internal/statuserr"
 	"github.com/agent-guide/agent-gateway/pkg/gateway"
 	agentroutepkg "github.com/agent-guide/agent-gateway/pkg/gateway/agentroute"
-	mcptracking "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute/tracking"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 	virtualkeypkg "github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
 	"go.uber.org/zap"
@@ -326,11 +325,4 @@ func loggerOrNop(h *Handler) *zap.Logger {
 		return h.logger
 	}
 	return zap.NewNop()
-}
-
-func (h *Handler) mcpRuntimeRegistry() *mcptracking.Registry {
-	if h == nil || h.gateway == nil {
-		return nil
-	}
-	return h.gateway.MCPRuntimeRegistry()
 }

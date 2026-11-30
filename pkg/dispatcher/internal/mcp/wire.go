@@ -1,4 +1,4 @@
-package dispatcher
+package mcp
 
 import (
 	"encoding/json"
@@ -18,7 +18,7 @@ type mcpRequest struct {
 }
 
 func decodeMCPRequest(body []byte) (mcpRequest, int, error) {
-	value, err := strictjson.Parse(body, MaxMCPRequestBodyBytes, 64)
+	value, err := strictjson.Parse(body, maxRequestBodyBytes, 64)
 	if err != nil {
 		return mcpRequest{}, jsonrpc.CodeParseError, fmt.Errorf("decode json-rpc request: %w", err)
 	}

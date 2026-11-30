@@ -19,7 +19,7 @@ This document extends the MCP gateway architecture described in `architecture/mc
 
 The current implementation baseline is:
 
-- MCP routing and dispatch through `pkg/dispatcher/mcp_handler.go` and `pkg/connector`
+- MCP routing and dispatch through `pkg/dispatcher`, `pkg/dispatcher/internal/mcp`, and `pkg/connector`
 - MCP route config in `pkg/gateway/mcproute/`
 - Admin API in `pkg/admin`
 
@@ -60,13 +60,11 @@ Later phases extend route-level policy into route-level tool replacement, where 
 └────────────────────────┬─────────────────────────────────────────┘
                          │ MCP dispatch
                          ▼
-                ┌─────────────────────┐
-                │ pkg/dispatcher      │
-                │ mcp_handler.go      │
-                │                     │
-                │  resolve MCPRoute   │
-                │  (owns tool_policy) │
-                └────────┬────────────┘
+                ┌─────────────────────────────┐
+                │ pkg/dispatcher              │
+                │ Resolve MCPRoute            │
+                │ Delegate to internal/mcp    │
+                └────────┬────────────────────┘
                          │
               ┌──────────┴──────────────┐
               │ tools/list              │ tools/call
@@ -240,7 +238,7 @@ Policy ownership is route-level, so the dispatcher must carry the selected route
 
 Execution flow:
 
-- `pkg/dispatcher/mcp_handler.go`: resolve the route, then call policy-aware helpers using both `route` and `service_id`
+- Resolve the route in `pkg/dispatcher/mcp_handler.go` and call policy-aware helpers with the route and service ID from `pkg/dispatcher/internal/mcp`.
 - `pkg/connector/`: host reusable pure functions for filtering, alias resolution, and override application
 - transport clients remain unchanged
 
@@ -487,7 +485,7 @@ pkg/connector/
 
 ## 9. Integration Points
 
-`pkg/dispatcher/mcp_handler.go`:
+`pkg/dispatcher/internal/mcp/handler.go`:
 - after resolving the `MCPRoute`, use `ListToolsForRoute(ctx, route, cursor)` for `tools/list` requests instead of the service-level `ListToolsPage`
 - use `CallToolForRoute(ctx, route, clientToolName, args, progressCh)` for `tools/call` requests instead of `CallTool`
 - the route-aware helpers apply filtering, alias resolution, and override application before delegating to the underlying service manager methods
