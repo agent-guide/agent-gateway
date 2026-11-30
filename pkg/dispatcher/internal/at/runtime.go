@@ -1,15 +1,12 @@
-package dispatcher
+package at
 
 import (
 	"context"
-	"errors"
 	"net/http"
 
 	"github.com/agent-guide/agent-gateway/internal/httpjson"
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
-	"github.com/agent-guide/agent-gateway/pkg/agent"
 	agentexecution "github.com/agent-guide/agent-gateway/pkg/agent/execution"
-	"github.com/agent-guide/agent-gateway/pkg/configstore"
 )
 
 func bindRuntimeRequestContext(ctx context.Context, agentID, runtimeType, runID, sessionID, requestID string) context.Context {
@@ -23,13 +20,6 @@ func bindRuntimeRequestContext(ctx context.Context, agentID, runtimeType, runID,
 		SessionID: sessionID, RequestID: requestID,
 		TraceID: dims.TraceID, SpanID: dims.SpanID, ParentSpanID: dims.ParentSpanID,
 	})
-}
-
-func normalizeAgentLookupError(err error) error {
-	if errors.Is(err, agent.ErrAgentNotConfigured) || errors.Is(err, configstore.ErrNotFound) {
-		return agentexecution.WrapError(agentexecution.ErrorAgentNotFound, "agent not found", err)
-	}
-	return agentexecution.WrapError(agentexecution.ErrorBackendUnavailable, "agent store is unavailable", err)
 }
 
 func permissionRequestID(decision *agentexecution.PermissionDecision) string {

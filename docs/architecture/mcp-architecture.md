@@ -3,9 +3,9 @@
 ## Scope
 
 This page describes the implemented MCP gateway architecture. The gateway
-terminates the client-facing MCP session, applies route and VirtualKey policy,
-and acts as a protocol-aware MCP client toward an upstream MCP server. It does not
-use Caddy `reverse_proxy` as the MCP execution engine.
+serves client-facing MCP JSON-RPC over HTTP POST and applies route and
+VirtualKey policy. A publishing route can expose an upstream MCP server or the
+configured tools of an HTTP API connector.
 
 Tool policy decisions that are not yet shipped are defined separately in
 [MCP Tool Policy](../design/mcp-tool-policy.md).
@@ -17,10 +17,12 @@ MCP client
   -> http.handlers.agent_route_dispatcher (mcp enabled)
   -> pkg/dispatcher.Handler.dispatchMCP
   -> pkg/gateway/mcproute resolver
+  -> pkg/dispatcher/internal/mcp (JSON-RPC ingress and runtime tracking)
   -> pkg/connector.Manager (admission and execution-generation checks)
-  -> pkg/connector/mcp.Engine (connector-scoped sessions)
-  -> modelcontextprotocol/go-sdk (Streamable HTTP, stdio, or legacy SSE)
-  -> upstream MCP server or local process
+     -> MCP connector -> pkg/connector/mcp.Engine (connector-scoped sessions)
+                      -> modelcontextprotocol/go-sdk -> MCP server or process
+     -> HTTP API connector -> local tool catalog for initialize and tools/list
+                           -> pkg/connector/httpapi.Engine for tools/call
 ```
 
 The shared `pkg/gateway/routecore` manager persists and matches LLM, MCP, and
@@ -34,16 +36,16 @@ JSON fields, including an omitted `isError` on successful tool calls.
 
 ## Configuration And Storage
 
-MCP connectors are stored in `connectors`. MCP routes share the `routes` store
-with other route families and use:
+MCP and HTTP API connectors are stored in `connectors`. MCP routes share the
+`routes` store with other route families and use:
 
 - `kind: mcp`;
 - `protocol: mcp`;
 - host, path-prefix, and method match policy;
 - optional VirtualKey admission;
-- a target policy containing the MCP `connector_id`.
+- a target policy containing the `connector_id`.
 
-Connector definitions select one upstream transport:
+MCP connector definitions select one upstream transport:
 
 - Streamable HTTP with a URL and optional upstream authentication;
 - stdio with a command, arguments, and controlled process environment;
@@ -53,6 +55,9 @@ Connectors and routes participate in Admin CRUD, GatewayBundle validation,
 export, and idempotent apply. Runtime sessions and request history are not
 configuration objects.
 
+HTTP API connectors define a tool catalog with input schemas and HTTP request
+mappings. See the [HTTP API connector guide](../guides/http-api-connectors.md).
+
 ## Request Flow
 
 ```text
@@ -61,14 +66,15 @@ HTTP JSON-RPC request
   -> VirtualKey validation and rate-limit admission
   -> MCP envelope and method validation
   -> connector resolution
-  -> initialize or reuse the upstream session
-  -> execute through the selected transport
+  -> MCP connector: use its upstream session for connector operations
+  -> HTTP API connector: serve tool discovery locally and map tool calls to HTTP
   -> write the MCP JSON-RPC response
   -> finish the interaction event
 ```
 
-The dispatcher applies bounded, strict JSON validation before decoding the
-JSON-RPC envelope with the SDK. It retains exact request IDs and JSON numbers.
+The MCP ingress handler uses bounded, strict JSON parsing to validate request
+envelopes and retain exact JSON numbers for IDs and arguments. The upstream
+transport uses the MCP SDK codec.
 It handles tools, resources, resource templates, prompts, completions, ping,
 roots and the supported notifications. External discovery preserves one page
 and its `nextCursor`. Internal tool catalogs collect all pages, up to 100 pages
@@ -77,8 +83,10 @@ and 10,000 tools, and reject incomplete catalogs.
 Ingress serves the handshake-based HTTP POST/JSON profile through
 `2025-11-25`. It negotiates independently of the upstream, so a gateway client
 can use the legacy handshake with a `2026-07-28` upstream. The gateway reports
-its own server identity and intersects upstream capabilities with the methods
-it exposes. Upstream-only subscriptions and change notifications are omitted.
+its own server identity and intersects MCP upstream capabilities with the
+methods it exposes. HTTP API connectors advertise the tools capability from
+their local catalog. Upstream-only subscriptions and change notifications are
+omitted.
 
 The Admin Connector capabilities endpoint reports the upstream handshake
 identity, negotiated version, and capabilities. HTTP API connectors report

@@ -700,9 +700,8 @@ What the path still must do:
   correct-runtime, proxy-ready Agent snapshot. JSON-RPC POST continues through
   the route's ordinary VirtualKey and rate-limit policy. The served Card
   advertises that POST policy as HTTP Bearer when VirtualKey is required.
-- **Stamp identity**: interaction spans and per-runtime metrics for A2A
-  ingress join the existing attribution bridge (a new `a2a` branch beside
-  `pkg/dispatcher/agent_handler.go`).
+- **Stamp identity.** Native A2A ingress in `pkg/dispatcher/internal/a2a`
+  uses the same Agent attribution and interaction span as other Agent routes.
 - **Attribution is request-level.** Optional read-only frame inspection of
   `taskId`/`contextId` is deferred until there is traffic that needs run-level
   usage; peeking must not rewrite the body.
@@ -718,23 +717,22 @@ Admin capability surfaces present the two implemented paths independently:
 native `protocol=a2a` reachability requires a ready Path A proxy target, while
 common `protocol=at` turns execute through Path B.
 
-Path A has its own dispatch-time admission path; it must not borrow or bypass
-Path B readiness accidentally. `dispatchAgent` is refactored in this order:
+The shared dispatcher matches the route and applies its VirtualKey and rate
+limits before handing the request to `dispatchAgent`. For `protocol=a2a`, the
+shared endpoint matcher limits these checks to JSON-RPC `POST /` after the
+route prefix is stripped. Card discovery and requests rejected for their path
+or method bypass those checks. Both paths carry Agent attribution.
 
-1. resolve the AgentRoute and strip its prefix;
-2. branch on route protocol;
-3. for `protocol=a2a`, accept only JSON-RPC `POST /` or Card
-   `GET /.well-known/agent-card.json`, resolve the Agent definition, reject
-   missing/disabled/wrong-runtime Agents, then call
-   `HTTPRuntimeManager.ResolveProxyTarget(agent_id)` and reject a missing,
-   invalid, or non-ready snapshot before serving the Card, resolving a
-   credential, or forwarding;
-4. for `protocol=at`, retain the existing `/turn`/optional endpoint matcher,
-   resolve the runtime backend, and require `Capabilities().Executable`;
-5. JSON-RPC POST on both protocol branches retains common VirtualKey/rate-limit
-   admission and Agent attribution; the Path A Card GET is the explicit public
-   discovery exception and performs only Agent/snapshot admission plus bounded
-   observability.
+`dispatchAgent` resolves the typed route, strips its prefix, and selects the
+protocol-specific ingress handler.
+
+- `internal/a2a` serves JSON-RPC `POST /` and Card
+  `GET /.well-known/agent-card.json`. Both resolve the Agent definition and
+  require a ready `HTTPRuntimeManager.ResolveProxyTarget(agent_id)` before
+  serving the Card or forwarding a request with its configured credential.
+- `internal/at` serves `/turn` and the optional Agent Turn Protocol endpoints
+  through the selected runtime backend, with `Capabilities().Executable`
+  required before executing the operation.
 
 The A2A branch intentionally does not call `RuntimeRegistry.Resolve("http")`:
 Path A can be ready independently of Path B. Its equivalent executable gate is
@@ -1204,7 +1202,7 @@ Path A (implemented; protocol a2a, no event translation):
 
 Path B (implemented; protocol at, translation):
   client --POST /turn + common envelope--> AgentRoute(protocol at)
-    -> existing dispatch (agent_handler.go)
+    -> Agent Turn Protocol ingress (pkg/dispatcher/internal/at)
     -> agentexecution.Registry.Resolve("http") -> HTTPBackend
     -> HTTPRuntimeManager.ResolveExecution(agent_id)
     -> pkg/a2a/client SendStreamingMessage to selected AgentInterface.url

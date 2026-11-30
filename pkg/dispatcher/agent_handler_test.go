@@ -293,6 +293,22 @@ func TestDispatchAgentRouteEndToEnd(t *testing.T) {
 		t.Fatalf("missing key status = %d, want 401", recNoKey.Code)
 	}
 
+	const unmatchedPath = "/agents/unified/extra"
+	unmatched := httptest.NewRequest(http.MethodGet, unmatchedPath, nil)
+	unmatched.Header.Set("Authorization", "Bearer vk-secret")
+	next := &nextHandler{}
+	recUnmatched := httptest.NewRecorder()
+	eventCount := len(sink.events)
+	if err := handler.Dispatch(recUnmatched, unmatched, next); err != nil {
+		t.Fatalf("Dispatch unmatched AT endpoint: %v", err)
+	}
+	if !next.called || next.path != unmatchedPath || recUnmatched.Code != http.StatusTeapot {
+		t.Fatalf("AT passthrough called/path/status = %t/%q/%d", next.called, next.path, recUnmatched.Code)
+	}
+	if len(sink.events) != eventCount {
+		t.Fatal("AT passthrough emitted a usage event")
+	}
+
 	// Builtin execution over the common envelope.
 	rec := turn(`{"input":"hello"}`)
 	if ct := rec.Header().Get("Content-Type"); ct != "text/event-stream" {
@@ -627,36 +643,6 @@ func TestDispatchAgentRouteACPTurnSuccess(t *testing.T) {
 	}
 }
 
-func TestServeAgentPermissionDecodeFailureMarksTypedError(t *testing.T) {
-	sink := &usage.InMemorySink{}
-	span, ctx := usage.NewObserver(sink).Begin(t.Context(), usage.InteractionDimensions{
-		RouteKind: "agent", AgentID: "acp-agent", RuntimeType: agentpkg.RuntimeTypeACP,
-	})
-	a := agentpkg.Agent{
-		ID: "acp-agent",
-		Runtime: agentpkg.Runtime{Type: agentpkg.RuntimeTypeACP, ACP: &agentpkg.ACPRuntime{
-			Launcher: "opencode",
-		}},
-	}
-	backend := &agentHandlerCapabilityBackend{Backend: executiontest.NewBackend(agentpkg.RuntimeTypeACP)}
-	caps := agentexecution.Capabilities{Executable: true, Permissions: agentexecution.PermissionCapabilities{
-		Interactive: true, ResumeMode: agentexecution.PermissionResumeActiveStream,
-	}}
-	req := httptest.NewRequest(http.MethodPost, "/agents/acp/permission", strings.NewReader(`{"request_id":`)).WithContext(ctx)
-	rec := httptest.NewRecorder()
-
-	err := (&Handler{}).serveAgentPermission(rec, req, backend, a, caps)
-	if err != nil {
-		t.Fatalf("serveAgentPermission: %v", err)
-	}
-	span.Finish(usage.InteractionOutcome{Success: false, StatusCode: rec.Code, ErrorType: string(agentexecution.ErrorInvalidRequest)})
-
-	event := sink.Events[0].(usage.ACPUsageEvent)
-	if rec.Code != http.StatusBadRequest || event.Success || event.Operation != "permission" || event.ResultStatus != "error" || event.ErrorType != string(agentexecution.ErrorInvalidRequest) {
-		t.Fatalf("malformed permission status/event = %d/%+v", rec.Code, event)
-	}
-}
-
 func TestDispatchAgentOptionalCapabilitiesAndPreBackendRejections(t *testing.T) {
 	ctx := t.Context()
 	store, err := configstore.OpenBackend(ctx, "sqlite", configstoresqlite.Config{SQLitePath: t.TempDir() + "/config.db"}, nil)
@@ -704,7 +690,7 @@ func TestDispatchAgentOptionalCapabilitiesAndPreBackendRejections(t *testing.T) 
 		t.Fatalf("permission decision = %+v, want trimmed active-stream decision", got)
 	}
 
-	transcript := httptest.NewRequest(http.MethodGet, "/agents/capable/sessions/session-1/transcript?cwd=%2Fworkspace", nil)
+	transcript := httptest.NewRequest(http.MethodGet, "/agents/capable/sessions/session-%2541/transcript?cwd=%2Fworkspace", nil)
 	recTranscript := httptest.NewRecorder()
 	if err := handler.Dispatch(recTranscript, transcript, nil); err != nil {
 		t.Fatalf("Dispatch transcript: %v", err)
@@ -712,14 +698,14 @@ func TestDispatchAgentOptionalCapabilitiesAndPreBackendRejections(t *testing.T) 
 	if recTranscript.Code != http.StatusOK || len(fake.transcriptCalls) != 1 {
 		t.Fatalf("transcript status/calls = %d/%d, body = %q", recTranscript.Code, len(fake.transcriptCalls), recTranscript.Body.String())
 	}
-	if got := fake.transcriptCalls[0]; got.SessionID != "session-1" || got.CWD != "/workspace" {
+	if got := fake.transcriptCalls[0]; got.SessionID != "session-%41" || got.CWD != "/workspace" {
 		t.Fatalf("transcript request = %+v", got)
 	}
 	var transcriptBody agentexecution.TranscriptResponse
 	if err := json.Unmarshal(recTranscript.Body.Bytes(), &transcriptBody); err != nil {
 		t.Fatalf("decode transcript response: %v", err)
 	}
-	if transcriptBody.SessionID != "session-1" || len(transcriptBody.Messages) != 1 || transcriptBody.Messages[0].Text != "saved reply" {
+	if transcriptBody.SessionID != "session-%41" || len(transcriptBody.Messages) != 1 || transcriptBody.Messages[0].Text != "saved reply" {
 		t.Fatalf("transcript response = %+v", transcriptBody)
 	}
 
@@ -760,22 +746,5 @@ func TestDispatchAgentOptionalCapabilitiesAndPreBackendRejections(t *testing.T) 
 	}
 	if recMissing.Code != http.StatusNotFound || len(fake.TurnCalls()) != 0 {
 		t.Fatalf("missing status/ServeTurn calls = %d/%d, body = %q", recMissing.Code, len(fake.TurnCalls()), recMissing.Body.String())
-	}
-}
-
-func TestAgentRouteSessionReadsCanDiscoverCapabilities(t *testing.T) {
-	handler := &Handler{}
-	backend := &agentHandlerCapabilityBackend{Backend: executiontest.NewBackend(agentpkg.RuntimeTypeACP)}
-	a := agentpkg.Agent{ID: "worker"}
-	req := httptest.NewRequest(http.MethodGet, "/agents/worker/sessions", nil)
-	caps := agentexecution.Capabilities{Sessions: agentexecution.SessionCapabilities{DiscoveryPending: true}}
-
-	list := httptest.NewRecorder()
-	if err := handler.serveAgentSessions(list, req, backend, a, caps); err != nil || list.Code != http.StatusOK || !strings.Contains(list.Body.String(), "discovered") {
-		t.Fatalf("first session list status=%d body=%s err=%v", list.Code, list.Body, err)
-	}
-	transcript := httptest.NewRecorder()
-	if err := handler.serveAgentTranscript(transcript, req, backend, a, "discovered", caps); err != nil || transcript.Code != http.StatusOK || len(backend.transcriptCalls) != 1 {
-		t.Fatalf("first transcript status=%d body=%s err=%v", transcript.Code, transcript.Body, err)
 	}
 }

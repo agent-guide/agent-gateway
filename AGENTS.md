@@ -135,11 +135,13 @@ by removing the route `path_prefix`, validates the VirtualKey, prepares the
 provider payload, resolves the logical model or direct provider target
 (rewriting the provider-facing model for logical-model routes), and invokes the
 LLM protocol handler. The runtime `RoutedProvider` selects and, when required,
-refreshes an OAuth-backed credential before provider execution. With `mcp` or
-`agent` enabled the dispatcher also
-resolves those route kinds and dispatches to `pkg/connector` or the
-registered `pkg/agent/runtimebackend` ACP/builtin adapters, tracks in-flight turns, and
-stamps Agent identity on the interaction span. Subsystem detail:
+refreshes an OAuth-backed credential before provider execution. The runtime in
+`pkg/dispatcher` owns route matching, VirtualKey admission, rate limits, and the
+interaction span. With `mcp` or `agent` enabled, it resolves the typed route and
+delegates MCP, Agent Turn Protocol, and native A2A HTTP handling to
+`pkg/dispatcher/internal/mcp`, `pkg/dispatcher/internal/at`, and
+`pkg/dispatcher/internal/a2a`, respectively. The A2A handler shares its endpoint
+matcher with the dispatcher's admission check. Subsystem detail:
 `pkg/gateway/AGENTS.md`, `pkg/acp/AGENTS.md`, `pkg/agent/AGENTS.md`.
 
 ### Protocol handler modules
@@ -215,7 +217,7 @@ or a cross-cutting adapter for it (for example `caddy/admin`,
 - `pkg/credential/` — cross-cutting credential model, persistence, scheduling, expiry detection, and external refresh transport → `pkg/credential/AGENTS.md`
 - `pkg/llm/` — provider interface/registry, built-in providers, and the `einomodel` eino bridge → `pkg/llm/AGENTS.md`
 - `pkg/connector/` — Connector management and shared admission, `httpapi/` and `mcp/` execution engines, `execution/` common tool contracts and builtin bridge → `pkg/connector/AGENTS.md`
-- MCP protocol types and upstream transports come from `github.com/modelcontextprotocol/go-sdk`. The dispatcher applies strict JSON validation before decoding with the SDK codec. Ingress tracking lives in `pkg/gateway/mcproute/tracking`.
+- MCP protocol types and upstream transports come from `github.com/modelcontextprotocol/go-sdk`. The dispatcher validates ingress JSON-RPC request envelopes with strict JSON parsing and preserves exact numeric IDs and arguments. Ingress tracking lives in `pkg/gateway/mcproute/tracking`.
 - `pkg/a2a/` — A2A Protocol 1.0 JSON-RPC (Path B translating client/backend and Path A governed native proxy are implemented) → `pkg/a2a/AGENTS.md`
 - `pkg/configstore/` — generic config store/backends (persisted backend: `sqlite`; stores `providers`, `credentials`, `routes`, `connectors`, `agents`, `acp_launchers`, `virtual_keys`, `provider_models`, `logical_models`, `extensions`) → `pkg/configstore/AGENTS.md`
 - `pkg/agent/` — agent control plane (`pkg/agent/execution` contracts, `Agent` model, route/service → agent index) → `pkg/agent/AGENTS.md`; builtin eino ADK host → `pkg/agent/builtin/AGENTS.md`

@@ -654,6 +654,10 @@ GET  /<agent-route>/sessions
 GET  /<agent-route>/sessions/{session_id}/transcript
 ```
 
+`POST /<agent-route>/permission` validates the entire JSON request body before
+resolving a permission. Requests over 4 MiB return 413. Malformed JSON and
+trailing JSON values return 400.
+
 ACP-specific optional fields and capabilities continue through the adapter. Likewise,
 agents continue to access LLM and MCP resources through the existing LLM API
 and MCP route surfaces. `/admin/agents` coordinates and observes those

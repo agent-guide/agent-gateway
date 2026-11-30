@@ -140,7 +140,7 @@ Static route limitation:
 
 This is the key design choice in the project: transport adapters are intentionally thin, `internal/serverassembly` constructs the shared credential/scheduler and usage services for both `agw` and `agwd`, and `pkg/gateway` owns the reusable gateway services. Each host owns its returned service handles. The same assembly package carries the process-scoped Caddy distribution snapshot through `InstallCaddyAssembly`/`CurrentCaddyAssembly`; standalone and CLI pass their distribution assembly explicitly. The common lifecycle stops Gateway producers, drains usage and then closes the storage connection with a bounded, idempotent shutdown; see [server service assembly](../design/server-assembly.md). Usage construction borrows the configuration database; SQLite sink initialization failure preserves serving with an in-memory pipeline and no historical query, Prometheus or OTLP service.
 
-### 4.2 `caddy/dispatcher/` And `pkg/dispatcher/`: Compatible LLM Ingress
+### 4.2 `caddy/dispatcher/` And `pkg/dispatcher/`: Protocol Ingress
 
 The `caddy/dispatcher/` package registers the `agent_route_dispatcher` Caddyfile directive. It adapts the reusable `pkg/dispatcher` runtime and accepts dispatcher-local LLM API protocol modules:
 
@@ -176,16 +176,23 @@ profile's declared ingress difference is its local `count_tokens` estimate
 shim; provider authentication and Claude Code fingerprint shaping remain in the
 provider layer.
 
-MCP handling is enabled with the dispatcher-local `mcp` option instead of a
-separate HTTP handler module. The dispatcher option `agent` enables Agent
-ingress. It dispatches Agent Turn Protocol (`at`) requests to the target runtime
-backend and routes `a2a` requests through the native HTTP Agent proxy.
+The dispatcher options `mcp` and `agent` enable MCP and Agent ingress. The
+dispatcher delegates to three internal packages after resolving the typed route.
+The `internal/mcp` package handles JSON-RPC requests and notifications through
+the Connector Manager and the shared MCP tracking registry. The `internal/at`
+package handles Agent Turn Protocol operations through the target runtime
+backend. The `internal/a2a` package serves the Agent Card and proxies native
+JSON-RPC requests through the HTTP Agent runtime. A2A dispatch and admission
+share one endpoint matcher, and the A2A JSON-RPC POST endpoint requires the
+route's ordinary VirtualKey and rate-limit checks.
 
 The runtime dispatcher in `pkg/dispatcher` asks the shared gateway route manager
-to match the HTTP request against `match_policy`. It validates VirtualKey access,
-applies admission, selects the route's protocol handler and strips the matched
-path prefix. For LLM traffic, protocol parsing and request requirement derivation
-precede target and credential selection; locally served operations skip provider
+to match the HTTP request against `match_policy`. It applies VirtualKey and
+rate-limit admission where required and starts a shared interaction span. LLM
+and Agent dispatch strip the matched path prefix before protocol endpoint
+matching. MCP handles HTTP POST across the matched route without a second
+endpoint match. LLM protocol parsing and request requirement derivation precede
+target and credential selection. Locally served LLM operations skip provider
 resolution.
 
 This separation is deliberate:
