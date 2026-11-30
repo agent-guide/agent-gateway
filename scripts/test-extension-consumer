@@ -27,6 +27,10 @@ export GOWORK=off
 case "${1:-checkout}" in
  checkout)
   if [ "$#" -ne 0 ]; then echo "usage: $0 [candidate COMMIT | release]" >&2; exit 2; fi
+  # Go selects the toolchain from the checked-in module, even with -modfile.
+  # Carry the candidate's toolchain into the consumer's older module.
+  GOTOOLCHAIN=$(cd "$repo" && go env GOVERSION)
+  export GOTOOLCHAIN
   go mod edit -modfile="$work/go.mod" -replace="github.com/agent-guide/agent-gateway=$repo"
   # The checked-in module graph stays pinned to the published version. Reconcile
   # only the temporary modfile against the candidate dependency graph.
