@@ -4,15 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/agent-guide/agent-gateway/pkg/connector/egress"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
 	"maps"
 	"net/http"
 	"slices"
 	"sync"
 	"time"
 
-	"github.com/agent-guide/agent-gateway/pkg/mcp/transport"
+	"github.com/agent-guide/agent-gateway/pkg/connector/egress"
 )
 
 // ExclusiveRetirement runs detach under the caller's admission lock only when
@@ -66,11 +64,9 @@ func NewEngine(exclusive ExclusiveRetirement) *Engine {
 // detached sessions outside Manager's admission/mutation locks.
 type Session struct {
 	cancel          context.CancelFunc
-	transport       transport.Caller
+	client          upstreamClient
+	progress        progressReceivers
 	configSignature string
-	protocolVersion string
-	initialize      initializeResult
-	initializedAt   time.Time
 	lastUsedAt      time.Time
 }
 
@@ -95,11 +91,18 @@ func (m *Engine) closeSessions(sessions []*Session) {
 		if s.cancel != nil {
 			s.cancel()
 		}
-		if err := s.transport.Close(); err != nil {
-			m.stateMu.Lock()
-			m.closeErr = errors.Join(m.closeErr, fmt.Errorf("MCP session close failed: %w", err))
-			m.stateMu.Unlock()
+		if s.client == nil {
+			continue
 		}
+		m.recordCloseError(s.client.Close())
+	}
+}
+
+func (m *Engine) recordCloseError(err error) {
+	if err != nil {
+		m.stateMu.Lock()
+		m.closeErr = errors.Join(m.closeErr, fmt.Errorf("MCP session close failed: %w", err))
+		m.stateMu.Unlock()
 	}
 }
 
@@ -155,13 +158,13 @@ func (m *Engine) ConfigureEgress(p egress.Policy) {
 }
 
 func (m *Engine) CheckConfig(c Config) error {
-	if c.Transport == basemcp.TransportStdio {
+	if c.Transport == TransportStdio {
 		return nil
 	}
 	if err := m.policy.CheckURL(c.URL); err != nil {
 		return err
 	}
-	if c.Transport == basemcp.TransportSSE && c.PostURL != "" {
+	if c.Transport == TransportSSE && c.PostURL != "" {
 		return m.policy.CheckURL(c.PostURL)
 	}
 	return nil

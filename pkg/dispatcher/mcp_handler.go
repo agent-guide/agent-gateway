@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 
@@ -17,8 +18,8 @@ import (
 	connectormcp "github.com/agent-guide/agent-gateway/pkg/connector/mcp"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/mcproute"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.uber.org/zap"
 )
 
@@ -111,7 +112,7 @@ func (h *Handler) dispatchJSONRPC(w http.ResponseWriter, r *http.Request, route 
 			zap.String("route_id", route.ID),
 			zap.String("service_id", route.ConnectorID),
 		)
-		return writeMCPResult(w, msg.ID, result)
+		return writeMCPResult(w, msg.ID, ingressInitializeResult(result, msg.Params))
 	case "ping":
 		return writeMCPResult(w, msg.ID, map[string]any{})
 	case "roots/list":
@@ -119,7 +120,7 @@ func (h *Handler) dispatchJSONRPC(w http.ResponseWriter, r *http.Request, route 
 	case "tools/list":
 		cursor, err := stringParamFromParams(msg.Params, "cursor", false)
 		if err != nil {
-			return writeMCPError(w, msg.ID, http.StatusBadRequest, -32602, err.Error())
+			return writeMCPError(w, msg.ID, http.StatusBadRequest, jsonrpc.CodeInvalidParams, err.Error())
 		}
 		logRequestPhase(h.logger, "dispatcher: mcp tools/list upstream", r,
 			zap.String("route_id", route.ID),
@@ -135,7 +136,7 @@ func (h *Handler) dispatchJSONRPC(w http.ResponseWriter, r *http.Request, route 
 	case "resources/list":
 		cursor, err := stringParamFromParams(msg.Params, "cursor", false)
 		if err != nil {
-			return writeMCPError(w, msg.ID, http.StatusBadRequest, -32602, err.Error())
+			return writeMCPError(w, msg.ID, http.StatusBadRequest, jsonrpc.CodeInvalidParams, err.Error())
 		}
 		logRequestPhase(h.logger, "dispatcher: mcp resources/list upstream", r,
 			zap.String("route_id", route.ID),
@@ -151,7 +152,7 @@ func (h *Handler) dispatchJSONRPC(w http.ResponseWriter, r *http.Request, route 
 	case "resources/templates/list":
 		cursor, err := stringParamFromParams(msg.Params, "cursor", false)
 		if err != nil {
-			return writeMCPError(w, msg.ID, http.StatusBadRequest, -32602, err.Error())
+			return writeMCPError(w, msg.ID, http.StatusBadRequest, jsonrpc.CodeInvalidParams, err.Error())
 		}
 		logRequestPhase(h.logger, "dispatcher: mcp resource templates/list upstream", r,
 			zap.String("route_id", route.ID),
@@ -167,7 +168,7 @@ func (h *Handler) dispatchJSONRPC(w http.ResponseWriter, r *http.Request, route 
 	case "prompts/list":
 		cursor, err := stringParamFromParams(msg.Params, "cursor", false)
 		if err != nil {
-			return writeMCPError(w, msg.ID, http.StatusBadRequest, -32602, err.Error())
+			return writeMCPError(w, msg.ID, http.StatusBadRequest, jsonrpc.CodeInvalidParams, err.Error())
 		}
 		logRequestPhase(h.logger, "dispatcher: mcp prompts/list upstream", r,
 			zap.String("route_id", route.ID),
@@ -183,15 +184,15 @@ func (h *Handler) dispatchJSONRPC(w http.ResponseWriter, r *http.Request, route 
 	case "tools/call":
 		params, err := objectParams(msg.Params)
 		if err != nil {
-			return writeMCPError(w, msg.ID, http.StatusBadRequest, -32602, err.Error())
+			return writeMCPError(w, msg.ID, http.StatusBadRequest, jsonrpc.CodeInvalidParams, err.Error())
 		}
 		name, err := requiredStringParam(params, "name")
 		if err != nil {
-			return writeMCPError(w, msg.ID, http.StatusBadRequest, -32602, err.Error())
+			return writeMCPError(w, msg.ID, http.StatusBadRequest, jsonrpc.CodeInvalidParams, err.Error())
 		}
 		args, err := mapParam(params, "arguments")
 		if err != nil {
-			return writeMCPError(w, msg.ID, http.StatusBadRequest, -32602, err.Error())
+			return writeMCPError(w, msg.ID, http.StatusBadRequest, jsonrpc.CodeInvalidParams, err.Error())
 		}
 		argCount := len(args)
 		ext := usage.MCPExtension{
@@ -212,7 +213,7 @@ func (h *Handler) dispatchJSONRPC(w http.ResponseWriter, r *http.Request, route 
 		)
 		progressCh := make(chan connectormcp.UpstreamProgress, 64)
 		lease, err := serviceManager.Acquire(requestCtx, route.ConnectorID)
-		var result *basemcp.ToolResult
+		var result *sdk.CallToolResult
 		if err == nil {
 			defer lease.Close()
 			var outcome execution.CallOutcome
@@ -232,7 +233,7 @@ func (h *Handler) dispatchJSONRPC(w http.ResponseWriter, r *http.Request, route 
 			usage.SpanFromContext(r.Context()).SetExtension(ext)
 		}
 		close(progressCh)
-		h.drainUpstreamProgress(route, progressCh)
+		h.drainUpstreamProgress(requestCtx, route, progressCh)
 		if err != nil {
 			upstreamErr = err
 			return h.writeRequestError(w, r, route, msg, err)
@@ -247,11 +248,11 @@ func (h *Handler) dispatchJSONRPC(w http.ResponseWriter, r *http.Request, route 
 	case "resources/read":
 		params, err := objectParams(msg.Params)
 		if err != nil {
-			return writeMCPError(w, msg.ID, http.StatusBadRequest, -32602, err.Error())
+			return writeMCPError(w, msg.ID, http.StatusBadRequest, jsonrpc.CodeInvalidParams, err.Error())
 		}
 		uri, err := requiredStringParam(params, "uri")
 		if err != nil {
-			return writeMCPError(w, msg.ID, http.StatusBadRequest, -32602, err.Error())
+			return writeMCPError(w, msg.ID, http.StatusBadRequest, jsonrpc.CodeInvalidParams, err.Error())
 		}
 		usage.SpanFromContext(r.Context()).SetExtension(usage.MCPExtension{
 			ResourceURI:  strings.TrimSpace(uri),
@@ -265,7 +266,7 @@ func (h *Handler) dispatchJSONRPC(w http.ResponseWriter, r *http.Request, route 
 		progressCh := make(chan connectormcp.UpstreamProgress, 64)
 		result, err := serviceManager.ReadResource(requestCtx, route.ConnectorID, strings.TrimSpace(uri), progressCh)
 		close(progressCh)
-		h.drainUpstreamProgress(route, progressCh)
+		h.drainUpstreamProgress(requestCtx, route, progressCh)
 		if err != nil {
 			upstreamErr = err
 			return h.writeRequestError(w, r, route, msg, err)
@@ -274,11 +275,11 @@ func (h *Handler) dispatchJSONRPC(w http.ResponseWriter, r *http.Request, route 
 	case "prompts/get":
 		params, err := objectParams(msg.Params)
 		if err != nil {
-			return writeMCPError(w, msg.ID, http.StatusBadRequest, -32602, err.Error())
+			return writeMCPError(w, msg.ID, http.StatusBadRequest, jsonrpc.CodeInvalidParams, err.Error())
 		}
 		name, err := requiredStringParam(params, "name")
 		if err != nil {
-			return writeMCPError(w, msg.ID, http.StatusBadRequest, -32602, err.Error())
+			return writeMCPError(w, msg.ID, http.StatusBadRequest, jsonrpc.CodeInvalidParams, err.Error())
 		}
 		usage.SpanFromContext(r.Context()).SetExtension(usage.MCPExtension{
 			PromptName:   strings.TrimSpace(name),
@@ -286,7 +287,7 @@ func (h *Handler) dispatchJSONRPC(w http.ResponseWriter, r *http.Request, route 
 		})
 		args, err := mapParam(params, "arguments")
 		if err != nil {
-			return writeMCPError(w, msg.ID, http.StatusBadRequest, -32602, err.Error())
+			return writeMCPError(w, msg.ID, http.StatusBadRequest, jsonrpc.CodeInvalidParams, err.Error())
 		}
 		logRequestPhase(h.logger, "dispatcher: mcp prompts/get upstream", r,
 			zap.String("route_id", route.ID),
@@ -296,7 +297,7 @@ func (h *Handler) dispatchJSONRPC(w http.ResponseWriter, r *http.Request, route 
 		progressCh := make(chan connectormcp.UpstreamProgress, 64)
 		result, err := serviceManager.GetPrompt(requestCtx, route.ConnectorID, strings.TrimSpace(name), args, progressCh)
 		close(progressCh)
-		h.drainUpstreamProgress(route, progressCh)
+		h.drainUpstreamProgress(requestCtx, route, progressCh)
 		if err != nil {
 			upstreamErr = err
 			return h.writeRequestError(w, r, route, msg, err)
@@ -305,11 +306,11 @@ func (h *Handler) dispatchJSONRPC(w http.ResponseWriter, r *http.Request, route 
 	case "completion/complete":
 		params, err := objectParams(msg.Params)
 		if err != nil {
-			return writeMCPError(w, msg.ID, http.StatusBadRequest, -32602, err.Error())
+			return writeMCPError(w, msg.ID, http.StatusBadRequest, jsonrpc.CodeInvalidParams, err.Error())
 		}
 		ref, argument, args, err := decodeCompletionParams(params)
 		if err != nil {
-			return writeMCPError(w, msg.ID, http.StatusBadRequest, -32602, err.Error())
+			return writeMCPError(w, msg.ID, http.StatusBadRequest, jsonrpc.CodeInvalidParams, err.Error())
 		}
 		usage.SpanFromContext(r.Context()).SetExtension(usage.MCPExtension{
 			CompletionRefType:  strings.TrimSpace(ref.Type),
@@ -330,7 +331,39 @@ func (h *Handler) dispatchJSONRPC(w http.ResponseWriter, r *http.Request, route 
 		}
 		return writeMCPResult(w, msg.ID, result)
 	default:
-		return writeMCPError(w, msg.ID, http.StatusNotImplemented, -32601, fmt.Sprintf("mcp method %q is not implemented by this dispatcher", msg.Method))
+		return writeMCPError(w, msg.ID, http.StatusNotImplemented, jsonrpc.CodeMethodNotFound, fmt.Sprintf("mcp method %q is not implemented by this dispatcher", msg.Method))
+	}
+}
+
+func ingressInitializeResult(upstream *sdk.InitializeResult, params any) *sdk.InitializeResult {
+	version := connectormcp.ProtocolVersion
+	if object, ok := params.(map[string]any); ok {
+		requested, _ := object["protocolVersion"].(string)
+		switch requested {
+		case "2024-11-05", "2025-03-26", "2025-06-18", connectormcp.ProtocolVersion:
+			version = requested
+		}
+	}
+	capabilities := &sdk.ServerCapabilities{}
+	if caps := upstream.Capabilities; caps != nil {
+		if caps.Tools != nil {
+			capabilities.Tools = &sdk.ToolCapabilities{}
+		}
+		if caps.Resources != nil {
+			capabilities.Resources = &sdk.ResourceCapabilities{}
+		}
+		if caps.Prompts != nil {
+			capabilities.Prompts = &sdk.PromptCapabilities{}
+		}
+		if caps.Completions != nil {
+			capabilities.Completions = &sdk.CompletionCapabilities{}
+		}
+	}
+	return &sdk.InitializeResult{
+		ProtocolVersion: version,
+		ServerInfo:      &sdk.Implementation{Name: "agent-gateway", Version: "dev"},
+		Capabilities:    capabilities,
+		Instructions:    upstream.Instructions,
 	}
 }
 
@@ -380,14 +413,14 @@ func (h *Handler) beginRequest(parent context.Context, route *mcproute.MCPRoute,
 
 // drainUpstreamProgress reads all buffered upstream progress notifications and
 // stores them in the runtime registry so they are visible via the admin API.
-func (h *Handler) drainUpstreamProgress(route *mcproute.MCPRoute, ch <-chan connectormcp.UpstreamProgress) {
+func (h *Handler) drainUpstreamProgress(ctx context.Context, route *mcproute.MCPRoute, ch <-chan connectormcp.UpstreamProgress) {
 	registry := h.mcpRuntimeRegistry()
 	if registry == nil || route == nil {
 		return
 	}
 	routeID := resolvedRouteID(route)
 	for n := range ch {
-		registry.StoreProgress(routeID, n.ProgressToken, n.Progress, n.Total, n.Message)
+		registry.StoreRequestProgress(ctx, routeID, n.ProgressToken, n.Progress, n.Total, n.Message)
 	}
 }
 
@@ -454,13 +487,13 @@ func (h *Handler) writeRequestError(w http.ResponseWriter, r *http.Request, rout
 		status := http.StatusBadGateway
 		switch boundary.Category {
 		case "invalid_arguments", "unknown_tool":
-			code = -32602
+			code = jsonrpc.CodeInvalidParams
 			status = http.StatusBadRequest
 		case "unsupported_capability":
-			code = -32601
+			code = jsonrpc.CodeMethodNotFound
 			status = http.StatusBadRequest
 		case "internal_error":
-			code = -32603
+			code = jsonrpc.CodeInternalError
 		}
 		return writeMCPError(w, msg.ID, status, code, boundary.Message)
 	}
@@ -620,67 +653,99 @@ func resolvedRouteID(route *mcproute.MCPRoute) string {
 	return "mcp:" + strings.TrimSpace(route.ConnectorID)
 }
 
-func decodeCompletionParams(params map[string]any) (basemcp.CompletionReference, basemcp.CompletionArgument, map[string]string, error) {
+func decodeCompletionParams(params map[string]any) (sdk.CompleteReference, sdk.CompleteParamsArgument, map[string]string, error) {
 	refMap, err := mapParam(params, "ref")
 	if err != nil {
-		return basemcp.CompletionReference{}, basemcp.CompletionArgument{}, nil, err
+		return sdk.CompleteReference{}, sdk.CompleteParamsArgument{}, nil, err
 	}
 	if refMap == nil {
-		return basemcp.CompletionReference{}, basemcp.CompletionArgument{}, nil, fmt.Errorf("ref is required")
+		return sdk.CompleteReference{}, sdk.CompleteParamsArgument{}, nil, fmt.Errorf("ref is required")
 	}
 	refType, err := requiredStringParam(refMap, "type")
 	if err != nil {
-		return basemcp.CompletionReference{}, basemcp.CompletionArgument{}, nil, fmt.Errorf("ref: %w", err)
+		return sdk.CompleteReference{}, sdk.CompleteParamsArgument{}, nil, fmt.Errorf("ref: %w", err)
 	}
-	ref := basemcp.CompletionReference{Type: refType}
+	ref := sdk.CompleteReference{Type: refType}
 	switch refType {
 	case "ref/prompt":
 		ref.Name, err = requiredStringParam(refMap, "name")
 		if err != nil {
-			return basemcp.CompletionReference{}, basemcp.CompletionArgument{}, nil, fmt.Errorf("ref: %w", err)
+			return sdk.CompleteReference{}, sdk.CompleteParamsArgument{}, nil, fmt.Errorf("ref: %w", err)
 		}
 	case "ref/resource":
 		ref.URI, err = requiredStringParam(refMap, "uri")
 		if err != nil {
-			return basemcp.CompletionReference{}, basemcp.CompletionArgument{}, nil, fmt.Errorf("ref: %w", err)
+			return sdk.CompleteReference{}, sdk.CompleteParamsArgument{}, nil, fmt.Errorf("ref: %w", err)
 		}
 	default:
-		return basemcp.CompletionReference{}, basemcp.CompletionArgument{}, nil, fmt.Errorf("ref.type %q is not supported", refType)
+		return sdk.CompleteReference{}, sdk.CompleteParamsArgument{}, nil, fmt.Errorf("ref.type %q is not supported", refType)
 	}
 
 	argumentMap, err := mapParam(params, "argument")
 	if err != nil {
-		return basemcp.CompletionReference{}, basemcp.CompletionArgument{}, nil, err
+		return sdk.CompleteReference{}, sdk.CompleteParamsArgument{}, nil, err
 	}
 	if argumentMap == nil {
-		return basemcp.CompletionReference{}, basemcp.CompletionArgument{}, nil, fmt.Errorf("argument is required")
+		return sdk.CompleteReference{}, sdk.CompleteParamsArgument{}, nil, fmt.Errorf("argument is required")
 	}
 	argumentName, err := requiredStringParam(argumentMap, "name")
 	if err != nil {
-		return basemcp.CompletionReference{}, basemcp.CompletionArgument{}, nil, fmt.Errorf("argument: %w", err)
+		return sdk.CompleteReference{}, sdk.CompleteParamsArgument{}, nil, fmt.Errorf("argument: %w", err)
 	}
 	argumentValue, err := optionalStringParam(argumentMap, "value")
 	if err != nil {
-		return basemcp.CompletionReference{}, basemcp.CompletionArgument{}, nil, fmt.Errorf("argument: %w", err)
+		return sdk.CompleteReference{}, sdk.CompleteParamsArgument{}, nil, fmt.Errorf("argument: %w", err)
 	}
 
-	argumentsMap, err := mapParam(params, "arguments")
+	arguments, err := completionArguments(params)
 	if err != nil {
-		return basemcp.CompletionReference{}, basemcp.CompletionArgument{}, nil, err
-	}
-	arguments := make(map[string]string, len(argumentsMap))
-	for key, raw := range argumentsMap {
-		value, ok := raw.(string)
-		if !ok {
-			return basemcp.CompletionReference{}, basemcp.CompletionArgument{}, nil, fmt.Errorf("arguments.%s must be a string", key)
-		}
-		arguments[key] = value
+		return sdk.CompleteReference{}, sdk.CompleteParamsArgument{}, nil, err
 	}
 
-	return ref, basemcp.CompletionArgument{
+	return ref, sdk.CompleteParamsArgument{
 		Name:  argumentName,
 		Value: argumentValue,
 	}, arguments, nil
+}
+
+func completionArguments(params map[string]any) (map[string]string, error) {
+	read := func(params map[string]any) (map[string]string, error) {
+		if _, exists := params["arguments"]; !exists {
+			return nil, nil
+		}
+		fields, err := mapParam(params, "arguments")
+		if err != nil {
+			return nil, err
+		}
+		args := make(map[string]string, len(fields))
+		for key, raw := range fields {
+			value, ok := raw.(string)
+			if !ok {
+				return nil, fmt.Errorf("arguments.%s must be a string", key)
+			}
+			args[key] = value
+		}
+		return args, nil
+	}
+	legacy, err := read(params)
+	if err != nil {
+		return nil, err
+	}
+	ctx, err := mapParam(params, "context")
+	if err != nil {
+		return nil, err
+	}
+	args, err := read(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("context.%w", err)
+	}
+	if args == nil {
+		return legacy, nil
+	}
+	if legacy != nil && !maps.Equal(args, legacy) {
+		return nil, fmt.Errorf("context.arguments conflicts with arguments")
+	}
+	return args, nil
 }
 
 func writeMCPError(w http.ResponseWriter, id any, status int, code int, message string) error {

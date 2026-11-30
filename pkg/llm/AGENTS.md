@@ -46,7 +46,7 @@ builtin agent runtime — see `docs/design/builtin-agent-runtime.md` §11):
   and usage attribution apply) as an eino `model.ToolCallingChatModel`
 
 The sibling bridge `pkg/connector/einotool` presents gateway-managed MCP tools as
-eino `InvokableTool`s — see `pkg/mcp/AGENTS.md`.
+eino `InvokableTool`s — see `pkg/connector/AGENTS.md`.
 
 Self-implemented chat providers (`codex`, `claudecode`) fire the eino
 callback aspect functions through the `provider.OnChatStart/OnChatEnd/

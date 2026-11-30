@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const (
@@ -14,8 +14,8 @@ const (
 
 // ListTools builds a complete internal catalog. Ingress uses ListToolsPage to
 // preserve the client's pagination cursor and single-page response contract.
-func (m *Engine) ListTools(ctx context.Context, target *Target) ([]basemcp.Tool, error) {
-	var tools []basemcp.Tool
+func (m *Engine) ListTools(ctx context.Context, target *Target) ([]*sdk.Tool, error) {
+	var tools []*sdk.Tool
 	cursor := ""
 	seen := map[string]bool{"": true}
 	for page := 0; page < maxToolCatalogPages; page++ {
@@ -24,6 +24,9 @@ func (m *Engine) ListTools(ctx context.Context, target *Target) ([]basemcp.Tool,
 		}
 		result, err := m.ListToolsPage(ctx, target, cursor)
 		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if len(result.Tools) > maxToolCatalogTools-len(tools) {
@@ -42,15 +45,13 @@ func (m *Engine) ListTools(ctx context.Context, target *Target) ([]basemcp.Tool,
 	return nil, fmt.Errorf("MCP tool catalog exceeds %d pages", maxToolCatalogPages)
 }
 
-func (m *Engine) ListToolsPage(ctx context.Context, target *Target, cursor string) (*basemcp.ToolListResult, error) {
-	var result listToolsResult
-	if err := m.callMethodWithRetry(ctx, target, "tools/list", paginationParams(cursor), &result, nil); err != nil {
-		return nil, err
-	}
-	return &basemcp.ToolListResult{Tools: result.Tools, NextCursor: result.NextCursor}, nil
+func (m *Engine) ListToolsPage(ctx context.Context, target *Target, cursor string) (*sdk.ListToolsResult, error) {
+	return callUpstream(ctx, m, target, true, func(s *Session) (*sdk.ListToolsResult, error) {
+		return s.client.ListTools(ctx, &sdk.ListToolsParams{Cursor: cursor})
+	})
 }
 
-func (m *Engine) ListResources(ctx context.Context, target *Target) ([]basemcp.Resource, error) {
+func (m *Engine) ListResources(ctx context.Context, target *Target) ([]*sdk.Resource, error) {
 	result, err := m.ListResourcesPage(ctx, target, "")
 	if err != nil {
 		return nil, err
@@ -58,15 +59,13 @@ func (m *Engine) ListResources(ctx context.Context, target *Target) ([]basemcp.R
 	return result.Resources, nil
 }
 
-func (m *Engine) ListResourcesPage(ctx context.Context, target *Target, cursor string) (*basemcp.ResourceListResult, error) {
-	var result listResourcesResult
-	if err := m.callMethodWithRetry(ctx, target, "resources/list", paginationParams(cursor), &result, nil); err != nil {
-		return nil, err
-	}
-	return &basemcp.ResourceListResult{Resources: result.Resources, NextCursor: result.NextCursor}, nil
+func (m *Engine) ListResourcesPage(ctx context.Context, target *Target, cursor string) (*sdk.ListResourcesResult, error) {
+	return callUpstream(ctx, m, target, true, func(s *Session) (*sdk.ListResourcesResult, error) {
+		return s.client.ListResources(ctx, &sdk.ListResourcesParams{Cursor: cursor})
+	})
 }
 
-func (m *Engine) ListResourceTemplates(ctx context.Context, target *Target) ([]basemcp.ResourceTemplate, error) {
+func (m *Engine) ListResourceTemplates(ctx context.Context, target *Target) ([]*sdk.ResourceTemplate, error) {
 	result, err := m.ListResourceTemplatesPage(ctx, target, "")
 	if err != nil {
 		return nil, err
@@ -74,18 +73,13 @@ func (m *Engine) ListResourceTemplates(ctx context.Context, target *Target) ([]b
 	return result.ResourceTemplates, nil
 }
 
-func (m *Engine) ListResourceTemplatesPage(ctx context.Context, target *Target, cursor string) (*basemcp.ResourceTemplateListResult, error) {
-	var result listResourceTemplatesResult
-	if err := m.callMethodWithRetry(ctx, target, "resources/templates/list", paginationParams(cursor), &result, nil); err != nil {
-		return nil, err
-	}
-	return &basemcp.ResourceTemplateListResult{
-		ResourceTemplates: result.ResourceTemplates,
-		NextCursor:        result.NextCursor,
-	}, nil
+func (m *Engine) ListResourceTemplatesPage(ctx context.Context, target *Target, cursor string) (*sdk.ListResourceTemplatesResult, error) {
+	return callUpstream(ctx, m, target, true, func(s *Session) (*sdk.ListResourceTemplatesResult, error) {
+		return s.client.ListResourceTemplates(ctx, &sdk.ListResourceTemplatesParams{Cursor: cursor})
+	})
 }
 
-func (m *Engine) ListPrompts(ctx context.Context, target *Target) ([]basemcp.Prompt, error) {
+func (m *Engine) ListPrompts(ctx context.Context, target *Target) ([]*sdk.Prompt, error) {
 	result, err := m.ListPromptsPage(ctx, target, "")
 	if err != nil {
 		return nil, err
@@ -93,10 +87,8 @@ func (m *Engine) ListPrompts(ctx context.Context, target *Target) ([]basemcp.Pro
 	return result.Prompts, nil
 }
 
-func (m *Engine) ListPromptsPage(ctx context.Context, target *Target, cursor string) (*basemcp.PromptListResult, error) {
-	var result listPromptsResult
-	if err := m.callMethodWithRetry(ctx, target, "prompts/list", paginationParams(cursor), &result, nil); err != nil {
-		return nil, err
-	}
-	return &basemcp.PromptListResult{Prompts: result.Prompts, NextCursor: result.NextCursor}, nil
+func (m *Engine) ListPromptsPage(ctx context.Context, target *Target, cursor string) (*sdk.ListPromptsResult, error) {
+	return callUpstream(ctx, m, target, true, func(s *Session) (*sdk.ListPromptsResult, error) {
+		return s.client.ListPrompts(ctx, &sdk.ListPromptsParams{Cursor: cursor})
+	})
 }

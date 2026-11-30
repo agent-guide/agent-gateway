@@ -13,7 +13,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/agent-guide/agent-gateway/pkg/agent"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestAgentsMDDocsBackendReadAndMiss(t *testing.T) {
@@ -133,10 +133,10 @@ func TestServeTurnReductionClearsOldToolOutputs(t *testing.T) {
 		}})
 	}}
 	tools := &fakeToolResolver{
-		tools: []basemcp.Tool{{Name: "fetch_doc", Description: "Fetch a document", InputSchema: map[string]any{
+		tools: []*sdk.Tool{{Name: "fetch_doc", Description: "Fetch a document", InputSchema: map[string]any{
 			"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}},
 		}}},
-		result: &basemcp.ToolResult{Content: []any{map[string]any{"type": "text", "text": bigOutput}}},
+		result: &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: bigOutput}}},
 	}
 	a := testAgent("reducer")
 	a.Runtime.Builtin.Tools = []agent.BuiltinToolSelection{{ConnectorID: "docs", Tools: []string{"fetch_doc"}}}
@@ -212,10 +212,10 @@ func TestServeTurnToolSearchGatesDynamicTools(t *testing.T) {
 		}
 	}}
 	tools := &fakeToolResolver{
-		tools: []basemcp.Tool{{Name: "fetch_doc", Description: "Fetch a document", InputSchema: map[string]any{
+		tools: []*sdk.Tool{{Name: "fetch_doc", Description: "Fetch a document", InputSchema: map[string]any{
 			"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}},
 		}}},
-		result: &basemcp.ToolResult{Content: []any{map[string]any{"type": "text", "text": "DOC BODY"}}},
+		result: &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "DOC BODY"}}},
 	}
 	a := testAgent("searcher")
 	a.Runtime.Builtin.Tools = []agent.BuiltinToolSelection{{ConnectorID: "docs", Tools: []string{"fetch_doc"}}}

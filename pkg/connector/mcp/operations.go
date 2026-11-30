@@ -1,16 +1,19 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"strings"
+	"sync/atomic"
 
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
-	"github.com/agent-guide/agent-gateway/pkg/mcp/transport"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// UpstreamProgress carries a parsed notifications/progress message from an upstream.
+// UpstreamProgress is progress observed during an upstream operation.
 type UpstreamProgress struct {
 	ProgressToken any
 	Progress      float64
@@ -18,179 +21,163 @@ type UpstreamProgress struct {
 	Message       string
 }
 
-type readResourceResult struct {
-	Contents []basemcp.ResourceContent `json:"contents"`
-}
-
-func (m *Engine) CallTool(ctx context.Context, target *Target, call execution.ToolCall) (*basemcp.ToolResult, error) {
-	var progress chan UpstreamProgress
-	var done chan struct{}
+func (m *Engine) CallTool(ctx context.Context, target *Target, call execution.ToolCall) (*sdk.CallToolResult, error) {
+	var relay func(UpstreamProgress)
 	if call.Progress != nil {
-		progress = make(chan UpstreamProgress, 64)
-		done = make(chan struct{})
+		ch := make(chan UpstreamProgress, 64)
+		done := make(chan struct{})
 		go func() {
 			defer func() { _ = recover(); close(done) }()
-			for p := range progress {
+			for p := range ch {
 				call.Progress(execution.Progress{ProgressToken: p.ProgressToken, Progress: p.Progress, Total: p.Total, Message: p.Message})
 			}
 		}()
-		defer func() { close(progress); <-done }()
+		defer func() { close(ch); <-done }()
+		relay = progressRelay(ch)
 	}
-	var result basemcp.ToolResult
-	if err := m.callMethodWithRetry(ctx, target, "tools/call", map[string]any{"name": call.Name, "arguments": call.Arguments}, &result, progress); err != nil {
-		return nil, err
-	}
-	return &result, nil
+	return callUpstream(ctx, m, target, false, func(s *Session) (*sdk.CallToolResult, error) {
+		params := &sdk.CallToolParams{Name: call.Name, Arguments: call.Arguments}
+		defer s.progress.listen(params, relay)()
+		var rejected atomic.Bool
+		attemptCtx := context.WithValue(ctx, toolSessionRejectionKey{}, &rejected)
+		result, err := s.client.CallTool(attemptCtx, params)
+		if errors.Is(err, sdk.ErrSessionMissing) && rejected.Load() {
+			err = &toolSessionRejection{cause: err}
+		}
+		return result, err
+	})
 }
 
-func (m *Engine) ReadResource(ctx context.Context, target *Target, uri string, progressCh chan<- UpstreamProgress) (*basemcp.ResourceReadResult, error) {
+type toolSessionRejection struct{ cause error }
+
+func (e *toolSessionRejection) Error() string { return e.cause.Error() }
+func (e *toolSessionRejection) Unwrap() error { return e.cause }
+
+func (m *Engine) ReadResource(ctx context.Context, target *Target, uri string, progress chan<- UpstreamProgress) (*sdk.ReadResourceResult, error) {
 	if uri == "" {
 		return nil, fmt.Errorf("resource uri is required")
 	}
-	var result readResourceResult
-	if err := m.callMethodWithRetry(ctx, target, "resources/read", map[string]any{
-		"uri": uri,
-	}, &result, progressCh); err != nil {
-		return nil, err
-	}
-	return &basemcp.ResourceReadResult{Contents: result.Contents}, nil
+	return callUpstream(ctx, m, target, true, func(s *Session) (*sdk.ReadResourceResult, error) {
+		params := &sdk.ReadResourceParams{URI: uri}
+		defer s.progress.listen(params, progressRelay(progress))()
+		return s.client.ReadResource(ctx, params)
+	})
 }
 
-func (m *Engine) GetPrompt(ctx context.Context, target *Target, name string, args map[string]any, progressCh chan<- UpstreamProgress) (*basemcp.PromptResult, error) {
+func (m *Engine) GetPrompt(ctx context.Context, target *Target, name string, args map[string]any, progress chan<- UpstreamProgress) (*sdk.GetPromptResult, error) {
 	if name == "" {
 		return nil, fmt.Errorf("prompt name is required")
 	}
-	var result basemcp.PromptResult
-	if err := m.callMethodWithRetry(ctx, target, "prompts/get", map[string]any{
-		"name":      name,
-		"arguments": args,
-	}, &result, progressCh); err != nil {
-		return nil, err
-	}
-	return &result, nil
+	ctx = context.WithValue(ctx, requestArgumentsKey{}, args)
+	return callUpstream(ctx, m, target, true, func(s *Session) (*sdk.GetPromptResult, error) {
+		params := &sdk.GetPromptParams{Name: name}
+		defer s.progress.listen(params, progressRelay(progress))()
+		return s.client.GetPrompt(ctx, params)
+	})
 }
 
-func (m *Engine) Complete(ctx context.Context, target *Target, ref basemcp.CompletionReference, argument basemcp.CompletionArgument, args map[string]string) (*basemcp.CompletionResult, error) {
-	if ref.Type == "" {
+func (m *Engine) Complete(ctx context.Context, target *Target, ref sdk.CompleteReference, argument sdk.CompleteParamsArgument, args map[string]string) (*sdk.CompleteResult, error) {
+	switch ref.Type {
+	case "":
 		return nil, fmt.Errorf("completion ref type is required")
-	}
-	if ref.Type == "ref/prompt" && ref.Name == "" {
-		return nil, fmt.Errorf("completion prompt ref name is required")
-	}
-	if ref.Type == "ref/resource" && ref.URI == "" {
-		return nil, fmt.Errorf("completion resource ref uri is required")
+	case "ref/prompt":
+		if ref.Name == "" {
+			return nil, fmt.Errorf("completion ref name is required")
+		}
+	case "ref/resource":
+		if ref.URI == "" {
+			return nil, fmt.Errorf("completion ref uri is required")
+		}
 	}
 	if argument.Name == "" {
 		return nil, fmt.Errorf("completion argument name is required")
 	}
-	var result basemcp.CompletionResult
-	params := map[string]any{
-		"ref": ref,
-		"argument": map[string]any{
-			"name":  argument.Name,
-			"value": argument.Value,
-		},
-	}
-	if len(args) > 0 {
-		params["arguments"] = args
-	}
-	if err := m.callMethodWithRetry(ctx, target, "completion/complete", params, &result, nil); err != nil {
-		return nil, err
-	}
-	return &result, nil
+	return callUpstream(ctx, m, target, true, func(s *Session) (*sdk.CompleteResult, error) {
+		params := &sdk.CompleteParams{
+			Ref:      &ref,
+			Argument: argument,
+		}
+		if len(args) != 0 {
+			params.Context = &sdk.CompleteContext{Arguments: args}
+		}
+		return s.client.Complete(ctx, params)
+	})
 }
 
-func (m *Engine) callMethodWithRetry(ctx context.Context, target *Target, method string, params map[string]any, dest any, progressCh chan<- UpstreamProgress) error {
-	client, reused, err := m.sessionClient(ctx, target)
-	if err != nil {
-		return err
-	}
-	err = callMethod(ctx, client, method, params, dest, progressCh)
-	if err == nil {
+func progressRelay(progress chan<- UpstreamProgress) func(UpstreamProgress) {
+	if progress == nil {
 		return nil
-	} else if !reused {
-		return err
 	}
-
-	id := target.id
-	// Reused session failed — invalidate and reconnect once.
-	if !m.retireSession(id) {
-		return err
+	return func(p UpstreamProgress) {
+		select {
+		case progress <- p:
+		default:
+		}
 	}
-	client, _, err = m.sessionClient(ctx, target)
-	if err != nil {
-		m.setGatewaySessionState(id, SessionStateError)
-		return err
-	}
-	if err := callMethod(ctx, client, method, params, dest, progressCh); err != nil {
-		m.setGatewaySessionState(id, SessionStateError)
-		return err
-	}
-	return nil
 }
 
-func callMethod(ctx context.Context, client transport.Caller, method string, params map[string]any, dest any, progressCh chan<- UpstreamProgress) error {
-	msg := &transport.Message{
-		JSONRPC: "2.0",
-		ID:      3,
-		Method:  method,
-		Params:  params,
+// callUpstream can replace a failed cached session. It only replays writes
+// after a confirmed missing session.
+func callUpstream[S sdk.Result](ctx context.Context, m *Engine, target *Target, readOnly bool, call func(*Session) (S, error)) (S, error) {
+	var zero S
+	session, reused, err := m.sessionClient(ctx, target)
+	if err != nil {
+		return zero, err
 	}
-
-	var reply *transport.Message
-	var err error
-	if pc, ok := client.(transport.ProgressCaller); ok && progressCh != nil {
-		reply, err = pc.CallWithProgress(ctx, msg, func(notification *transport.Message) {
-			if n := parseUpstreamProgress(notification); n != nil {
-				select {
-				case progressCh <- *n:
-				default:
+	result, err := call(session)
+	if err != nil && ctx.Err() == nil && shouldRetireSession(err, readOnly) {
+		_, rejectedTool := errors.AsType[*toolSessionRejection](err)
+		retry := rejectedTool || readOnly && (reused || errors.Is(err, sdk.ErrSessionMissing))
+		if m.retireSession(target.id) && retry {
+			session, _, err = m.sessionClient(ctx, target)
+			if err == nil {
+				result, err = call(session)
+				if err != nil && ctx.Err() == nil && shouldRetireSession(err, readOnly) {
+					m.retireSession(target.id)
 				}
 			}
-		})
-	} else {
-		reply, err = client.Call(ctx, msg)
+		}
 	}
 	if err != nil {
-		return err
+		return zero, err
 	}
-	if reply == nil {
-		return fmt.Errorf("MCP upstream returned no response for %s", method)
+
+	if pending, ok := any(result).(interface{ NeedsInput() bool }); ok && pending.NeedsInput() {
+		return zero, &execution.CallError{Category: "unsupported_capability", Message: "MCP upstream result requires further client input"}
 	}
-	if reply.Error != nil {
-		return fmt.Errorf("MCP upstream %s failed: %s", method, reply.Error.Message)
+	// The SDK may retain list and resource results in the shared session.
+	// Give the caller its own copy so edits cannot change the session's cache.
+	if _, ok := any(result).(sdk.CacheableResult); !ok {
+		return result, nil
 	}
-	if dest == nil {
-		return nil
-	}
-	if err := decodeResult(reply.Result, dest); err != nil {
-		return fmt.Errorf("decode %s result: %w", method, err)
-	}
-	return nil
+	return cloneResult(result)
 }
 
-func parseUpstreamProgress(msg *transport.Message) *UpstreamProgress {
-	if msg == nil || strings.TrimSpace(msg.Method) != "notifications/progress" {
-		return nil
+func cloneResult[S sdk.Result](result S) (S, error) {
+	var zero S
+	data, err := json.Marshal(result)
+	if err != nil {
+		return zero, fmt.Errorf("encode MCP result: %w", err)
 	}
-	params, ok := msg.Params.(map[string]any)
-	if !ok || params == nil {
-		return nil
+	var copied S
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&copied); err != nil {
+		return zero, fmt.Errorf("copy MCP result: %w", err)
 	}
-	token := params["progressToken"]
-	if token == nil {
-		return nil
+	return copied, nil
+}
+
+func shouldRetireSession(err error, readOnly bool) bool {
+	var rpcErr *jsonrpc.Error
+	if !errors.As(err, &rpcErr) {
+		return true
 	}
-	progress, _ := params["progress"].(float64)
-	var total *float64
-	if t, ok := params["total"].(float64); ok {
-		total = &t
+	// Request rejections leave the session healthy. Older peers use -32002
+	// for missing resources, which newer peers report as InvalidParams.
+	switch rpcErr.Code {
+	case jsonrpc.CodeMethodNotFound, jsonrpc.CodeInvalidParams, -32002:
+		return false
 	}
-	message, _ := params["message"].(string)
-	return &UpstreamProgress{
-		ProgressToken: token,
-		Progress:      progress,
-		Total:         total,
-		Message:       message,
-	}
+	return readOnly
 }

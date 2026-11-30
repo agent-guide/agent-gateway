@@ -40,7 +40,7 @@ func (s *uncertainConnectorStore) Get(ctx context.Context, keys ...any) (any, er
 func TestConnectorToolCallAdmissionStatuses(t *testing.T) {
 	for _, state := range []string{"missing", "disabled", "pending"} {
 		t.Run(state, func(t *testing.T) {
-			cfg := connector.ConnectorConfig{ID: "orders", Name: "Orders", Type: "mcp", Disabled: state == "disabled", MCP: &connectormcp.Config{Transport: connector.TransportStdio, Command: "unused"}}
+			cfg := connector.ConnectorConfig{ID: "orders", Name: "Orders", Type: "mcp", Disabled: state == "disabled", MCP: &connectormcp.Config{Transport: connectormcp.TransportStdio, Command: "unused"}}
 			store := &uncertainConnectorStore{testConnectorStore: &testConnectorStore{items: map[string]*connector.ConnectorConfig{}}}
 			if state != "missing" {
 				store.items[cfg.ID] = &cfg
@@ -74,7 +74,7 @@ func TestConnectorToolCallAdmissionStatuses(t *testing.T) {
 }
 
 func TestConnectorPendingReadsPreserveRecoveryBackoff(t *testing.T) {
-	cfg := connector.ConnectorConfig{ID: "orders", Name: "Orders", Type: "mcp", MCP: &connectormcp.Config{Transport: connector.TransportStdio, Command: "unused"}}
+	cfg := connector.ConnectorConfig{ID: "orders", Name: "Orders", Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStdio, Command: "unused"}}
 	store := &uncertainConnectorStore{testConnectorStore: &testConnectorStore{items: map[string]*connector.ConnectorConfig{cfg.ID: &cfg}}}
 	gateway := newTestAgentGateway(&testConfigStore{connectorStore: store}, nil, nil, nil, nil)
 	t.Cleanup(gateway.Close)
@@ -116,7 +116,7 @@ func TestConnectorPendingReadsPreserveRecoveryBackoff(t *testing.T) {
 }
 
 func TestMCPRouteWritesPreserveConnectorRecoveryBackoff(t *testing.T) {
-	cfg := connector.ConnectorConfig{ID: "orders", Name: "Orders", Type: "mcp", MCP: &connectormcp.Config{Transport: connector.TransportStdio, Command: "unused"}}
+	cfg := connector.ConnectorConfig{ID: "orders", Name: "Orders", Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStdio, Command: "unused"}}
 	store := &uncertainConnectorStore{testConnectorStore: &testConnectorStore{items: map[string]*connector.ConnectorConfig{cfg.ID: &cfg}}}
 	gateway := newTestAgentGateway(&testConfigStore{connectorStore: store, routeStore: &testMCPRouteStore{items: map[string]*routecore.RouteConfig{}}}, nil, nil, nil, nil)
 	t.Cleanup(gateway.Close)
@@ -189,7 +189,7 @@ func TestMissingConnectorDiscoveryReturnsNotFound(t *testing.T) {
 }
 
 func TestConnectorUpdateIDContract(t *testing.T) {
-	cfg := connector.ConnectorConfig{ID: "orders", Name: "Orders", Type: "mcp", MCP: &connectormcp.Config{Transport: connector.TransportStdio, Command: "unused"}}
+	cfg := connector.ConnectorConfig{ID: "orders", Name: "Orders", Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStdio, Command: "unused"}}
 	gateway := newTestAgentGateway(&testConfigStore{connectorStore: &testConnectorStore{items: map[string]*connector.ConnectorConfig{"orders": &cfg}}}, nil, nil, nil, nil)
 	t.Cleanup(gateway.Close)
 	handler := NewHandler(gateway, nil)
@@ -221,7 +221,7 @@ func TestConnectorUpdateIDContract(t *testing.T) {
 }
 
 func TestReferencedConnectorDeleteReturnsConflict(t *testing.T) {
-	cfg := connector.ConnectorConfig{ID: "orders", Name: "Orders", Type: "mcp", MCP: &connectormcp.Config{Transport: connector.TransportStdio, Command: "unused"}}
+	cfg := connector.ConnectorConfig{ID: "orders", Name: "Orders", Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStdio, Command: "unused"}}
 	gateway := newTestAgentGateway(&testConfigStore{connectorStore: &testConnectorStore{items: map[string]*connector.ConnectorConfig{"orders": &cfg}}, agentStore: newAgentConfigStore()}, nil, nil, nil, nil)
 	t.Cleanup(gateway.Close)
 	a := agentpkg.Agent{ID: "worker", Name: "Worker", Disabled: true, Runtime: agentpkg.Runtime{Type: agentpkg.RuntimeTypeHTTP, HTTP: &agentpkg.HTTPRuntime{CardURL: "https://example.org/card", Protocol: "a2a"}}, Resources: agentpkg.Resources{ConnectorIDs: []string{"orders"}}}

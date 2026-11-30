@@ -42,7 +42,7 @@ func TestConnectorShutdownFencesRecoveryPublication(t *testing.T) {
 	store := &pausedRecoveryStore{uncertainStore: &uncertainStore{testConfigStore: newTestConfigStore(t).(*testConfigStore)}, readStarted: make(chan struct{}), release: make(chan struct{})}
 	manager := connector.NewManager(store)
 	t.Cleanup(manager.Close)
-	cfg := connector.ConnectorConfig{ID: "tools", Name: "Tools", Type: "mcp", MCP: &connectormcp.Config{Transport: connector.TransportStdio, Command: "unused"}}
+	cfg := connector.ConnectorConfig{ID: "tools", Name: "Tools", Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStdio, Command: "unused"}}
 	if err := manager.Create(t.Context(), cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestConnectorShutdownFencesCommittedMutationPublication(t *testing.T) {
 			store := &pausedMutationStore{testConfigStore: newTestConfigStore(t).(*testConfigStore), persisted: make(chan struct{}), release: make(chan struct{})}
 			manager := connector.NewManager(store)
 			t.Cleanup(manager.Close)
-			cfg := connector.ConnectorConfig{ID: "tools", Name: "Tools", Type: "mcp", MCP: &connectormcp.Config{Transport: connector.TransportStdio, Command: "unused"}}
+			cfg := connector.ConnectorConfig{ID: "tools", Name: "Tools", Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStdio, Command: "unused"}}
 			if err := manager.Refresh(t.Context()); err != nil {
 				t.Fatal(err)
 			}

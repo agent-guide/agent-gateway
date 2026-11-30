@@ -2,8 +2,8 @@
 // operator-facing Agents.
 //
 // The package may depend on pkg/agent for the stable Agent definition. Lower
-// protocol packages such as pkg/acp, pkg/llm, and pkg/mcp must not depend on
-// this package or on pkg/agent. Adapters in pkg/agent/runtimebackend sit above
+// packages such as pkg/acp, pkg/llm, and pkg/connector must not depend on this
+// package or on pkg/agent. Adapters in pkg/agent/runtimebackend sit above
 // both sides and translate native runtime requests and events into these contracts.
 //
 // This package owns execution contracts and shared run, permission, identity,

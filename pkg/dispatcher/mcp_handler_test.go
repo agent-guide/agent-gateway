@@ -16,7 +16,7 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/gateway/mcproute"
 	mcptracking "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute/tracking"
 	virtualkeypkg "github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestMCPBoundaryFailuresRecordErrorResult(t *testing.T) {
@@ -173,10 +173,10 @@ func TestDecodeCompletionParamsPromptRef(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decodeCompletionParams returned error: %v", err)
 	}
-	if ref != (basemcp.CompletionReference{Type: "ref/prompt", Name: "summarize"}) {
+	if ref != (sdk.CompleteReference{Type: "ref/prompt", Name: "summarize"}) {
 		t.Fatalf("unexpected ref: %#v", ref)
 	}
-	if argument != (basemcp.CompletionArgument{Name: "language", Value: "zh"}) {
+	if argument != (sdk.CompleteParamsArgument{Name: "language", Value: "zh"}) {
 		t.Fatalf("unexpected argument: %#v", argument)
 	}
 	if args["tone"] != "formal" {

@@ -5,19 +5,26 @@ package mcp
 import (
 	"fmt"
 	"strings"
+)
 
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
+// TransportType selects the upstream transport in a Connector definition.
+type TransportType string
+
+const (
+	TransportStdio          TransportType = "stdio"
+	TransportSSE            TransportType = "sse"
+	TransportStreamableHTTP TransportType = "streamable_http"
 )
 
 type Config struct {
-	Transport  basemcp.TransportType `json:"transport"`
-	Command    string                `json:"command,omitempty"`  // stdio only
-	Args       []string              `json:"args,omitempty"`     // stdio only
-	URL        string                `json:"url,omitempty"`      // remote transports
-	PostURL    string                `json:"post_url,omitempty"` // SSE only; if empty, derived from url
-	Env        map[string]string     `json:"env,omitempty"`
-	AutoAuth   bool                  `json:"auto_auth,omitempty"`
-	AuthConfig *AuthConfig           `json:"auth,omitempty"`
+	Transport  TransportType     `json:"transport"`
+	Command    string            `json:"command,omitempty"`  // stdio only
+	Args       []string          `json:"args,omitempty"`     // stdio only
+	URL        string            `json:"url,omitempty"`      // remote transports
+	PostURL    string            `json:"post_url,omitempty"` // SSE only; if empty, derived from url
+	Env        map[string]string `json:"env,omitempty"`
+	AutoAuth   bool              `json:"auto_auth,omitempty"`
+	AuthConfig *AuthConfig       `json:"auth,omitempty"`
 }
 
 // AuthConfig contains MCP authentication configuration.
@@ -34,7 +41,7 @@ func (c *Config) Normalize() {
 	}
 	c.Command = strings.TrimSpace(c.Command)
 	c.URL = strings.TrimSpace(c.URL)
-	c.Transport = basemcp.TransportType(strings.TrimSpace(string(c.Transport)))
+	c.Transport = TransportType(strings.TrimSpace(string(c.Transport)))
 	if c.AuthConfig != nil {
 		c.AuthConfig.Type = strings.TrimSpace(c.AuthConfig.Type)
 		c.AuthConfig.Username = strings.TrimSpace(c.AuthConfig.Username)
@@ -43,11 +50,11 @@ func (c *Config) Normalize() {
 
 func (c Config) Validate() error {
 	switch c.Transport {
-	case basemcp.TransportStdio:
+	case TransportStdio:
 		if c.Command == "" {
 			return fmt.Errorf("command is required for stdio transport")
 		}
-	case basemcp.TransportSSE, basemcp.TransportStreamableHTTP:
+	case TransportSSE, TransportStreamableHTTP:
 		if c.URL == "" {
 			return fmt.Errorf("url is required for transport %q", c.Transport)
 		}

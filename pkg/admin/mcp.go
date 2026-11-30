@@ -699,7 +699,7 @@ type GatewaySessionView struct {
 	ID                string                     `json:"id"`
 	ConnectorID       string                     `json:"connector_id"`
 	UpstreamSessionID string                     `json:"upstream_session_id,omitempty"`
-	Transport         connectorpkg.TransportType `json:"transport"`
+	Transport         connectormcp.TransportType `json:"transport"`
 	State             connectormcp.SessionState  `json:"state"`
 	CreatedAt         time.Time                  `json:"created_at"`
 	LastUsedAt        time.Time                  `json:"last_used_at"`

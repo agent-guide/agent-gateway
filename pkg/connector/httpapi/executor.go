@@ -23,7 +23,7 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/connector/egress"
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
 	cred "github.com/agent-guide/agent-gateway/pkg/credential/model"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type Error struct{ Category string }
@@ -125,7 +125,7 @@ func (r *countingBody) Read(b []byte) (int, error) {
 	return n, e
 }
 func (r *countingBody) Close() error { return nil }
-func (e *Engine) call(ctx context.Context, id string, c *Catalog, name string, args map[string]any) (result *basemcp.ToolResult, err error) {
+func (e *Engine) call(ctx context.Context, id string, c *Catalog, name string, args map[string]any) (result *sdk.CallToolResult, err error) {
 	t := c.tools[name]
 	if t == nil {
 		return nil, failure("unknown_tool")
@@ -374,7 +374,7 @@ func (e *Engine) call(ctx context.Context, id string, c *Catalog, name string, a
 		selected = map[string]any{"result": selected}
 	}
 	text, _ := json.Marshal(selected)
-	return &basemcp.ToolResult{StructuredContent: selected, Content: []any{map[string]any{"type": "text", "text": string(text)}}}, nil
+	return &sdk.CallToolResult{StructuredContent: selected, Content: []sdk.Content{&sdk.TextContent{Text: string(text)}}}, nil
 }
 func safeNetwork(err error) error {
 	var denied *egress.DeniedError

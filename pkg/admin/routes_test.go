@@ -943,7 +943,7 @@ func TestLLMRouteCreateRejectsClientManagedTimestamps(t *testing.T) {
 // segment.
 func TestMCPRouteAutoIDIsSlashFreeAndAddressable(t *testing.T) {
 	handler := NewHandler(newTestAgentGateway(&testConfigStore{
-		connectorStore: &testConnectorStore{items: map[string]*connectorpkg.ConnectorConfig{"svc-main": {ID: "svc-main", Name: "tools", Type: "mcp", MCP: &connectormcp.Config{Transport: connectorpkg.TransportStdio, Command: "unused"}}}},
+		connectorStore: &testConnectorStore{items: map[string]*connectorpkg.ConnectorConfig{"svc-main": {ID: "svc-main", Name: "tools", Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStdio, Command: "unused"}}}},
 		routeStore:     &testMCPRouteStore{items: map[string]*routecore.RouteConfig{}},
 		agentStore:     newAgentConfigStore(),
 	}, nil, nil, nil, nil), nil)
@@ -1027,7 +1027,7 @@ func TestMCPRouteCreateRejectsSlashID(t *testing.T) {
 
 func TestMCPRouteCRUD(t *testing.T) {
 	handler := NewHandler(newTestAgentGateway(&testConfigStore{
-		connectorStore: &testConnectorStore{items: map[string]*connectorpkg.ConnectorConfig{"svc-main": {ID: "svc-main", Name: "tools", Type: "mcp", MCP: &connectormcp.Config{Transport: connectorpkg.TransportStdio, Command: "unused"}}}},
+		connectorStore: &testConnectorStore{items: map[string]*connectorpkg.ConnectorConfig{"svc-main": {ID: "svc-main", Name: "tools", Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStdio, Command: "unused"}}}},
 		routeStore:     &testMCPRouteStore{items: map[string]*routecore.RouteConfig{}},
 	}, nil, nil, nil, nil), nil)
 	token := loginForTest(t, handler, "admin", "secret-pass")

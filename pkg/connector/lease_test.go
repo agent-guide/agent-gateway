@@ -17,7 +17,7 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
 	"github.com/agent-guide/agent-gateway/pkg/connector/httpapi"
 	connectormcp "github.com/agent-guide/agent-gateway/pkg/connector/mcp"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func httpConnector(t *testing.T, base, path string) connector.ConnectorConfig {
@@ -159,7 +159,7 @@ func TestUnconfirmedConnectorWriteIsGatedAndRecoveredWithoutReplay(t *testing.T)
 	store := &uncertainStore{testConfigStore: newTestConfigStore(t).(*testConfigStore)}
 	m := connector.NewManager(store)
 	defer m.Close()
-	cfg := connector.ConnectorConfig{ID: "docs", Name: "Docs", Type: "mcp", MCP: &connectormcp.Config{Transport: connector.TransportStdio, Command: "unused"}}
+	cfg := connector.ConnectorConfig{ID: "docs", Name: "Docs", Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStdio, Command: "unused"}}
 	if err := m.Create(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestUnconfirmedConnectorWriteIsGatedAndRecoveredWithoutReplay(t *testing.T)
 		{"read_resource", func() error { _, err := m.ReadResource(ctx, "docs", "resource://docs", nil); return err }},
 		{"get_prompt", func() error { _, err := m.GetPrompt(ctx, "docs", "lookup", nil, nil); return err }},
 		{"complete", func() error {
-			_, err := m.Complete(ctx, "docs", basemcp.CompletionReference{Type: "ref/prompt", Name: "lookup"}, basemcp.CompletionArgument{Name: "query"}, nil)
+			_, err := m.Complete(ctx, "docs", sdk.CompleteReference{Type: "ref/prompt", Name: "lookup"}, sdk.CompleteParamsArgument{Name: "query"}, nil)
 			return err
 		}},
 	} {

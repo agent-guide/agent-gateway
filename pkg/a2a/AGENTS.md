@@ -12,8 +12,8 @@ official SDK wrapper in `client/` are linked to the gateway `HTTPBackend`;
 
 ## Boundaries
 
-- `pkg/a2a` is a protocol package, analogous to `pkg/acp` and `pkg/mcp`. It
-  is not an HTTP Agent runtime package.
+- `pkg/a2a` owns the A2A protocol adapters. HTTP Agent runtimes use its
+  client and proxy packages.
 - Do not import `pkg/agent`, `pkg/dispatcher`, `pkg/gateway`, or
   `pkg/credential`.
 - Do not implement `agentexecution.Backend`, dispatcher handlers, VirtualKey

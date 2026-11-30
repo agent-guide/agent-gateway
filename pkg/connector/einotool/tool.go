@@ -16,10 +16,10 @@ import (
 
 	"github.com/agent-guide/agent-gateway/internal/strictjson"
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 	"github.com/eino-contrib/jsonschema"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Tools lists the Connector's tools and wraps each as an eino
@@ -51,11 +51,14 @@ func Tools(ctx context.Context, resolver execution.Resolver, connectorID string,
 	}
 	listed := catalog.Tools
 
-	byName := make(map[string]basemcp.Tool, len(listed))
+	byName := make(map[string]*sdk.Tool, len(listed))
 	for _, t := range listed {
+		if t == nil {
+			return nil, fmt.Errorf("einotool: nil tool in connector %q", connectorID)
+		}
 		byName[t.Name] = t
 	}
-	selected := make([]basemcp.Tool, 0, len(listed))
+	selected := make([]*sdk.Tool, 0, len(listed))
 	if len(names) == 0 {
 		selected = listed
 	} else {
@@ -128,12 +131,15 @@ func (t *invokableTool) RunWithOutcome(ctx context.Context, arguments string, _ 
 	return rendered, outcome, nil
 }
 
-func toolInfo(t basemcp.Tool) (*schema.ToolInfo, error) {
+func toolInfo(t *sdk.Tool) (*schema.ToolInfo, error) {
 	info := &schema.ToolInfo{
 		Name: t.Name,
 		Desc: t.Description,
 	}
-	if len(t.InputSchema) > 0 {
+	if document, ok := t.InputSchema.(map[string]any); ok && len(document) == 0 {
+		return info, nil
+	}
+	if t.InputSchema != nil {
 		raw, err := json.Marshal(t.InputSchema)
 		if err != nil {
 			return nil, fmt.Errorf("encode input schema: %w", err)
@@ -150,7 +156,7 @@ func toolInfo(t basemcp.Tool) (*schema.ToolInfo, error) {
 // renderToolResult flattens an MCP tool result into the string an eino tool
 // returns. Text-only content collapses to plain text; anything else (images,
 // structured content, mixed blocks) is returned as compact JSON.
-func renderToolResult(result *basemcp.ToolResult) string {
+func renderToolResult(result *sdk.CallToolResult) string {
 	if result == nil {
 		return ""
 	}
@@ -172,25 +178,14 @@ func renderToolResult(result *basemcp.ToolResult) string {
 	return string(raw)
 }
 
-func textBlocks(content any) ([]string, bool) {
-	blocks, ok := content.([]any)
-	if !ok {
-		return nil, false
-	}
-	texts := make([]string, 0, len(blocks))
-	for _, b := range blocks {
-		block, ok := b.(map[string]any)
-		if !ok {
+func textBlocks(content []sdk.Content) ([]string, bool) {
+	texts := make([]string, 0, len(content))
+	for _, block := range content {
+		text, ok := block.(*sdk.TextContent)
+		if !ok || text == nil {
 			return nil, false
 		}
-		if blockType, _ := block["type"].(string); blockType != "text" {
-			return nil, false
-		}
-		text, ok := block["text"].(string)
-		if !ok {
-			return nil, false
-		}
-		texts = append(texts, text)
+		texts = append(texts, text.Text)
 	}
 	return texts, true
 }

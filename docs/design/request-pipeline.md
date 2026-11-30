@@ -395,8 +395,8 @@ assembly
   - transform registry
 ```
 
-`pkg/requestpipeline` must not import `pkg/agent`, `pkg/mcp`, `pkg/llm`,
-`pkg/gateway`, or protocol handlers. Concrete handlers live in the assembly
+`pkg/requestpipeline` must not import `pkg/agent`, `pkg/connector`,
+`pkg/llm`, `pkg/gateway`, or protocol handlers. Concrete handlers live in the assembly
 layer and are injected through an SPI:
 
 ```go

@@ -4,21 +4,38 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/agent-guide/agent-gateway/pkg/connector"
 	connectormcp "github.com/agent-guide/agent-gateway/pkg/connector/mcp"
-	"github.com/agent-guide/agent-gateway/pkg/mcp/transport"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // TestMain intercepts the test binary when it is re-launched as a fake MCP
 // stdio server (MCP_STDIO_TEST_SERVER=1). In that mode it runs a minimal
 // JSON-RPC server on stdin/stdout and exits without running any tests.
 func TestMain(m *testing.M) {
-	if os.Getenv("MCP_STDIO_TEST_SERVER") == "1" {
+	switch os.Getenv("MCP_STDIO_TEST_SERVER") {
+	case "1":
 		runFakeMCPServer()
+		os.Exit(0)
+	case "sdk":
+		server := sdk.NewServer(&sdk.Implementation{Name: "stdio-test", Version: "1"}, nil)
+		server.AddTool(&sdk.Tool{Name: "echo", InputSchema: map[string]any{"type": "object"}},
+			func(_ context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+				if req.ProtocolVersion() != "2026-07-28" {
+					return nil, errors.New("stdio client did not negotiate the modern protocol")
+				}
+				return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: string(req.Params.Arguments)}}}, nil
+			})
+		if err := server.Run(context.Background(), &sdk.StdioTransport{}); err != nil {
+			os.Exit(1)
+		}
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
@@ -30,13 +47,13 @@ func runFakeMCPServer() {
 	enc := json.NewEncoder(os.Stdout)
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
-		var msg transport.Message
+		var msg testRPCMessage
 		if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil {
 			continue
 		}
 		switch msg.Method {
 		case "initialize":
-			_ = enc.Encode(transport.Message{
+			_ = enc.Encode(testRPCMessage{
 				JSONRPC: "2.0",
 				ID:      msg.ID,
 				Result: map[string]any{
@@ -48,7 +65,7 @@ func runFakeMCPServer() {
 		case "notifications/initialized":
 			// notification — no response
 		case "tools/list":
-			_ = enc.Encode(transport.Message{
+			_ = enc.Encode(testRPCMessage{
 				JSONRPC: "2.0",
 				ID:      msg.ID,
 				Result: map[string]any{
@@ -61,8 +78,18 @@ func runFakeMCPServer() {
 					},
 				},
 			})
+			if marker := os.Getenv("MCP_STDIO_BLOCKED_WRITE"); marker != "" {
+				// Read the first byte of the next request, then leave its
+				// remaining payload blocked on the pipe until teardown.
+				if _, err := os.Stdin.Read(make([]byte, 1)); err != nil {
+					return
+				}
+				_ = os.WriteFile(marker, []byte("blocked"), 0600)
+				time.Sleep(30 * time.Second)
+				return
+			}
 		case "tools/call":
-			_ = enc.Encode(transport.Message{
+			_ = enc.Encode(testRPCMessage{
 				JSONRPC: "2.0",
 				ID:      msg.ID,
 				Result: map[string]any{
@@ -80,7 +107,7 @@ func runFakeMCPServer() {
 func newFakeStdioConfig(id string) connector.ConnectorConfig {
 	return connector.ConnectorConfig{
 		ID:   id,
-		Name: "fake-stdio-" + id, Type: "mcp", MCP: &connectormcp.Config{Transport: connector.TransportStdio,
+		Name: "fake-stdio-" + id, Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStdio,
 			Command: os.Args[0],
 			// -test.run=^$ ensures the subprocess runs TestMain and exits before
 			// any test function is executed.
@@ -114,8 +141,8 @@ func TestManagerStdioInitialize(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Initialize: %v", err)
 	}
-	if payload["protocolVersion"] != "2025-11-25" {
-		t.Errorf("unexpected protocolVersion: %v", payload["protocolVersion"])
+	if payload.ProtocolVersion != "2025-11-25" {
+		t.Errorf("unexpected protocolVersion: %v", payload.ProtocolVersion)
 	}
 }
 
@@ -195,5 +222,77 @@ func TestStdioSessionSurvivesInitializingRequestCompletion(t *testing.T) {
 	}
 	if session := manager.GetGatewaySession(cfg.ID); session == nil || session.State != connectormcp.SessionStateClosed {
 		t.Fatal("shutdown retained ready subprocess session")
+	}
+}
+
+func TestManagerModernSDKStdio(t *testing.T) {
+	cfg := newFakeStdioConfig("stdio-sdk")
+	cfg.MCP.Env["MCP_STDIO_TEST_SERVER"] = "sdk"
+	manager := newInMemoryManager(t, cfg)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	result, err := manager.CallTool(ctx, cfg.ID, "echo", map[string]any{"input": "ok"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Content) != 1 {
+		t.Fatalf("unexpected tool content: %#v", result.Content)
+	}
+	if content, ok := result.Content[0].(*sdk.TextContent); !ok || content.Text != `{"input":"ok"}` {
+		t.Fatalf("unexpected tool output: %#v", result.Content)
+	}
+	if err := manager.CloseContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStdioCancellationUnblocksWrites(t *testing.T) {
+	t.Run("operation", func(t *testing.T) { testStdioBlockedWrite(t, false) })
+	t.Run("shutdown", func(t *testing.T) { testStdioBlockedWrite(t, true) })
+}
+
+func testStdioBlockedWrite(t *testing.T, shutdown bool) {
+	t.Helper()
+	cfg := newFakeStdioConfig("stdio-blocked")
+	marker := filepath.Join(t.TempDir(), "request-started")
+	cfg.MCP.Env["MCP_STDIO_BLOCKED_WRITE"] = marker
+	manager := newInMemoryManager(t, cfg)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	finished := make(chan error, 1)
+	go func() {
+		_, err := manager.CallTool(ctx, cfg.ID, "echo", map[string]any{"input": strings.Repeat("x", 1<<20)}, nil)
+		finished <- err
+	}()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		select {
+		case err := <-finished:
+			t.Fatalf("tool returned before writing to the blocked process: %v", err)
+		case <-ctx.Done():
+			t.Fatal("stdio command did not start reading the tool request")
+		case <-ticker.C:
+		}
+	}
+	closeCtx, closeCancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer closeCancel()
+	if shutdown {
+		if err := manager.CloseContext(closeCtx); errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("shutdown could not unblock the write: %v", err)
+		}
+	} else {
+		cancel()
+	}
+	select {
+	case err := <-finished:
+		if err == nil || !shutdown && !errors.Is(err, context.Canceled) {
+			t.Fatalf("interrupted tool call error = %v", err)
+		}
+	case <-closeCtx.Done():
+		t.Fatal("stdio write remained blocked after cancellation")
 	}
 }

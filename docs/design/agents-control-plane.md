@@ -39,9 +39,8 @@ The repository already contains the protocol-level building blocks:
 - VirtualKeys and managed credentials for access control
 - metrics and interactions for usage, latency, errors, and call-chain traces
 
-`pkg/agent` should be the product layer that composes these building blocks.
-It should not replace `pkg/llm`, `pkg/mcp`, or `pkg/acp`; it should organize
-them around Agent management, governance, and execution.
+`pkg/agent` composes the LLM, Connector and ACP packages for Agent
+management, governance and execution.
 
 The ACP model stores execution config directly under
 `Agent.runtime.acp`; `agent_id` owns the runtime pool. There is no independent
@@ -80,10 +79,12 @@ pkg/llm
   - model catalog
   - LLM protocol adapters
 
-pkg/mcp
-  - MCP service config
-  - discovery and execution
-  - runtime request inspection
+pkg/connector/mcp
+  - MCP Connector configuration, discovery and execution
+  - upstream sessions through the official MCP Go SDK
+
+pkg/gateway/mcproute/tracking
+  - MCP ingress request inspection
 
 pkg/acp
   - ACP runtime config
@@ -117,7 +118,7 @@ pkg/agent
   -> pkg/acp/session
   -> pkg/gateway/agentroute + pkg/gateway/llmroute + pkg/gateway/mcproute
   -> pkg/llm/provider + pkg/credential + pkg/gateway/modelcatalog
-  -> pkg/connector + pkg/mcp/tracking
+  -> pkg/connector + pkg/gateway/mcproute/tracking
   -> pkg/gateway/virtualkey
   -> internal/observability/usage
 ```

@@ -5,10 +5,10 @@ import (
 
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
 	connectormcp "github.com/agent-guide/agent-gateway/pkg/connector/mcp"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func (m *Manager) CallTool(ctx context.Context, id, name string, args map[string]any, progressCh chan<- connectormcp.UpstreamProgress) (*basemcp.ToolResult, error) {
+func (m *Manager) CallTool(ctx context.Context, id, name string, args map[string]any, progressCh chan<- connectormcp.UpstreamProgress) (*sdk.CallToolResult, error) {
 	lease, err := m.Acquire(ctx, id)
 	if err != nil {
 		return nil, err
@@ -27,7 +27,7 @@ func (m *Manager) CallTool(ctx context.Context, id, name string, args map[string
 	return out.Result, err
 }
 
-func (m *Manager) ReadResource(ctx context.Context, id, uri string, progress chan<- connectormcp.UpstreamProgress) (*basemcp.ResourceReadResult, error) {
+func (m *Manager) ReadResource(ctx context.Context, id, uri string, progress chan<- connectormcp.UpstreamProgress) (*sdk.ReadResourceResult, error) {
 	v, ctx, done, err := m.admit(ctx, id, "")
 	if err != nil {
 		return nil, err
@@ -35,7 +35,7 @@ func (m *Manager) ReadResource(ctx context.Context, id, uri string, progress cha
 	defer done()
 	return m.mcpEngine.ReadResource(ctx, v.mcpTarget, uri, progress)
 }
-func (m *Manager) GetPrompt(ctx context.Context, id, name string, args map[string]any, progress chan<- connectormcp.UpstreamProgress) (*basemcp.PromptResult, error) {
+func (m *Manager) GetPrompt(ctx context.Context, id, name string, args map[string]any, progress chan<- connectormcp.UpstreamProgress) (*sdk.GetPromptResult, error) {
 	v, ctx, done, err := m.admit(ctx, id, "")
 	if err != nil {
 		return nil, err
@@ -43,7 +43,7 @@ func (m *Manager) GetPrompt(ctx context.Context, id, name string, args map[strin
 	defer done()
 	return m.mcpEngine.GetPrompt(ctx, v.mcpTarget, name, args, progress)
 }
-func (m *Manager) Complete(ctx context.Context, id string, ref basemcp.CompletionReference, argument basemcp.CompletionArgument, args map[string]string) (*basemcp.CompletionResult, error) {
+func (m *Manager) Complete(ctx context.Context, id string, ref sdk.CompleteReference, argument sdk.CompleteParamsArgument, args map[string]string) (*sdk.CompleteResult, error) {
 	v, ctx, done, err := m.admit(ctx, id, "")
 	if err != nil {
 		return nil, err

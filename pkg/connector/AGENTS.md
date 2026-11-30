@@ -5,7 +5,10 @@ connector management and shared admission. `execution/` defines common generatio
 leases and tool execution contracts. Parallel `mcp/` and `httpapi/` packages own
 upstream execution; `mcp/` also owns MCP configuration, discovery and session
 resources. Neither executor nor `execution/` imports this root package, Agents or
-Admin/persistence. HTTP execution must not enter MCP reconnect/retry paths.
+Admin/persistence. Tool catalogs and call outcomes use SDK MCP types across
+both executors, the builtin bridge and HTTP adapters. Return defensive copies
+of mutable SDK-cached results. HTTP execution must not enter MCP
+reconnect/retry paths.
 MCP exclusive retirement callbacks check competing work and detach sessions
 under Manager snapshotMu; close detached resources outside that lock. Display
 edits retain the immutable MCP Target and its connection semaphore. `einotool/` is the shared builtin adapter and emits no usage.
@@ -67,9 +70,18 @@ to 100 pages and 10,000 tools. Repeated cursors, cancellation, page failures or
 limit exhaustion reject the whole catalog; never cache a partial catalog. External
 MCP ListToolsPage preserves one-page cursor/nextCursor semantics.
 
-MCP transports share one initialization/publication path. Candidate cleanup has
-a single owner: startup until cache handoff, then Engine, including rejected
+The official Go SDK owns upstream MCP framing, negotiation and request
+correlation. All transports share one initialization/publication path. The SDK
+closes failed connections. Startup owns a connected candidate until cache
+handoff, and Engine owns the candidate after handoff, including rejected
 publication. Preserve close errors and detach caller cancellation after success.
+Retain the configured or derived legacy SSE POST URL and enforce egress on
+all HTTP requests. Keep a single exclusive reconnect for read-only operations.
+Known request rejections, including missing resources, keep the session ready.
+Replay a tool call only when its own HTTP response confirms a missing upstream
+session. The SDK can report the same terminal session error to other calls.
+Return a defensive copy of the upstream handshake for Connector inspection.
+The dispatcher projects only gateway-supported capabilities for MCP ingress.
 
 HTTP CallTool owns summary capture, safe error mapping and uncertain-write
 CallOutcome construction. Root leases only validate identity/catalog, admit and

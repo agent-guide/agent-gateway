@@ -39,9 +39,11 @@ then the engine closes the resource outside the lock. The engine fences late
 session publication on shutdown and retains close errors; Manager waits for both
 engine resource closure and its admitted work within the shutdown budget.
 
-Wire transports live in `pkg/mcp/transport`. The separate `pkg/mcp/tracking`
-package records ingress requests, cancellation, progress and bounded in-memory
-history; it owns no upstream execution or sessions. Admin inspection keeps
+The official MCP Go SDK supplies protocol types and the upstream HTTP and
+stdio transports.
+The separate `pkg/gateway/mcproute/tracking` package records ingress requests, cancellation,
+progress and bounded in-memory history. Upstream execution and sessions belong
+to the MCP connector engine. Admin inspection keeps
 `/admin/mcp/runtime` URLs. MCP configuration and session inspection Go types now
 belong to `pkg/connector/mcp`; stored Connector JSON and Admin payloads retain
 their existing shape.
@@ -131,11 +133,11 @@ to 100 pages and 10,000 tools. Repeated cursors, cancellation, page failures or
 limit exhaustion reject the whole catalog; never cache a partial catalog. External
 MCP ListToolsPage preserves one-page cursor/nextCursor semantics.
 
-MCP transport selection only constructs a client. One shared startup path connects,
-negotiates initialization, checks cancellation and publishes the session. Startup
-owns cleanup until cache handoff; the cache owns both accepted and rejected
-publication cleanup. Engine shutdown cancels initialization, and failed startup
-retains close errors without closing the same candidate twice.
+One startup path uses the SDK to connect and negotiate, checks cancellation,
+then publishes the session. The SDK closes a failed connection. After a
+successful connection, startup owns cleanup until cache handoff. The cache
+owns both accepted and rejected publication cleanup. Engine shutdown cancels
+initialization and retains close errors.
 
 `httpapi.Engine.CallTool` is the HTTP tool execution entry point and returns
 `runtime.CallOutcome`. It owns summary capture, safe error classification, panic

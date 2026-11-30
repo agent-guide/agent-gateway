@@ -34,5 +34,10 @@
   them in a stopped-service repair with an unused `--backup` path. The
   `--service-stopped` flag has been removed.
 
+- MCP upstream Streamable HTTP, stdio, and legacy SSE use the official Go SDK.
+  Go integrations must adopt `github.com/modelcontextprotocol/go-sdk/mcp`
+  protocol types in place of `pkg/mcp` types. Ingress tracking moved to
+  `pkg/gateway/mcproute/tracking`. Successful tool results may omit `isError`.
+
 - Standalone startup Bundles reject `agents`, `agentRoutes`, and `mcpRoutes`.
   Apply those resources to a running gateway with `agwctl apply`.

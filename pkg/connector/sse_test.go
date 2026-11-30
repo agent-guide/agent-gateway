@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/agent-guide/agent-gateway/pkg/connector"
 	connectormcp "github.com/agent-guide/agent-gateway/pkg/connector/mcp"
-	"github.com/agent-guide/agent-gateway/pkg/mcp/transport"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // sseTestServer is an in-process HTTP server implementing the legacy SSE MCP transport.
@@ -51,6 +52,9 @@ func (s *sseTestServer) handleSSE(w http.ResponseWriter, r *http.Request) {
 	// Register the response channel before headers announce readiness. The client
 	// may POST initialize as soon as GET returns, including after a reconnect.
 	w.WriteHeader(http.StatusOK)
+	// Compliant servers may advertise an endpoint. Existing connectors
+	// select their configured or derived URL even when this is different.
+	fmt.Fprint(w, "event: endpoint\ndata: /unused\n\n")
 	flusher.Flush()
 
 	for {
@@ -70,16 +74,16 @@ func (s *sseTestServer) handleSSE(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *sseTestServer) handleMessage(w http.ResponseWriter, r *http.Request) {
-	var msg transport.Message
+	var msg testRPCMessage
 	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	var reply *transport.Message
+	var reply *testRPCMessage
 	switch msg.Method {
 	case "initialize":
-		reply = &transport.Message{
+		reply = &testRPCMessage{
 			JSONRPC: "2.0",
 			ID:      msg.ID,
 			Result: map[string]any{
@@ -92,7 +96,7 @@ func (s *sseTestServer) handleMessage(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	case "tools/list":
-		reply = &transport.Message{
+		reply = &testRPCMessage{
 			JSONRPC: "2.0",
 			ID:      msg.ID,
 			Result: map[string]any{
@@ -106,7 +110,7 @@ func (s *sseTestServer) handleMessage(w http.ResponseWriter, r *http.Request) {
 			},
 		}
 	case "tools/call":
-		reply = &transport.Message{
+		reply = &testRPCMessage{
 			JSONRPC: "2.0",
 			ID:      msg.ID,
 			Result: map[string]any{
@@ -143,7 +147,7 @@ func newFakeSSEConfig(t *testing.T, id string) connector.ConnectorConfig {
 	})
 	return connector.ConnectorConfig{
 		ID:   id,
-		Name: "fake-sse-" + id, Type: "mcp", MCP: &connectormcp.Config{Transport: connector.TransportSSE,
+		Name: "fake-sse-" + id, Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportSSE,
 			URL:     ts.URL + "/sse",
 			PostURL: ts.URL + "/message"},
 	}
@@ -160,8 +164,8 @@ func TestManagerSSEInitialize(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Initialize: %v", err)
 	}
-	if payload["protocolVersion"] != "2025-11-25" {
-		t.Errorf("unexpected protocolVersion: %v", payload["protocolVersion"])
+	if payload.ProtocolVersion != "2025-11-25" {
+		t.Errorf("unexpected protocolVersion: %v", payload.ProtocolVersion)
 	}
 }
 
@@ -217,6 +221,7 @@ func TestManagerSSESessionReuse(t *testing.T) {
 }
 
 func TestManagerSSECallToolRelaysProgress(t *testing.T) {
+	toolOutput := strings.Repeat("done", 4000)
 	// Stand-alone server that sends a notifications/progress message before the final result.
 	var (
 		clientsMu sync.Mutex
@@ -262,23 +267,23 @@ func TestManagerSSECallToolRelaysProgress(t *testing.T) {
 		}
 	})
 	mux.HandleFunc("/message", func(w http.ResponseWriter, r *http.Request) {
-		var msg transport.Message
+		var msg testRPCMessage
 		if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		switch msg.Method {
 		case "initialize":
-			data, _ := json.Marshal(&transport.Message{JSONRPC: "2.0", ID: msg.ID, Result: map[string]any{
+			data, _ := json.Marshal(&testRPCMessage{JSONRPC: "2.0", ID: msg.ID, Result: map[string]any{
 				"protocolVersion": "2025-11-25", "capabilities": map[string]any{},
 			}})
 			broadcast(string(data))
 		case "tools/list":
-			data, _ := json.Marshal(&transport.Message{JSONRPC: "2.0", ID: msg.ID, Result: map[string]any{"tools": []any{map[string]any{"name": "echo", "description": "Echo", "inputSchema": map[string]any{"type": "object"}}}}})
+			data, _ := json.Marshal(&testRPCMessage{JSONRPC: "2.0", ID: msg.ID, Result: map[string]any{"tools": []any{map[string]any{"name": "echo", "description": "Echo", "inputSchema": map[string]any{"type": "object"}}}}})
 			broadcast(string(data))
 		case "tools/call":
 			// broadcast a progress notification first, then the final result
-			prog, _ := json.Marshal(&transport.Message{
+			prog, _ := json.Marshal(&testRPCMessage{
 				JSONRPC: "2.0",
 				Method:  "notifications/progress",
 				Params: map[string]any{
@@ -289,8 +294,8 @@ func TestManagerSSECallToolRelaysProgress(t *testing.T) {
 				},
 			})
 			broadcast(string(prog))
-			data, _ := json.Marshal(&transport.Message{JSONRPC: "2.0", ID: msg.ID, Result: map[string]any{
-				"content": []any{map[string]any{"type": "text", "text": "done"}},
+			data, _ := json.Marshal(&testRPCMessage{JSONRPC: "2.0", ID: msg.ID, Result: map[string]any{
+				"content": []any{map[string]any{"type": "text", "text": toolOutput}},
 			}})
 			broadcast(string(data))
 		}
@@ -303,7 +308,7 @@ func TestManagerSSECallToolRelaysProgress(t *testing.T) {
 	})
 
 	cfg := connector.ConnectorConfig{
-		ID: "sse-progress", Name: "sse-progress", Type: "mcp", MCP: &connectormcp.Config{Transport: connector.TransportSSE,
+		ID: "sse-progress", Name: "sse-progress", Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportSSE,
 			URL:     ts.URL + "/sse",
 			PostURL: ts.URL + "/message"},
 	}
@@ -319,6 +324,12 @@ func TestManagerSSECallToolRelaysProgress(t *testing.T) {
 	}
 	if result == nil {
 		t.Fatal("expected non-nil result")
+	}
+	if len(result.Content) != 1 {
+		t.Fatalf("unexpected tool content: %#v", result.Content)
+	}
+	if content, ok := result.Content[0].(*sdk.TextContent); !ok || content.Text != toolOutput {
+		t.Fatal("large SSE tool result was truncated")
 	}
 
 	var collected []connectormcp.UpstreamProgress

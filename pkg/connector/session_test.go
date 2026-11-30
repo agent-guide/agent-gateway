@@ -2,6 +2,7 @@ package connector_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -18,16 +19,31 @@ func newFakeStreamableHTTPConfig(t *testing.T, id string) connector.ConnectorCon
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		var msg testRPCMessage
+		if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if msg.Method != "initialize" {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("MCP-Session-Id", "upstream-session-abc123")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{}}}`))
+		_ = json.NewEncoder(w).Encode(testRPCMessage{
+			JSONRPC: "2.0", ID: msg.ID, Result: map[string]any{"protocolVersion": "2025-11-25", "capabilities": map[string]any{}},
+		})
 	})
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
 	return connector.ConnectorConfig{
 		ID:   id,
-		Name: "fake-http-" + id, Type: "mcp", MCP: &connectormcp.Config{Transport: connector.TransportStreamableHTTP,
+		Name: "fake-http-" + id, Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStreamableHTTP,
 			URL: ts.URL + "/mcp"},
 	}
 }
@@ -53,7 +69,7 @@ func TestManagerGatewaySessionReadyAfterConnect(t *testing.T) {
 	if s.ConnectorID != cfg.ID {
 		t.Errorf("expected connector_id %q, got %q", cfg.ID, s.ConnectorID)
 	}
-	if s.Transport != connector.TransportSSE {
+	if s.Transport != connectormcp.TransportSSE {
 		t.Errorf("expected transport sse, got %q", s.Transport)
 	}
 	if s.ID == "" {
