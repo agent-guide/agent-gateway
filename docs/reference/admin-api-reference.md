@@ -277,6 +277,10 @@ Implemented MCP admin families include:
 - `GET /admin/agents/{id}/sessions`
 - `GET /admin/agents/{id}/sessions/{session_id}/transcript`
 
+`GET /admin/agents/{id}/interactions` applies the event filters from
+`GET /admin/metrics/interactions`, including `permission_request_id`, to the
+Agent identified in the path.
+
 An Agent owns its execution config under `runtime`; an AgentRoute targets its
 stable `agent_id`. The old ACP service/route and builtin route Admin families
 are removed. Delete targeting AgentRoutes before deleting an Agent.
@@ -373,8 +377,9 @@ The durable-tag lookup is indexed by `(agent_id, started_at)`.
 into a call-chain view using `trace_id`, `span_id`, and `parent_span_id`.
 In addition to `from`, `to`, `limit`, `success`, and `agent_id`, it filters
 by `route_kind`, `route_protocol`, `route_id`, `virtual_key_id`, `service_id`,
-`session_id`, `trace_id`, `parent_span_id`, and `agent_depth`. The
-`service_id` filter selects MCP connector events.
+`session_id`, `trace_id`, `parent_span_id`, `agent_depth`, and
+`permission_request_id`. The `service_id` filter selects MCP connector events,
+and `permission_request_id` selects matching ACP and builtin events.
 Each event includes its recorded `agent_id` when available.
 `GET /admin/metrics/interactions/timeseries` buckets the unified interaction
 projection and supports grouping by route kind/protocol/id, Virtual Key or

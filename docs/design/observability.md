@@ -679,6 +679,7 @@ Returns recent interaction events across all protocol families, backed by the sh
 - `parent_span_id`
 - `agent_depth`
 - `service_id` (MCP only), `session_id`
+- `permission_request_id` (ACP and builtin events)
 - `from`, `to` (RFC3339)
 - `success` (bool)
 - `limit` (default 100, max 1000)

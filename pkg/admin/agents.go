@@ -460,10 +460,7 @@ func (h *Handler) handleGetAgentInteractions(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	opts, err := metricEventListOptions(r, []string{
-		"route_kind", "route_protocol", "route_id", "virtual_key_id",
-		"trace_id", "parent_span_id", "agent_depth", "service_id", "session_id",
-	})
+	opts, err := interactionEventListOptions(r)
 	if err != nil {
 		_ = httpjson.Error(w, http.StatusBadRequest, err.Error())
 		return

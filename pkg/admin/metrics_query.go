@@ -10,6 +10,13 @@ import (
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
 )
 
+func interactionEventListOptions(r *http.Request) (usage.EventListOptions, error) {
+	return metricEventListOptions(r, []string{
+		"route_kind", "route_protocol", "route_id", "virtual_key_id", "trace_id", "parent_span_id", "agent_depth",
+		"service_id", "session_id", "permission_request_id",
+	})
+}
+
 func metricEventListOptions(r *http.Request, filterKeys []string) (usage.EventListOptions, error) {
 	q := r.URL.Query()
 	limit, err := metricLimit(q.Get("limit"))

@@ -38,13 +38,24 @@ func TestACPMetricsLauncherID(t *testing.T) {
 			EventID: "current", SpanID: "span-new", StartedAt: now, FinishedAt: now,
 			RouteKind: "agent", RouteProtocol: "at", RuntimeType: "acp",
 		},
-		LauncherID: "coding-agent", Operation: "turn",
+		LauncherID: "coding-agent", Operation: "turn", PermissionRequestID: "permission-current",
 	}); err != nil {
 		t.Fatal(err)
 	}
 
 	h := NewHandler(nil, nil)
 	h.usageQuery = usagesqlite.NewUsageQueries(db)
+	t.Run("unified permission filter", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin/metrics/interactions?permission_request_id=permission-current", nil))
+		var response usage.EventListResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &response); w.Code != http.StatusOK || err != nil {
+			t.Fatalf("status = %d, decode error = %v, body = %s", w.Code, err, w.Body)
+		}
+		if len(response.Items) != 1 || response.Items[0]["event_id"] != "current" {
+			t.Fatalf("response = %s, want only the matching permission event", w.Body)
+		}
+	})
 	for _, tt := range []struct {
 		endpoint string
 		query    string

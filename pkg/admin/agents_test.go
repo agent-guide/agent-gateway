@@ -394,7 +394,7 @@ func TestAgentInteractionsAllowsDiagnosticFilters(t *testing.T) {
 	}
 	query := &recordingUsageQuery{}
 	h := &Handler{agentManager: manager, usageQuery: query}
-	req := httptest.NewRequest(http.MethodGet, "/admin/agents/coding-agent/interactions?trace_id=t1&parent_span_id=p1&service_id=codex-main&session_id=sess-1&agent_depth=2", nil)
+	req := httptest.NewRequest(http.MethodGet, "/admin/agents/coding-agent/interactions?trace_id=t1&parent_span_id=p1&service_id=mcp-connector&session_id=sess-1&agent_depth=2&permission_request_id=permission-1", nil)
 	req.SetPathValue("id", "coding-agent")
 	rec := httptest.NewRecorder()
 
@@ -404,11 +404,12 @@ func TestAgentInteractionsAllowsDiagnosticFilters(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	for key, want := range map[string]string{
-		"trace_id":       "t1",
-		"parent_span_id": "p1",
-		"service_id":     "codex-main",
-		"session_id":     "sess-1",
-		"agent_depth":    "2",
+		"trace_id":              "t1",
+		"parent_span_id":        "p1",
+		"service_id":            "mcp-connector",
+		"session_id":            "sess-1",
+		"agent_depth":           "2",
+		"permission_request_id": "permission-1",
 	} {
 		if got := query.opts.Filters[key]; got != want {
 			t.Fatalf("filter %s = %q, want %q; filters=%#v", key, got, want, query.opts.Filters)
