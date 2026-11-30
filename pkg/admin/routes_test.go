@@ -867,6 +867,21 @@ func TestLegacyRuntimeAdminSurfacesAreNotRegistered(t *testing.T) {
 	}
 }
 
+func TestRemovedAdminEndpointsAreNotRegistered(t *testing.T) {
+	handler := NewHandler(nil, nil)
+	for _, endpoint := range []struct{ method, path string }{
+		{http.MethodGet, "/admin/memory/config"},
+		{http.MethodPut, "/admin/memory/config"},
+		{http.MethodGet, "/admin/memory/search"},
+	} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(endpoint.method, endpoint.path, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s %s: status=%d, want 404", endpoint.method, endpoint.path, rec.Code)
+		}
+	}
+}
+
 func TestLLMRouteUpdatePreservesCreatedAt(t *testing.T) {
 	createdAt := time.Now().UTC().Add(-time.Hour).Round(0)
 	updatedAt := createdAt

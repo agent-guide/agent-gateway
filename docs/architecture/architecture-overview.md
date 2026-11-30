@@ -238,8 +238,8 @@ also use native A2A (`protocol=a2a`). SQLite store registration updates old
 AgentRoute protocol values before the route snapshot is loaded.
 
 This makes the admin package the control-plane entrypoint for LLM, MCP, ACP,
-agents, and metrics inspection. The reserved memory family returns `501 Not
-Implemented`. Consumer runtime APIs scoped by route and VirtualKey, such as
+agents, and metrics inspection. The memory namespace is reserved for future
+APIs. Consumer runtime APIs scoped by route and VirtualKey, such as
 turns, permission decisions, session listing, and transcript replay, stay
 under the dispatcher route prefix rather than under `/admin/acp`.
 
@@ -370,8 +370,7 @@ Current status:
     [http-agent-architecture.md](http-agent-architecture.md)
 - Memory
   - unimplemented storage/backend/embedder scaffolding has been removed
-  - no request-path storage or retrieval subsystem exists; the Admin namespace
-    remains reserved and returns 501
+  - the Admin namespace is reserved for a future storage and retrieval subsystem
   - provider embedding APIs are independent of the Proposed Memory capability
 
 Architecturally, MCP and ACP are active native runtime subsystems, and `pkg/agent`

@@ -13,7 +13,7 @@ The current primary LLM path is:
 6. the credential manager invokes the configured external refresh command for an expiring `oauth_token` credential when required
 7. the selected provider executes `Generate` or `Stream`
 
-MCP is active through `agent_route_dispatcher` with MCP enabled. ACP, builtin, and HTTP execution enter through unified `kind=agent` routes (`pkg/gateway/agentroute`, dispatcher `agent` enablement). The default Agent Turn Protocol (`at`) serves `POST /<agent-route>/turn` over SSE. The target Agent's `runtime.type` selects the registered backend. ACP execution config is owned inline by `Agent.runtime.acp`, builtin definitions are materialized by the in-process eino ADK host, and HTTP Agents also support governed native A2A Protocol 1.0 JSON-RPC ingress. The agent control plane is exposed through `/admin/agents` and `/admin/agents/routes`. Memory is not implemented; `/admin/memory/...` is reserved and returns `501 Not Implemented`.
+MCP is active through `agent_route_dispatcher` with MCP enabled. ACP, builtin, and HTTP execution enter through unified `kind=agent` routes (`pkg/gateway/agentroute`, dispatcher `agent` enablement). The default Agent Turn Protocol (`at`) serves `POST /<agent-route>/turn` over SSE. The target Agent's `runtime.type` selects the registered backend. ACP execution config is owned inline by `Agent.runtime.acp`, builtin definitions are materialized by the in-process eino ADK host, and HTTP Agents also support governed native A2A Protocol 1.0 JSON-RPC ingress. The agent control plane is exposed through `/admin/agents` and `/admin/agents/routes`. `/admin/memory/...` is reserved for future Memory APIs.
 
 Future gateway Pipeline support is limited to synchronous, request-bound
 `llm`/`mcp`/`transform` composition. Durable Project/Team workflows, Agent
@@ -367,10 +367,6 @@ Implemented families:
   ACP metrics use `launcher_id` in SQLite, launcher filters, grouping, and event
   responses. Historical ACP service IDs can be archived and confirmed Agent
   IDs backfilled through the offline repair tool.
-
-Stubbed families currently return `501 Not Implemented`:
-
-- `/admin/memory/...` (reserved; memory is not implemented)
 
 ## Files To Check Before Large Changes
 

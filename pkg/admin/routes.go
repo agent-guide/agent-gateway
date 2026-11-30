@@ -113,11 +113,6 @@ func (h *Handler) Routes() []Route {
 		{Method: http.MethodGet, Path: "/admin/builtin/runtime", Handler: h.handleGetBuiltinRuntime},
 		{Method: http.MethodGet, Path: "/admin/builtin/runtime/inflight", Handler: h.handleListBuiltinInFlight},
 
-		// Memory
-		{Method: http.MethodGet, Path: "/admin/memory/config", Handler: h.handleGetMemoryConfig},
-		{Method: http.MethodPut, Path: "/admin/memory/config", Handler: h.handleSetMemoryConfig},
-		{Method: http.MethodGet, Path: "/admin/memory/search", Handler: h.handleSearchMemory},
-
 		// Agents
 		{Method: http.MethodGet, Path: "/admin/agents", Handler: h.handleListAgents},
 		{Method: http.MethodPost, Path: "/admin/agents", Handler: h.handleCreateAgent},
