@@ -1,4 +1,4 @@
-package dispatcher
+package a2a
 
 import (
 	"bytes"
@@ -10,39 +10,66 @@ import (
 	"net/http"
 	"strings"
 
-	runtimebackend "github.com/agent-guide/agent-gateway/pkg/agent/runtimebackend"
-
 	"github.com/agent-guide/agent-gateway/internal/httpjson"
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
 	a2acard "github.com/agent-guide/agent-gateway/pkg/a2a/card"
 	a2ajsonrpc "github.com/agent-guide/agent-gateway/pkg/a2a/jsonrpc"
 	a2aproxy "github.com/agent-guide/agent-gateway/pkg/a2a/proxy"
 	agentpkg "github.com/agent-guide/agent-gateway/pkg/agent"
+	"github.com/agent-guide/agent-gateway/pkg/agent/runtimebackend"
 	agentroutepkg "github.com/agent-guide/agent-gateway/pkg/gateway/agentroute"
 )
 
-const a2aCardPath = "/.well-known/agent-card.json"
+type endpoint uint8
 
-func (h *Handler) dispatchA2A(w http.ResponseWriter, r *http.Request, route *agentroutepkg.AgentRouteConfig) error {
-	switch r.URL.Path {
-	case a2aCardPath:
-		if r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
-			return httpjson.Error(w, http.StatusMethodNotAllowed, "method not allowed")
-		}
-		return h.serveA2ACard(w, r, route)
+const (
+	endpointUnknown endpoint = iota
+	endpointCard
+	endpointJSONRPC
+)
+
+func matchPath(path string) (endpoint, string) {
+	switch path {
+	case "/.well-known/agent-card.json":
+		return endpointCard, http.MethodGet
 	case "/":
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			return httpjson.Error(w, http.StatusMethodNotAllowed, "method not allowed")
-		}
-		return h.serveA2ARequest(w, r, route)
+		return endpointJSONRPC, http.MethodPost
 	default:
-		return httpjson.Error(w, http.StatusNotFound, "not found")
+		return endpointUnknown, ""
 	}
 }
 
-func (h *Handler) serveA2ACard(w http.ResponseWriter, r *http.Request, route *agentroutepkg.AgentRouteConfig) error {
+// RequiresAdmission identifies a JSON-RPC POST after the route prefix is removed.
+// Card discovery and requests rejected on path or method bypass admission.
+func RequiresAdmission(method, path string) bool {
+	target, allowedMethod := matchPath(path)
+	return target == endpointJSONRPC && method == allowedMethod
+}
+
+type handler struct {
+	agents   *agentpkg.Manager
+	runtimes *runtimebackend.HTTPRuntimeManager
+}
+
+// Serve handles native A2A HTTP ingress for a resolved Agent route.
+func Serve(w http.ResponseWriter, r *http.Request, route *agentroutepkg.AgentRouteConfig, agents *agentpkg.Manager, runtimes *runtimebackend.HTTPRuntimeManager) error {
+	target, allowedMethod := matchPath(r.URL.Path)
+	if target == endpointUnknown {
+		return httpjson.Error(w, http.StatusNotFound, "not found")
+	}
+	if r.Method != allowedMethod {
+		w.Header().Set("Allow", allowedMethod)
+		return httpjson.Error(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+
+	h := handler{agents: agents, runtimes: runtimes}
+	if target == endpointJSONRPC {
+		return h.serveA2ARequest(w, r, route)
+	}
+	return h.serveA2ACard(w, r, route)
+}
+
+func (h *handler) serveA2ACard(w http.ResponseWriter, r *http.Request, route *agentroutepkg.AgentRouteConfig) error {
 	a, target, status := h.resolveA2ATarget(route)
 	if status != 0 {
 		message := "agent route not found"
@@ -61,7 +88,7 @@ func (h *Handler) serveA2ACard(w http.ResponseWriter, r *http.Request, route *ag
 	return httpjson.Write(w, http.StatusOK, card)
 }
 
-func (h *Handler) serveA2ARequest(w http.ResponseWriter, r *http.Request, route *agentroutepkg.AgentRouteConfig) error {
+func (h *handler) serveA2ARequest(w http.ResponseWriter, r *http.Request, route *agentroutepkg.AgentRouteConfig) error {
 	if err := validateA2AContentType(r.Header.Get("Content-Type")); err != nil {
 		return httpjson.Error(w, http.StatusUnsupportedMediaType, "unsupported media type")
 	}
@@ -173,18 +200,18 @@ func replaceA2AHeaders(dst, source http.Header) {
 	}
 }
 
-func (h *Handler) resolveA2ATarget(route *agentroutepkg.AgentRouteConfig) (agentpkg.Agent, *runtimebackend.HTTPProxyTarget, int) {
-	if route == nil || h.gateway.AgentManager() == nil {
+func (h *handler) resolveA2ATarget(route *agentroutepkg.AgentRouteConfig) (agentpkg.Agent, *runtimebackend.HTTPProxyTarget, int) {
+	if route == nil || h.agents == nil {
 		return agentpkg.Agent{}, nil, http.StatusNotFound
 	}
-	a, ok := h.gateway.AgentManager().GetSnapshot(route.AgentID)
+	a, ok := h.agents.GetSnapshot(route.AgentID)
 	if !ok {
 		return agentpkg.Agent{}, nil, http.StatusNotFound
 	}
 	if a.Disabled || a.Runtime.Type != agentpkg.RuntimeTypeHTTP || a.Runtime.HTTP == nil || a.Runtime.HTTP.Protocol != "a2a" {
 		return a, nil, http.StatusServiceUnavailable
 	}
-	manager := h.gateway.HTTPRuntimeManager()
+	manager := h.runtimes
 	if manager == nil {
 		return a, nil, http.StatusServiceUnavailable
 	}

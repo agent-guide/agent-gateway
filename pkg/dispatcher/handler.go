@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/agent-guide/agent-gateway/pkg/attribution"
-	"github.com/agent-guide/agent-gateway/pkg/event"
-	"github.com/google/uuid"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,10 +13,15 @@ import (
 	"github.com/agent-guide/agent-gateway/internal/httpjson"
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
 	"github.com/agent-guide/agent-gateway/internal/statuserr"
+	"github.com/agent-guide/agent-gateway/pkg/attribution"
+	"github.com/agent-guide/agent-gateway/pkg/dispatcher/internal/a2a"
+	"github.com/agent-guide/agent-gateway/pkg/dispatcher/internal/dispatchhttp"
+	"github.com/agent-guide/agent-gateway/pkg/event"
 	"github.com/agent-guide/agent-gateway/pkg/gateway"
 	agentroutepkg "github.com/agent-guide/agent-gateway/pkg/gateway/agentroute"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 	virtualkeypkg "github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
@@ -28,7 +30,7 @@ type NextHandler interface {
 	ServeHTTP(http.ResponseWriter, *http.Request) error
 }
 
-// Handler dispatches gateway requests to the route-selected LLM API handler.
+// Handler dispatches gateway requests to the route-selected protocol handler.
 type Handler struct {
 	apiHandlers            map[string]LLMApiHandler
 	gateway                *gateway.AgentGateway
@@ -92,7 +94,7 @@ func (h *Handler) Dispatch(w http.ResponseWriter, r *http.Request, next NextHand
 		return WriteDispatchError(loggerOrNop(h), "", "", "", http.StatusServiceUnavailable, w, r, "dispatch request", "agent gateway is not configured", fmt.Errorf("agent gateway is not configured"))
 	}
 
-	logRequestPhase(h.logger, "dispatcher: received request", r)
+	dispatchhttp.LogRequestPhase(h.logger, "dispatcher: received request", r)
 
 	cfg, err := h.gateway.Match(r.Context(), r)
 	if err != nil {
@@ -121,7 +123,7 @@ func (h *Handler) Dispatch(w http.ResponseWriter, r *http.Request, next NextHand
 		return httpjson.Error(rec, http.StatusForbidden, fmt.Sprintf("route %q is disabled", cfg.ID))
 	}
 
-	logRequestPhase(h.logger, "dispatcher: matched route", r,
+	dispatchhttp.LogRequestPhase(h.logger, "dispatcher: matched route", r,
 		zap.String("route_id", cfg.ID),
 		zap.String("route_kind", string(cfg.Kind)),
 		zap.String("route_protocol", string(cfg.Protocol)),
@@ -145,7 +147,7 @@ func (h *Handler) Dispatch(w http.ResponseWriter, r *http.Request, next NextHand
 			zap.String("route_protocol", string(cfg.Protocol)),
 		)
 	}
-	logRequestPhase(h.logger, "dispatcher: virtual key accepted", r,
+	dispatchhttp.LogRequestPhase(h.logger, "dispatcher: virtual key accepted", r,
 		zap.String("route_id", cfg.ID),
 		zap.String("route_kind", string(cfg.Kind)),
 		zap.String("route_protocol", string(cfg.Protocol)),
@@ -233,8 +235,8 @@ func skipA2AVirtualKeyAdmission(cfg routecore.RouteConfig, r *http.Request) bool
 	if cfg.Kind != routecore.RouteKindAgent || cfg.Protocol != routecore.RouteProtocolA2A || r == nil {
 		return false
 	}
-	rewritten := RewriteLLMRoutePath(r, cfg.MatchPolicy.PathPrefix)
-	return r.Method != http.MethodPost || rewritten.URL.Path != "/"
+	path, _ := stripRoutePathPrefix(r.URL.Path, cfg.MatchPolicy.PathPrefix)
+	return !a2a.RequiresAdmission(r.Method, path)
 }
 
 // routeInteractionDimensions resolves the stable AgentRouteConfig target and the
@@ -290,23 +292,30 @@ func rateLimitDimension(kind routecore.RouteKind) (virtualkeypkg.RateLimitDimens
 	}
 }
 
+// RewriteLLMRoutePath returns a cloned request with the matched route prefix stripped.
 func RewriteLLMRoutePath(r *http.Request, prefix string) *http.Request {
 	rewritten := r.Clone(r.Context())
-	urlCopy := *r.URL
-	rewritten.URL = &urlCopy
-	if prefix == "" || !strings.HasPrefix(rewritten.URL.Path, prefix) {
-		return rewritten
+	if path, stripped := stripRoutePathPrefix(r.URL.Path, prefix); stripped {
+		rewritten.URL.Path = path
+		rewritten.URL.RawPath = ""
 	}
+	return rewritten
+}
 
-	path := strings.TrimPrefix(rewritten.URL.Path, prefix)
+func stripRoutePathPrefix(path, prefix string) (string, bool) {
+	if prefix == "" {
+		return path, false
+	}
+	path, stripped := strings.CutPrefix(path, prefix)
+	if !stripped {
+		return path, false
+	}
 	if path == "" {
 		path = "/"
 	} else if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
-	rewritten.URL.Path = path
-	rewritten.URL.RawPath = ""
-	return rewritten
+	return path, true
 }
 
 func serveNextOrNotFound(next NextHandler, w http.ResponseWriter, r *http.Request) error {

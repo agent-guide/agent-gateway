@@ -122,7 +122,11 @@ client LLM API request
 
 ### 6.2 Why This Boundary Matters
 
-`pkg/dispatcher/handler.go` currently resolves the route, calls `PrepareLLMApiRequest()`, resolves the routed provider, and then hands control to `ServeLLMApi(...)`. That shape is sufficient for routing, but insufficient for transparent extraction because the dispatcher no longer sees the final provider response or streaming completion.
+`pkg/dispatcher/llm_handler.go` currently resolves the typed LLM route, calls
+`PrepareLLMApiRequest()`, resolves the routed provider for provider-bound
+requests, and hands control to `ServeLLMApi(...)`. The protocol handler owns
+the final provider response and streaming completion, which a memory extractor
+would need to observe.
 
 Memory therefore requires one of these two implementation patterns:
 
@@ -542,7 +546,7 @@ reintroducing stub implementations or advertising a working capability.
 
 - resolve the matched route
 - validate the VirtualKey
-- select the LLM protocol handler
+- dispatch LLM routes to `llm_handler.go`, which selects the LLM protocol handler
 
 It should not own response parsing for memory extraction.
 

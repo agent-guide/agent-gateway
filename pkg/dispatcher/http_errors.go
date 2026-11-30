@@ -78,7 +78,3 @@ func dispatchErrorType(phase string, err error) string {
 		return "internal_error"
 	}
 }
-
-func logRequestPhase(logger *zap.Logger, message string, r *http.Request, fields ...zap.Field) {
-	dispatchhttp.LogRequestPhase(logger, message, r, fields...)
-}

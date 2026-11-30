@@ -9,9 +9,9 @@ This document describes the current design for unified audit logging and usage m
 It covers reliable capture, persistence, and query of request-level events and aggregated usage statistics for the gateway traffic implemented today:
 
 - LLM routes through `agent_route_dispatcher.llm_apis.openai`, `agent_route_dispatcher.llm_apis.anthropic`, and `agent_route_dispatcher.llm_apis.cc`
-- MCP routes through `agent_route_dispatcher` with MCP enabled, `pkg/dispatcher/mcp_handler.go`, `pkg/connector`, and `pkg/gateway/mcproute/tracking`
+- MCP routes through `agent_route_dispatcher` with MCP enabled, `pkg/dispatcher/internal/mcp`, `pkg/connector`, and `pkg/gateway/mcproute/tracking`
 - ACP and builtin execution through unified AgentRoutes with Agent dispatch
-  enabled, `pkg/dispatcher/agent_handler.go`, and the runtime selected by the
+  enabled, `pkg/dispatcher/internal/at`, and the runtime selected by the
   target Agent
 - native A2A ingress through `protocol=a2a`, with request-level HTTP runtime
   attribution and no fabricated token usage
@@ -141,10 +141,10 @@ path.
         ▼                ▼                ▼
   LLM dispatch      MCP dispatch     Agent dispatch
  pkg/dispatcher/   pkg/dispatcher/   pkg/dispatcher/
-   llmapi/...       mcp_handler.go    agent_handler.go
+   llmapi/...       internal/mcp      internal/at or internal/a2a
         │                │                │
         ▼                ▼                ▼
- pkg/gateway/      pkg/connector   pkg/acp/session
+ pkg/gateway/      pkg/connector   runtime backend or A2A proxy
  RoutedProvider
         │                │                │
         └────────────────┼────────────────┘
@@ -772,10 +772,11 @@ The `UsageService` is owned by the gateway app/runtime lifecycle. `AgentGateway`
 
 - extract trace context and agent depth at the start of `Dispatch`
 - match a route through `AgentGateway.Match`
-- validate the VirtualKey once and preserve the returned VirtualKey ID
-- start an `InteractionSpan` after the route and virtual key are known
+- validate the VirtualKey when admission applies and preserve the returned ID
+- start an `InteractionSpan` with the route and available admission dimensions
 - set response propagation headers before protocol dispatch returns
-- dispatch by `routecore.RouteKind` and finish the span in protocol-specific code
+- dispatch by `routecore.RouteKind` and finish the span unless the protocol
+  handler takes ownership of completion
 
 The shared entry records route match, route disabled, and virtual key failures where enough dimensions are known. Requests that do not match a gateway route may pass to `next` and are not usage events.
 
@@ -794,13 +795,14 @@ The shared entry records route match, route disabled, and virtual key failures w
 
 ### 12.3 MCP Path
 
-`pkg/dispatcher/mcp_handler.go`:
+`pkg/dispatcher/internal/mcp/handler.go`:
 
 - reuse the shared trace context from `Dispatch`
 - parse JSON-RPC method and request ID
 - record method-specific dimensions from params before upstream execution
 - keep the existing `beginRequest` cleanup for runtime inspection
-- independently finish `MCPUsageEvent` through the metrics span on upstream success, upstream error, validation error, cancellation, or unsupported method
+- annotate the interaction with the protocol outcome and take ownership of
+  completion for tool errors delivered in a successful HTTP response
 
 `pkg/gateway/mcproute/tracking/registry.go`:
 
@@ -811,16 +813,17 @@ The shared entry records route match, route disabled, and virtual key failures w
 
 - add optional `AuditConfig` to `ConnectorConfig` if verbose tool argument capture is implemented
 
-### 12.4 ACP Path
+### 12.4 Agent Turn Protocol Path
 
-`pkg/dispatcher/agent_handler.go`:
+`pkg/dispatcher/internal/at/handler.go`:
 
 - reuse the shared trace context from `Dispatch`
-- record the route-scoped operation matched by `matchAgentRouteEndpoint`
+- record the route-scoped operation matched by `matchEndpoint`
 - for `turn`, wrap the ACP SSE sink to count emitted event names and capture the final usage snapshot when present
 - for `permission`, record permission request ID and resolution status
 - for `sessions` and `transcript`, record query shape without storing transcript content
-- finish the ACP span on runtime success, validation error, upstream error, client cancellation, or permission lookup failure
+- annotate the shared span with runtime success, validation error, upstream
+  error, client cancellation, or permission lookup failure
 
 `pkg/acp/session.Manager`:
 
