@@ -17,8 +17,8 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
 	connectormcp "github.com/agent-guide/agent-gateway/pkg/connector/mcp"
 	mcproute "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute"
+	mcptracking "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute/tracking"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
-	mcptracking "github.com/agent-guide/agent-gateway/pkg/mcp/tracking"
 )
 
 type MCPRouteView struct {

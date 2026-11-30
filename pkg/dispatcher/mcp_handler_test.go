@@ -14,10 +14,9 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
 	"github.com/agent-guide/agent-gateway/pkg/gateway"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/mcproute"
+	mcptracking "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute/tracking"
 	virtualkeypkg "github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
 	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
-	mcptracking "github.com/agent-guide/agent-gateway/pkg/mcp/tracking"
-	"github.com/agent-guide/agent-gateway/pkg/mcp/transport"
 )
 
 func TestMCPBoundaryFailuresRecordErrorResult(t *testing.T) {
@@ -28,7 +27,7 @@ func TestMCPBoundaryFailuresRecordErrorResult(t *testing.T) {
 			span.SetExtension(usage.MCPExtension{Method: "tools/call", ResultStatus: "success"})
 			response := httptest.NewRecorder()
 			request := httptest.NewRequest(http.MethodPost, "/mcp", nil).WithContext(ctx)
-			if err := (&Handler{}).writeRequestError(response, request, nil, transport.Message{ID: 1}, &execution.CallError{Category: category, Message: "rejected"}); err != nil {
+			if err := (&Handler{}).writeRequestError(response, request, nil, mcpRequest{ID: 1}, &execution.CallError{Category: category, Message: "rejected"}); err != nil {
 				t.Fatal(err)
 			}
 			if category == "mutation_pending" && !strings.Contains(response.Body.String(), `"code":-32000`) {
@@ -144,13 +143,13 @@ func (s singleVirtualKeyStore) GetByIndex(_ context.Context, _ string, value any
 func TestIsNotification(t *testing.T) {
 	t.Parallel()
 
-	if !isNotification(transport.Message{Method: "notifications/progress"}) {
+	if !isNotification(mcpRequest{Method: "notifications/progress"}) {
 		t.Fatal("expected notifications/progress without id to be treated as notification")
 	}
-	if isNotification(transport.Message{ID: 1, Method: "notifications/progress"}) {
+	if isNotification(mcpRequest{ID: 1, Method: "notifications/progress"}) {
 		t.Fatal("expected notification with id to be treated as request")
 	}
-	if isNotification(transport.Message{Method: "tools/list"}) {
+	if isNotification(mcpRequest{Method: "tools/list"}) {
 		t.Fatal("expected request method to not be treated as notification")
 	}
 }
@@ -210,10 +209,9 @@ func TestCancelRequestCancelsInFlightRequest(t *testing.T) {
 
 	handler := &Handler{gateway: gateway.NewAgentGateway()}
 	route := &mcproute.MCPRoute{RouteMetadata: mcproute.RouteMetadata{ID: "route-1"}, ConnectorID: "svc-1"}
-	msg := transport.Message{
-		JSONRPC: "2.0",
-		ID:      "req-1",
-		Method:  "tools/call",
+	msg := mcpRequest{
+		ID:     "req-1",
+		Method: "tools/call",
 		Params: map[string]any{
 			"_meta": map[string]any{"progressToken": "p1"},
 		},
@@ -241,10 +239,9 @@ func TestCancelRequestRejectsInitialize(t *testing.T) {
 
 	handler := &Handler{gateway: gateway.NewAgentGateway()}
 	route := &mcproute.MCPRoute{RouteMetadata: mcproute.RouteMetadata{ID: "route-1"}, ConnectorID: "svc-1"}
-	_, finish := handler.beginRequest(context.Background(), route, transport.Message{
-		JSONRPC: "2.0",
-		ID:      "init-1",
-		Method:  "initialize",
+	_, finish := handler.beginRequest(context.Background(), route, mcpRequest{
+		ID:     "init-1",
+		Method: "initialize",
 	})
 	defer finish(nil)
 
@@ -262,10 +259,9 @@ func TestHandleProgressNotificationStoresState(t *testing.T) {
 
 	handler := &Handler{gateway: gateway.NewAgentGateway()}
 	route := &mcproute.MCPRoute{RouteMetadata: mcproute.RouteMetadata{ID: "route-1"}, ConnectorID: "svc-1"}
-	_, finish := handler.beginRequest(context.Background(), route, transport.Message{
-		JSONRPC: "2.0",
-		ID:      "req-2",
-		Method:  "tools/call",
+	_, finish := handler.beginRequest(context.Background(), route, mcpRequest{
+		ID:     "req-2",
+		Method: "tools/call",
 		Params: map[string]any{
 			"_meta": map[string]any{"progressToken": "progress-1"},
 		},

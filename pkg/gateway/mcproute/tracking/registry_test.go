@@ -139,3 +139,19 @@ func TestNilRequestIDSkipsHistory(t *testing.T) {
 		t.Fatalf("expected no history for nil requestID, got %d", len(history))
 	}
 }
+
+func TestProgressRegistryBoundsRecentTokens(t *testing.T) {
+	t.Parallel()
+	r := NewRegistry()
+	for i := range progressCapacity {
+		r.StoreProgress("route", i, 1, nil, "")
+	}
+	r.StoreProgress("route", 0, 2, nil, "")
+	r.StoreProgress("route", progressCapacity, 1, nil, "")
+	progress := r.ListProgress()
+	if len(progress) != progressCapacity || progress[0].ProgressToken != 2 ||
+		progress[progressCapacity-2].ProgressToken != 0 || progress[progressCapacity-2].Progress != 2 ||
+		progress[progressCapacity-1].ProgressToken != progressCapacity {
+		t.Fatalf("progress registry did not retain the %d most recently updated tokens", progressCapacity)
+	}
+}

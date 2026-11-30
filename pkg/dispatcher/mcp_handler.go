@@ -12,14 +12,13 @@ import (
 	"github.com/agent-guide/agent-gateway/internal/httpjson"
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
 	"github.com/agent-guide/agent-gateway/internal/statuserr"
-	"github.com/agent-guide/agent-gateway/internal/strictjson"
 	connectorpkg "github.com/agent-guide/agent-gateway/pkg/connector"
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
 	connectormcp "github.com/agent-guide/agent-gateway/pkg/connector/mcp"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/mcproute"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
-	"github.com/agent-guide/agent-gateway/pkg/mcp/transport"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"go.uber.org/zap"
 )
 
@@ -70,22 +69,13 @@ func (h *Handler) dispatchJSONRPC(w http.ResponseWriter, r *http.Request, route 
 		return WriteDispatchError(h.logger, string(route.Protocol), route.ID, "", http.StatusServiceUnavailable, w, r, "dispatch json-rpc request", "mcp dispatcher is not configured", fmt.Errorf("mcp dispatcher is not configured"))
 	}
 
-	var msg transport.Message
 	body, readErr := io.ReadAll(io.LimitReader(r.Body, MaxMCPRequestBodyBytes+1))
 	if readErr != nil {
-		return writeMCPError(w, nil, RequestBodyErrorStatus(readErr, http.StatusBadRequest), -32700, "invalid MCP body")
+		return writeMCPError(w, nil, RequestBodyErrorStatus(readErr, http.StatusBadRequest), jsonrpc.CodeParseError, "invalid MCP body")
 	}
-	if err := strictjson.Decode(body, &msg, MaxMCPRequestBodyBytes, 64); err != nil {
-		return writeMCPError(w, nil, RequestBodyErrorStatus(err, http.StatusBadRequest), -32700, fmt.Sprintf("decode json-rpc request: %v", err))
-	}
-	if msg.JSONRPC == "" {
-		msg.JSONRPC = "2.0"
-	}
-	if msg.JSONRPC != "2.0" {
-		return writeMCPError(w, msg.ID, http.StatusBadRequest, -32600, "jsonrpc must be \"2.0\"")
-	}
-	if strings.TrimSpace(msg.Method) == "" {
-		return writeMCPError(w, msg.ID, http.StatusBadRequest, -32600, "method is required")
+	msg, code, err := decodeMCPRequest(body)
+	if err != nil {
+		return writeMCPError(w, msg.ID, RequestBodyErrorStatus(err, http.StatusBadRequest), code, err.Error())
 	}
 	logRequestPhase(h.logger, "dispatcher: mcp json-rpc request", r,
 		zap.String("route_id", route.ID),
@@ -344,7 +334,7 @@ func (h *Handler) dispatchJSONRPC(w http.ResponseWriter, r *http.Request, route 
 	}
 }
 
-func (h *Handler) dispatchNotification(w http.ResponseWriter, r *http.Request, route *mcproute.MCPRoute, msg transport.Message) error {
+func (h *Handler) dispatchNotification(w http.ResponseWriter, r *http.Request, route *mcproute.MCPRoute, msg mcpRequest) error {
 	switch msg.Method {
 	case "notifications/initialized":
 		serviceManager := h.gateway.ConnectorManager()
@@ -374,7 +364,7 @@ func (h *Handler) dispatchNotification(w http.ResponseWriter, r *http.Request, r
 	return nil
 }
 
-func (h *Handler) beginRequest(parent context.Context, route *mcproute.MCPRoute, msg transport.Message) (context.Context, func(error)) {
+func (h *Handler) beginRequest(parent context.Context, route *mcproute.MCPRoute, msg mcpRequest) (context.Context, func(error)) {
 	registry := h.mcpRuntimeRegistry()
 	if registry == nil || route == nil || msg.ID == nil {
 		return parent, func(error) {}
@@ -456,7 +446,7 @@ func (h *Handler) storeProgressNotification(route *mcproute.MCPRoute, token any,
 	}
 }
 
-func (h *Handler) writeRequestError(w http.ResponseWriter, r *http.Request, route *mcproute.MCPRoute, msg transport.Message, err error) error {
+func (h *Handler) writeRequestError(w http.ResponseWriter, r *http.Request, route *mcproute.MCPRoute, msg mcpRequest, err error) error {
 	var boundary *execution.CallError
 	if errors.As(err, &boundary) {
 		usage.SpanFromContext(r.Context()).SetExtension(usage.MCPExtension{ResultStatus: "error"})
@@ -508,7 +498,7 @@ func writeMCPResult(w http.ResponseWriter, id any, result any) error {
 	})
 }
 
-func isNotification(msg transport.Message) bool {
+func isNotification(msg mcpRequest) bool {
 	return msg.ID == nil && strings.HasPrefix(strings.TrimSpace(msg.Method), "notifications/")
 }
 

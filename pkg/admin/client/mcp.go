@@ -8,8 +8,8 @@ import (
 	adminapi "github.com/agent-guide/agent-gateway/pkg/admin"
 	connectorpkg "github.com/agent-guide/agent-gateway/pkg/connector"
 	mcproute "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute"
+	mcptracking "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute/tracking"
 	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
-	mcptracking "github.com/agent-guide/agent-gateway/pkg/mcp/tracking"
 )
 
 type ConnectorConfig = connectorpkg.ConnectorConfig
