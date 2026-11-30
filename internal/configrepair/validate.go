@@ -3,6 +3,7 @@ package configrepair
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/agent-guide/agent-gateway/pkg/agent"
 	"github.com/agent-guide/agent-gateway/pkg/configstore/schema"
@@ -74,6 +75,10 @@ func Validate(records []Record) error {
 					staticBundle.MCPRoutes = append(staticBundle.MCPRoutes, v)
 				}
 			case routecore.RouteKindAgent:
+				// Validate stored legacy rows as they will look after startup migration.
+				if !r.StaticInput && strings.TrimSpace(string(cfg.Protocol)) == "agent" {
+					cfg.Protocol = routecore.RouteProtocolAT
+				}
 				var v agentroute.AgentRouteConfig
 				v, err = agentroute.NewAgentRouteFromConfig(cfg)
 				b.AgentRoutes = append(b.AgentRoutes, v)

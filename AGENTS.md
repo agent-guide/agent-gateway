@@ -308,7 +308,7 @@ Important current directives:
 - `provider_types` is startup-only provider type availability; when omitted all registered provider types are enabled
 - providers use `provider_type <name>`
 - LLM `type: models` routes expose named `provider-model` references (Provider ID + upstream model) or `logical-model` references (`logical_model_id`). ProviderModels and LogicalModels are independent catalog resources; scheduling and fallback belong to LogicalModel. Model registration never implicitly expands route exposure. Caddyfile/Caddy JSON and standalone static Bundles support model declarations and references. Static models are read-only through Admin; static/dynamic identity conflicts fail loading. Old inline logical definitions require offline `extract-models` repair.
-- LLM routes use `protocol <openai|anthropic|cc>` and MCP routes use `protocol mcp`. Agent ingress routes use Agent Turn Protocol (`protocol: at`, the default) or native A2A (`protocol: a2a`, HTTP Agent Path A). Legacy AgentRoute input `protocol: agent` normalizes to `at` in Admin, Bundle, and persisted route loading. See `docs/design/http-agent-runtime.md`.
+- LLM routes use `protocol <openai|anthropic|cc>` and MCP routes use `protocol mcp`. Agent ingress routes use Agent Turn Protocol (`protocol: at`, the default) or native A2A (`protocol: a2a`, HTTP Agent Path A). SQLite store registration upgrades legacy AgentRoute protocol values before loading the routes. See `docs/design/http-agent-runtime.md`.
 - `runtime.acp.launcher` names a deployment-owned ACP v1 stdio adapter. A launcher
   defines its executable, fixed startup arguments, and optional `cwd_flag`
   parameter name. Each Agent sets its default directory in `runtime.acp.cwd`

@@ -333,7 +333,11 @@ func TestResolverValidatesTarget(t *testing.T) {
 		t.Fatalf("CreateConfig(disabled target): %v", err)
 	}
 	reviewer := build("reviewer", "/agents/reviewer")
-	reviewer.Protocol = "agent"
+	legacy := reviewer
+	legacy.Protocol = "agent"
+	if err := resolver.CreateConfig(ctx, legacy, "test"); err == nil {
+		t.Fatal("CreateConfig accepted the removed protocol")
+	}
 	if err := resolver.CreateConfig(ctx, reviewer, "test"); err != nil {
 		t.Fatalf("CreateConfig(reviewer): %v", err)
 	}
@@ -344,8 +348,8 @@ func TestResolverValidatesTarget(t *testing.T) {
 	if err := resolver.UpdateConfig(ctx, "agent:reviewer:agents-reviewer", build("ghost", "/agents/reviewer")); err == nil {
 		t.Fatal("UpdateConfig accepted an unknown target agent")
 	}
-	if err := resolver.UpdateConfig(ctx, reviewer.ID, reviewer); err != nil {
-		t.Fatalf("UpdateConfig with legacy protocol: %v", err)
+	if err := resolver.UpdateConfig(ctx, reviewer.ID, legacy); err == nil {
+		t.Fatal("UpdateConfig accepted the removed protocol")
 	}
 	if got := store.items[reviewer.ID].Protocol; got != RouteProtocolAT {
 		t.Fatalf("updated protocol = %q, want %q", got, RouteProtocolAT)

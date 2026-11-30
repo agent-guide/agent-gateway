@@ -776,7 +776,13 @@ func TestAgentRouteCRUD(t *testing.T) {
 	handler := NewHandler(gw, nil)
 	token := loginForTest(t, handler, "admin", "secret-pass")
 
-	createBody := `{"id":"assistant","agent_id":"assistant","protocol":"agent","match_policy":{"path_prefix":"/agents/assistant"},"auth_policy":{"require_virtual_key":true}}`
+	createBody := `{"id":"assistant","agent_id":"assistant","protocol":"at","match_policy":{"path_prefix":"/agents/assistant"},"auth_policy":{"require_virtual_key":true}}`
+	legacyBody := strings.Replace(createBody, `"protocol":"at"`, `"protocol":"agent"`, 1)
+	legacyCreate := httptest.NewRecorder()
+	handler.ServeHTTP(legacyCreate, httptest.NewRequest(http.MethodPost, "/admin/agents/routes", strings.NewReader(legacyBody)))
+	if legacyCreate.Code != http.StatusBadRequest || !strings.Contains(legacyCreate.Body.String(), "protocol must be") {
+		t.Fatalf("create with removed protocol: status=%d body=%s", legacyCreate.Code, legacyCreate.Body.String())
+	}
 	createReq := httptest.NewRequest(http.MethodPost, "/admin/agents/routes", strings.NewReader(createBody))
 	createReq.Header.Set("Authorization", "Bearer "+token)
 	createRec := httptest.NewRecorder()
@@ -793,6 +799,11 @@ func TestAgentRouteCRUD(t *testing.T) {
 	}
 	if created.Kind != agentroute.RouteKindAgent || created.Protocol != agentroute.RouteProtocolAT || created.AgentID != "assistant" {
 		t.Fatalf("created AgentRouteConfig = %#v", created)
+	}
+	legacyUpdate := httptest.NewRecorder()
+	handler.ServeHTTP(legacyUpdate, httptest.NewRequest(http.MethodPut, "/admin/agents/routes/assistant", strings.NewReader(legacyBody)))
+	if legacyUpdate.Code != http.StatusBadRequest || !strings.Contains(legacyUpdate.Body.String(), "protocol must be") {
+		t.Fatalf("update with removed protocol: status=%d body=%s", legacyUpdate.Code, legacyUpdate.Body.String())
 	}
 
 	getReq := httptest.NewRequest(http.MethodGet, "/admin/agents/routes/assistant", nil)

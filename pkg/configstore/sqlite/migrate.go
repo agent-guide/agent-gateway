@@ -17,6 +17,9 @@ func migrateSchema(db *gorm.DB, storeSchema configstore.StoreSchema) error {
 			return fmt.Errorf("migrate %s index %q on table %q: %w", storeSchema.Kind, indexSchema.Name, storeSchema.Table, err)
 		}
 	}
+	if storeSchema.Name == "routes" && storeSchema.Table == "routes" && storeSchema.DataColumn == "config" {
+		return migrateAgentRouteProtocols(db)
+	}
 	return nil
 }
 

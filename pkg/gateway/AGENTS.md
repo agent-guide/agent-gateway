@@ -180,9 +180,9 @@ Defines the unified `kind=agent` ingress route model described by
 [`docs/design/agents-control-plane.md`](../../docs/design/agents-control-plane.md): an AgentRoute targets a stable
 `agent_id`, and the resolved Agent's `runtime.type` selects the execution
 backend, so a runtime change never changes the route id, URL, or VirtualKey
-allowlist. Agent Turn Protocol (`at`) is the default. AgentRoute
-normalization accepts the legacy input `protocol: agent` and canonicalizes it
-to `at` on config reads and writes. Native `protocol: a2a` is Path A of
+allowlist. Agent Turn Protocol (`at`) is the default. SQLite store registration
+upgrades old AgentRoute protocol values before snapshot validation.
+Native `protocol: a2a` is Path A of
 [`docs/design/http-agent-runtime.md`](../../docs/design/http-agent-runtime.md)
 on the same kind and does not change that ownership rule. Route ids follow the shared convention with the
 `agent:<agent_id>:<path-slug>` shape. `AgentRouteResolver.CreateConfig`/

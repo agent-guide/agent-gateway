@@ -138,7 +138,8 @@ rows during the stopped-service conversion described below. `replace` supplies
 a complete raw record in `data`, with the same ID. Route replacement uses the persisted
 envelope (`kind`, `protocol`, `match_policy`, `auth_policy`, and `target_policy`),
 including `target_policy.connector_id` or `target_policy.agent_id` for those
-route kinds. Omitted record fields are not merged with old values.
+route kinds. Use `at` or `a2a` for AgentRoute replacements. Omitted record
+fields are not merged with old values.
 
 `convert-target` classifies the legacy Provider ID before normalization, rejecting
 conflicting outer/inner IDs. Its `data.models` must explicitly enumerate allowed

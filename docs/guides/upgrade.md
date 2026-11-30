@@ -7,6 +7,17 @@ version you are installing. For a direct upgrade to a build with ACP launchers,
 use the ACP launcher recovery commands below to prepare the database, and consult
 the older sections for changes to source configuration and integrations.
 
+## Upgrading Agent Route protocols and HTTP APIs
+
+Set `protocol: at` in AgentRoute Admin requests and Bundles applied online,
+or omit `protocol` to use the default. Keep `kind: agent` and the `agent`
+dispatcher setting. New writes with `protocol: agent` fail validation.
+
+During startup, SQLite route store registration updates `protocol` from
+`agent` to `at` in stored AgentRoute configuration. Route IDs, match policies,
+and timestamps are preserved. Historical usage records keep their recorded
+protocol value. Follow the backup steps below before starting the new gateway.
+
 ## Upgrading the SQLite usage schema
 
 Stop every process using the database and take a consistent SQLite backup before

@@ -500,7 +500,7 @@ Validation rules:
   route accepts any executable `http` Agent regardless of dialect.
 
 The AgentRoute model (`pkg/gateway/agentroute`) uses `kind: agent` for both
-paths. Omitted `protocol` and the legacy value `agent` normalize to `at`.
+paths. An omitted or empty `protocol` defaults to `at`.
 Changing runtime type or dialect still must not change the route id, URL, or
 VirtualKey allowlist. Dispatcher matching stays kind-based; `dispatchAgent`
 branches on `protocol` so `a2a` does not enter the `/turn` family.

@@ -145,3 +145,26 @@ func TestInspectNormalizesAgentProtocolForRouteConflicts(t *testing.T) {
 		t.Fatalf("Inspect returned %v, want conflict between native and turn routes", issues)
 	}
 }
+
+func TestOfflineRepairAcceptsStoredLegacyAgentProtocolOnly(t *testing.T) {
+	legacy := json.RawMessage(`{"id":"ingress","Kind":"agent","Protocol":"\u00a0agent\t","match_policy":{"path_prefix":"/agent"},"target_policy":{"agent_id":"agent"}}`)
+	records := []Record{
+		{Family: "agents", ID: "agent", Data: json.RawMessage(`{"id":"agent","name":"Agent","disabled":true,"runtime":{"type":"http","http":{"card_url":"https://example.org/card","protocol":"a2a"}}}`)},
+		{Family: "routes", ID: "ingress", Data: legacy},
+	}
+	if err := Validate(records); err != nil {
+		t.Fatalf("stored legacy AgentRoute should migrate on registration: %v", err)
+	}
+	op := Operation{Family: "routes", ID: "ingress", Action: "replace", Data: legacy}
+	if _, err := Apply(records, []Operation{op}); err == nil || !strings.Contains(err.Error(), "protocol must be") {
+		t.Fatalf("replacement with legacy Agent protocol: %v", err)
+	}
+	op.Data = json.RawMessage(strings.Replace(string(legacy), `"Protocol":"\u00a0agent\t"`, `"protocol":"at"`, 1))
+	repaired, err := Apply(records, []Operation{op})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(repaired); err != nil {
+		t.Fatalf("canonical replacement failed validation: %v", err)
+	}
+}

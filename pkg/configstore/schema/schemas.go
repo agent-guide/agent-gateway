@@ -290,7 +290,9 @@ func validateRouteObject(obj any) error {
 		return fmt.Errorf("route object is nil")
 	}
 	switch cfg.Kind {
-	case routecore.RouteKindLLM, routecore.RouteKindMCP, routecore.RouteKindAgent:
+	case routecore.RouteKindAgent:
+		return routecore.ValidateAgentRouteProtocol(cfg.ID, cfg.Protocol)
+	case routecore.RouteKindLLM, routecore.RouteKindMCP:
 		return nil
 	default:
 		return fmt.Errorf("legacy agent runtime route kind %q is not supported; migrate to kind=agent", cfg.Kind)

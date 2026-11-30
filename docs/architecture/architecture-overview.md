@@ -234,7 +234,8 @@ workspace/activity/usage/interactions/resources/health, runtime capabilities,
 exact-run list/cancel, one-shot permission list/decision, and capability-gated
 session/transcript reads. ACP, builtin, and HTTP runtimes enter through
 Agent Turn Protocol routes (`kind=agent`, `protocol=at`). HTTP Agents may
-also use native A2A (`protocol=a2a`).
+also use native A2A (`protocol=a2a`). SQLite store registration updates old
+AgentRoute protocol values before the route snapshot is loaded.
 
 This makes the admin package the control-plane entrypoint for LLM, MCP, ACP,
 agents, and metrics inspection. The reserved memory family returns `501 Not

@@ -121,8 +121,8 @@ OpenTelemetry Collector 和 Grafana。Fixture 和允许本地匿名访问的 Gra
 
 三种运行时都支持 **Agent Turn Protocol**（`protocol: at`），这是 AgentRoute
 的默认入口。客户端向 `POST /<路由前缀>/turn` 发送 JSON，并接收 SSE 事件。
-HTTP Agent 也可以开放原生 A2A 入口。旧路由配置中的 `protocol: agent` 会按
-`at` 读取。
+HTTP Agent 也可以开放原生 A2A 入口。已有 SQLite 数据库和配置客户端请参阅
+[升级指南](docs/guides/upgrade.md#upgrading-agent-route-protocols-and-http-apis)。
 
 Claude Code 的使用方式不同：它是专用 `cc` Anthropic Messages 入口 Profile 的
 客户端，而不是 ACP Agent Runtime。该 Profile 可以把 Claude Code 流量路由到

@@ -124,8 +124,8 @@ Current dynamic workflow behavior:
 - Apply checks launcher references in ACP Agents before writing anything. An
   Agent can reference a built-in launcher, a definition in the file, or an
   adapter already registered on the target gateway.
-- `agentRoutes` defaults to Agent Turn Protocol (`at`). Existing bundles with
-  `protocol: agent` import as `at`, and exports use `at`.
+- `agentRoutes` defaults to Agent Turn Protocol (`at`). Use `protocol: a2a`
+  for native A2A ingress to HTTP Agents.
 - VirtualKeys are valid in config-store-backed bundle workflows
 - VirtualKeys may include optional request-frequency limits:
 
