@@ -9,6 +9,7 @@ import (
 
 	"github.com/agent-guide/agent-gateway/internal/agwctl/caddyadminclient"
 	adminclient "github.com/agent-guide/agent-gateway/pkg/admin/client"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func (s *commandState) initOutputFlag() {
@@ -189,10 +190,13 @@ func (s *commandState) printGatewayMCPSessionTable(item *adminclient.ConnectorSe
 	s.printTable(headers, rows)
 }
 
-func (s *commandState) printGatewayMCPToolsTable(items []adminclient.MCPTool) {
+func (s *commandState) printGatewayMCPToolsTable(items []*sdk.Tool) {
 	headers := []string{"NAME", "DESCRIPTION"}
 	rows := make([][]string, 0, len(items))
 	for _, item := range items {
+		if item == nil {
+			continue
+		}
 		rows = append(rows, []string{
 			dash(item.Name),
 			dash(item.Description),
@@ -201,39 +205,48 @@ func (s *commandState) printGatewayMCPToolsTable(items []adminclient.MCPTool) {
 	s.printTable(headers, rows)
 }
 
-func (s *commandState) printGatewayMCPResourcesTable(items []adminclient.MCPResource) {
+func (s *commandState) printGatewayMCPResourcesTable(items []*sdk.Resource) {
 	headers := []string{"URI", "NAME", "MIME-TYPE", "DESCRIPTION"}
 	rows := make([][]string, 0, len(items))
 	for _, item := range items {
+		if item == nil {
+			continue
+		}
 		rows = append(rows, []string{
 			dash(item.URI),
 			dash(item.Name),
-			dash(item.MimeType),
+			dash(item.MIMEType),
 			dash(item.Description),
 		})
 	}
 	s.printTable(headers, rows)
 }
 
-func (s *commandState) printGatewayMCPResourceTemplatesTable(items []adminclient.MCPResourceTemplate) {
+func (s *commandState) printGatewayMCPResourceTemplatesTable(items []*sdk.ResourceTemplate) {
 	headers := []string{"NAME", "TITLE", "URI-TEMPLATE", "MIME-TYPE", "DESCRIPTION"}
 	rows := make([][]string, 0, len(items))
 	for _, item := range items {
+		if item == nil {
+			continue
+		}
 		rows = append(rows, []string{
 			dash(item.Name),
 			dash(item.Title),
 			dash(item.URITemplate),
-			dash(item.MimeType),
+			dash(item.MIMEType),
 			dash(item.Description),
 		})
 	}
 	s.printTable(headers, rows)
 }
 
-func (s *commandState) printGatewayMCPPromptsTable(items []adminclient.MCPPrompt) {
+func (s *commandState) printGatewayMCPPromptsTable(items []*sdk.Prompt) {
 	headers := []string{"NAME", "DESCRIPTION"}
 	rows := make([][]string, 0, len(items))
 	for _, item := range items {
+		if item == nil {
+			continue
+		}
 		rows = append(rows, []string{
 			dash(item.Name),
 			dash(item.Description),

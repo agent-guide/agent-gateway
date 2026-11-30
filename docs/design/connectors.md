@@ -21,7 +21,7 @@ The pre-connector implementation provided:
 
 - `mcp_services` configuration, Admin CRUD, and Bundle management.
 - stdio, SSE, and Streamable HTTP transports for existing MCP services.
-- An in-process bridge through `pkg/mcp/einotool` for builtin tool calls.
+- An in-process bridge through `pkg/connector/einotool` for builtin tool calls.
 - MCP routes, VirtualKey admission, builtin tool approval, and MCP observability.
 
 That baseline did not have an executor mapping ordinary HTTP APIs into tools. Existing
@@ -960,9 +960,9 @@ No network I/O runs under these coordination or snapshot locks.
 Introduce `pkg/connector` for connector models/management and
 `pkg/connector/execution` for neutral execution contracts. The latter imports
 neither `pkg/agent` nor HTTP/Admin or observability persistence packages.
-Connector MCP adapters use `pkg/mcp` protocol primitives and the existing MCP
-transport/session runtime; the HTTP API executor implements the same tool
-contract. Agent composition and ingress observers remain above both adapters.
+The MCP adapter uses the official Go SDK for protocol types and transport
+sessions. The HTTP API executor implements the same tool contract with SDK
+types. Agent composition and ingress observers sit above both adapters.
 These are new interfaces, not replacements of protected Enterprise SPI without
 the compatibility process.
 
@@ -989,7 +989,7 @@ type Descriptor struct {
 
 type ToolCatalog struct {
     Generation string // opaque catalog identity, bound to config generation
-    Tools      []mcp.Tool
+    Tools      []*mcp.Tool
 }
 
 type ToolCall struct {
@@ -999,7 +999,7 @@ type ToolCall struct {
 }
 
 type CallOutcome struct {
-    Result  *mcp.ToolResult
+    Result  *mcp.CallToolResult
     HTTP    *HTTPExecution
     Failure *ExecutionFailure
 }
@@ -1011,9 +1011,8 @@ type ExecutionFailure struct {
 }
 ```
 
-`mcp` above is the existing protocol DTO package `pkg/mcp`, not its service
-manager. Reusing its tool/result DTOs does not rename or change protected public
-event types. `Progress` has `ProgressToken` (string or JSON number), `Progress`
+`mcp` above is the `mcp` package from `github.com/modelcontextprotocol/go-sdk`.
+`Progress` has `ProgressToken` (string or JSON number), `Progress`
 (`float64`), `Total` (optional `float64`) and `Message` (string), mapped from the
 existing MCP progress contract. The adapter preserves ingress ownership checks;
 progress tokens never establish execution identity.
@@ -1297,7 +1296,7 @@ Related documents:
 Status: **Implemented**. `pkg/connector/mcp` and `pkg/connector/httpapi`
 separate upstream execution from Connector control-plane management.
 `pkg/connector/execution` remains the common tool execution contract;
-`pkg/mcp/tracking` remains the independent ingress request registry.
+`pkg/gateway/mcproute/tracking` remains the independent ingress request registry.
 
 | Package | Ownership |
 | --- | --- |
@@ -1305,8 +1304,7 @@ separate upstream execution from Connector control-plane management.
 | `pkg/connector/execution` | Resolver/Lease, tool catalogs, calls, progress, outcomes and HTTP summaries |
 | `pkg/connector/mcp` | MCP configuration, initialization, discovery, tool/resource/prompt/completion execution, progress decoding, connector-scoped sessions and inspection |
 | `pkg/connector/httpapi` | HTTP configuration, schema/mapping compilation and HTTP tool execution |
-| `pkg/mcp` and `pkg/mcp/transport` | Protocol DTOs and wire transports |
-| `pkg/mcp/tracking` | MCP ingress cancellation, progress and bounded completion history |
+| `pkg/gateway/mcproute/tracking` | MCP ingress cancellation, progress and bounded completion history |
 
 Manager composes concrete MCP and HTTP engines. Neither executor imports the
 root Connector package, Agents, Admin transports or ConfigStore. MCP connection

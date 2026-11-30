@@ -8,16 +8,6 @@ import (
 	"github.com/agent-guide/agent-gateway/internal/strictjson"
 	"github.com/agent-guide/agent-gateway/pkg/connector/httpapi"
 	connectormcp "github.com/agent-guide/agent-gateway/pkg/connector/mcp"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
-)
-
-type TransportType = basemcp.TransportType
-type ClientStatus = basemcp.ClientStatus
-
-const (
-	TransportStdio          = basemcp.TransportStdio
-	TransportSSE            = basemcp.TransportSSE
-	TransportStreamableHTTP = basemcp.TransportStreamableHTTP
 )
 
 // ConnectorConfig defines one MCP or HTTP API connector.

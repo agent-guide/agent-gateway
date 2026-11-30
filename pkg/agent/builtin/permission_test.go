@@ -14,7 +14,7 @@ import (
 
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
 	"github.com/agent-guide/agent-gateway/pkg/agent"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // interactiveAgent is a single-node agent with one MCP tool and interactive
@@ -50,10 +50,10 @@ func gatedToolModel() *fakeChatModel {
 
 func fetchDocResolver(output string) *fakeToolResolver {
 	return &fakeToolResolver{
-		tools: []basemcp.Tool{{Name: "fetch_doc", Description: "Fetch a document", InputSchema: map[string]any{
+		tools: []*sdk.Tool{{Name: "fetch_doc", Description: "Fetch a document", InputSchema: map[string]any{
 			"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}},
 		}}},
-		result: &basemcp.ToolResult{Content: []any{map[string]any{"type": "text", "text": output}}},
+		result: &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: output}}},
 	}
 }
 

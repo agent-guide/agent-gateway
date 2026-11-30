@@ -22,10 +22,10 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/gateway/agentroute"
 	llmroute "github.com/agent-guide/agent-gateway/pkg/gateway/llmroute"
 	mcproute "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute"
+	mcptracking "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute/tracking"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/modelcatalog"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 	virtualkeypkg "github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
-	mcptracking "github.com/agent-guide/agent-gateway/pkg/mcp/tracking"
 	"go.uber.org/zap"
 )
 

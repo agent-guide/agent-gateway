@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
 	"github.com/google/uuid"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type lease struct {
@@ -59,11 +59,11 @@ func (l *lease) check() error {
 	}
 	return nil
 }
-func cloneTools(tools []basemcp.Tool) []basemcp.Tool {
+func cloneTools(tools []*sdk.Tool) []*sdk.Tool {
 	b, _ := json.Marshal(tools)
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.UseNumber()
-	var out []basemcp.Tool
+	var out []*sdk.Tool
 	_ = d.Decode(&out)
 	return out
 }
@@ -84,7 +84,7 @@ func (l *lease) listTools(ctx context.Context) (execution.ToolCatalog, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.catalog == nil {
-		var tools []basemcp.Tool
+		var tools []*sdk.Tool
 		var err error
 		token := l.entry.token
 		if l.entry.catalog != nil {

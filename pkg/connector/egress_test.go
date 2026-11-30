@@ -2,7 +2,6 @@ package connector_test
 
 import (
 	connectormcp "github.com/agent-guide/agent-gateway/pkg/connector/mcp"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -68,7 +67,7 @@ func TestMCPSSEPostURLAdmission(t *testing.T) {
 }
 
 func TestMCPRedirectCannotEscapePolicy(t *testing.T) {
-	for _, tr := range []basemcp.TransportType{connector.TransportSSE, connector.TransportStreamableHTTP} {
+	for _, tr := range []connectormcp.TransportType{connectormcp.TransportSSE, connectormcp.TransportStreamableHTTP} {
 		t.Run(string(tr), func(t *testing.T) {
 			var calls atomic.Int32
 			blocked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))

@@ -31,12 +31,12 @@ import (
 	agentroutepkg "github.com/agent-guide/agent-gateway/pkg/gateway/agentroute"
 	llmroutepkg "github.com/agent-guide/agent-gateway/pkg/gateway/llmroute"
 	mcproutepkg "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute"
+	mcptracking "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute/tracking"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/modelcatalog"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 	virtualkeypkg "github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 	einomodelbridge "github.com/agent-guide/agent-gateway/pkg/llm/provider/einomodel"
-	mcptracking "github.com/agent-guide/agent-gateway/pkg/mcp/tracking"
 	einocomponentmodel "github.com/cloudwego/eino/components/model"
 	"go.uber.org/zap"
 )

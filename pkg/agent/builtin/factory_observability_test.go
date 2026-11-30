@@ -10,11 +10,11 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/agent"
 	"github.com/agent-guide/agent-gateway/pkg/connector/einotool"
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
-	"github.com/agent-guide/agent-gateway/pkg/mcp"
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestCustomFactoryProducesChildUsage(t *testing.T) {
@@ -45,7 +45,7 @@ func TestCustomFactoryProducesChildUsage(t *testing.T) {
 	a.Resources.ConnectorIDs = []string{"service"}
 	events := &usage.InMemorySink{}
 	observer := usage.NewObserver(events)
-	host := NewHost(Config{Agents: &fakeAgentSource{agents: map[string]agent.Agent{a.ID: a}}, Models: &fakeModelResolver{model: model}, Tools: &fakeToolResolver{tools: []mcp.Tool{{Name: "lookup"}}, result: &mcp.ToolResult{}}, Observer: observer})
+	host := NewHost(Config{Agents: &fakeAgentSource{agents: map[string]agent.Agent{a.ID: a}}, Models: &fakeModelResolver{model: model}, Tools: &fakeToolResolver{tools: []*sdk.Tool{{Name: "lookup"}}, result: &sdk.CallToolResult{}}, Observer: observer})
 	parent, ctx := observer.Begin(t.Context(), usage.InteractionDimensions{RouteKind: "agent", RuntimeType: "builtin", AgentID: a.ID, RunID: "run"})
 	if err := host.ServeTurn(ctx, a.ID, TurnRequest{Input: "hi"}, (&collectedEvents{}).sink); err != nil {
 		t.Fatal(err)
@@ -88,7 +88,7 @@ func (*factoryTestLease) Descriptor() execution.Descriptor {
 	return execution.Descriptor{ConnectorID: "orders", Type: "http_api", Generation: "generation-1", Incarnation: "incarnation-1"}
 }
 func (*factoryTestLease) ListTools(context.Context) (execution.ToolCatalog, error) {
-	return execution.ToolCatalog{Generation: "catalog-1", Tools: []mcp.Tool{{Name: "lookup"}}}, nil
+	return execution.ToolCatalog{Generation: "catalog-1", Tools: []*sdk.Tool{{Name: "lookup"}}}, nil
 }
 func (l *factoryTestLease) Close() error { l.closed = true; return nil }
 func (l *factoryTestLease) CallTool(context.Context, execution.ToolCall) (execution.CallOutcome, error) {
@@ -98,7 +98,7 @@ func (l *factoryTestLease) CallTool(context.Context, execution.ToolCall) (execut
 	return l.outcome, nil
 }
 func TestFactoryLeasePreservesOutcomeAndRevocation(t *testing.T) {
-	source := &factoryTestLease{outcome: execution.CallOutcome{Result: &mcp.ToolResult{IsError: true}, HTTP: &execution.HTTPExecution{Method: "POST"}, Failure: &execution.ExecutionFailure{Category: "timeout", OutcomeUncertain: true}}}
+	source := &factoryTestLease{outcome: execution.CallOutcome{Result: &sdk.CallToolResult{IsError: true}, HTTP: &execution.HTTPExecution{Method: "POST"}, Failure: &execution.ExecutionFailure{Category: "timeout", OutcomeUncertain: true}}}
 	events := &usage.InMemorySink{}
 	wrapper := factoryTools{Resolver: factoryTestResolver{source}, observer: usage.NewObserver(events), agentID: "agent"}
 	lease, err := wrapper.Acquire(t.Context(), "orders")
@@ -138,7 +138,7 @@ func TestObservedToolPreservesHTTPFailureCategory(t *testing.T) {
 	for _, category := range []string{"timeout", "cancelled", "egress_denied", "response_mapping", "network_error"} {
 		t.Run(category, func(t *testing.T) {
 			source := &factoryTestLease{outcome: execution.CallOutcome{
-				Result:  &mcp.ToolResult{IsError: true, Content: []any{map[string]any{"type": "text", "text": "write outcome is unconfirmed; do not automatically retry"}}},
+				Result:  &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "write outcome is unconfirmed; do not automatically retry"}}},
 				HTTP:    &execution.HTTPExecution{Method: "POST"},
 				Failure: &execution.ExecutionFailure{Category: category, OutcomeUncertain: true},
 			}}

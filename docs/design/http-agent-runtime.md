@@ -150,10 +150,9 @@ the connect, response-header, idle-stream, and total-turn policy in §6.
 
 ## 5. Shared protocol package (`pkg/a2a`)
 
-A2A v1.0 is a **lower protocol package**, analogous to `pkg/acp` and
-`pkg/mcp`. Both implemented paths reuse it. It is
-not an "HTTP Agent runtime" package: it contains no `agentexecution.Backend`, no
-dispatcher handler, no VirtualKey logic, and no `auth_ref` resolution.
+Both HTTP Agent paths reuse the lower A2A v1.0 protocol package.
+The runtime backend and dispatcher own execution, VirtualKey checks and
+`auth_ref` resolution.
 
 ```text
 pkg/dispatcher (Path A handler)

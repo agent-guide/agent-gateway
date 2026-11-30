@@ -16,6 +16,7 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/connector"
 	"github.com/agent-guide/agent-gateway/pkg/gateway"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestHTTPConnectorPublishedThroughMCPIngress(t *testing.T) {
@@ -80,7 +81,17 @@ func TestHTTPConnectorPublishedThroughMCPIngress(t *testing.T) {
 	if calls.Load() != 0 {
 		t.Fatal("discovery sent HTTP request")
 	}
-	if body := invoke("tools/call", `{"name":"fetch_doc","arguments":{"id":"x"}}`).Body.String(); !strings.Contains(body, "HTTP TOOL MARKER") {
+	body := invoke("tools/call", `{"name":"fetch_doc","arguments":{"id":"x"}}`).Body.Bytes()
+	var response struct {
+		Result sdk.CallToolResult
+	}
+	if err := json.Unmarshal(body, &response); err != nil {
+		t.Fatalf("decode SDK tool response: %v, %s", err, body)
+	}
+	if len(response.Result.Content) != 1 || response.Result.IsError || strings.Contains(string(body), `"isError"`) {
+		t.Fatalf("unexpected SDK tool response: %s", body)
+	}
+	if text, ok := response.Result.Content[0].(*sdk.TextContent); !ok || !strings.Contains(text.Text, "HTTP TOOL MARKER") {
 		t.Fatalf("tool response: %s", body)
 	}
 	if calls.Load() != 1 {

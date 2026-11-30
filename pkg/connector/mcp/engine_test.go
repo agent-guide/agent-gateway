@@ -8,17 +8,14 @@ import (
 	"time"
 
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
-	"github.com/agent-guide/agent-gateway/pkg/mcp/transport"
 )
 
-type closingTransport struct {
+type closingClient struct {
+	upstreamClient
 	close func() error
 }
 
-func (*closingTransport) Call(context.Context, *transport.Message) (*transport.Message, error) {
-	return nil, errors.New("unused")
-}
-func (c *closingTransport) Close() error { return c.close() }
+func (c *closingClient) Close() error { return c.close() }
 
 func TestExpiredSessionRetirementUsesAdmissionAuthorityAndClosesOutsideLock(t *testing.T) {
 	var admission sync.Mutex
@@ -34,7 +31,7 @@ func TestExpiredSessionRetirementUsesAdmissionAuthorityAndClosesOutsideLock(t *t
 	})
 	closed := false
 	sentinel := errors.New("session close failure")
-	session := &Session{configSignature: "same", lastUsedAt: time.Now().Add(-2 * idleSessionTTL), transport: &closingTransport{close: func() error {
+	session := &Session{configSignature: "same", lastUsedAt: time.Now().Add(-2 * idleSessionTTL), client: &closingClient{close: func() error {
 		if !admission.TryLock() {
 			t.Error("network close ran under admission lock")
 		} else {
@@ -64,7 +61,7 @@ func TestEngineShutdownRejectsLateSessionPublication(t *testing.T) {
 	<-engine.BeginClose()
 	sentinel := errors.New("late close failure")
 	closed := false
-	session := &Session{transport: &closingTransport{close: func() error { closed = true; return sentinel }}}
+	session := &Session{client: &closingClient{close: func() error { closed = true; return sentinel }}}
 	if engine.publishSession("late", session) {
 		t.Fatal("published a session after close")
 	}
@@ -86,65 +83,56 @@ func TestMCPOnlyOperationsRejectMissingTarget(t *testing.T) {
 	}
 }
 
-type startupTransport struct {
-	connect func(context.Context) error
-	call    func(*transport.Message) (*transport.Message, error)
-	closes  int
-}
-
-func (c *startupTransport) Connect(ctx context.Context) error { return c.connect(ctx) }
-func (c *startupTransport) Call(_ context.Context, msg *transport.Message) (*transport.Message, error) {
-	return c.call(msg)
-}
-func (c *startupTransport) Close() error { c.closes++; return nil }
+func (*closingClient) ID() string { return "mock-upstream" }
 
 func TestSessionStartupHasOneCleanupOwner(t *testing.T) {
-	for _, mode := range []string{"connect_failure", "initialize_failure", "caller_cancel", "publication_rejected", "success"} {
+	for _, mode := range []string{"connect_failure", "caller_cancel", "publication_rejected", "success"} {
 		t.Run(mode, func(t *testing.T) {
 			engine := NewEngine(nil)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var lifetime context.Context
-			candidate := &startupTransport{}
-			candidate.connect = func(ctx context.Context) error {
-				lifetime = ctx
-				if mode == "connect_failure" {
-					return errors.New("connect failed")
-				}
-				return nil
-			}
-			candidate.call = func(msg *transport.Message) (*transport.Message, error) {
-				if msg.Method == "initialize" {
-					if mode == "initialize_failure" {
-						return nil, errors.New("initialize failed")
-					}
-					return &transport.Message{Result: map[string]any{"protocolVersion": ProtocolVersion}}, nil
-				}
-				if mode == "caller_cancel" {
+			closes := 0
+			candidate := &closingClient{close: func() error { closes++; return nil }}
+			connect := func(_ context.Context, sessionCtx context.Context, _ *progressReceivers) (upstreamClient, error) {
+				lifetime = sessionCtx
+				switch mode {
+				case "connect_failure":
+					// The SDK closes its own resources when Connect fails.
+					return nil, errors.New("connect failed")
+				case "caller_cancel":
 					cancel()
-				}
-				if mode == "publication_rejected" {
+				case "publication_rejected":
 					engine.stateMu.Lock()
 					engine.closed = true
 					engine.stateMu.Unlock()
 				}
-				return nil, nil
+				return candidate, nil
 			}
-			_, err := engine.initializeSession(ctx, "tools", "stdio", "signature", candidate)
+			_, err := engine.initializeSession(ctx, "tools", "stdio", "signature", connect)
 			if mode == "success" {
-				if err != nil || candidate.closes != 0 {
-					t.Fatalf("successful session closed: %v, closes=%d", err, candidate.closes)
+				if err != nil || closes != 0 {
+					t.Fatalf("successful session closed: %v, closes=%d", err, closes)
 				}
 				cancel()
 				if lifetime.Err() != nil {
 					t.Fatal("caller cancellation closed an accepted session")
 				}
-			} else if err == nil || candidate.closes != 1 {
-				t.Fatalf("failed startup cleanup: err=%v closes=%d", err, candidate.closes)
+			} else if err == nil {
+				t.Fatal("failed startup returned no error")
+			}
+			if mode == "caller_cancel" || mode == "connect_failure" {
+				if view := engine.GetGatewaySession("tools"); view == nil || view.State != SessionStateError {
+					t.Fatalf("failed startup session view = %+v", view)
+				}
 			}
 			<-engine.BeginClose()
-			if candidate.closes != 1 {
-				t.Fatalf("duplicate cleanup: %d", candidate.closes)
+			wantCloses := 1
+			if mode == "connect_failure" {
+				wantCloses = 0
+			}
+			if closes != wantCloses {
+				t.Fatalf("cleanup ran %d times, want %d", closes, wantCloses)
 			}
 			if lifetime.Err() == nil {
 				t.Fatal("session lifetime not cancelled")

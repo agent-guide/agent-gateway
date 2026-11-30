@@ -7,13 +7,23 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/agent-guide/agent-gateway/pkg/connector"
 	connectormcp "github.com/agent-guide/agent-gateway/pkg/connector/mcp"
-	"github.com/agent-guide/agent-gateway/pkg/mcp/transport"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 )
+
+// testRPCMessage is the wire fixture used by the mock legacy MCP servers.
+type testRPCMessage struct {
+	JSONRPC string `json:"jsonrpc"`
+	ID      any    `json:"id,omitempty"`
+	Method  string `json:"method,omitempty"`
+	Params  any    `json:"params,omitempty"`
+	Result  any    `json:"result,omitempty"`
+}
 
 // streamableHTTPTestServer is a full fake Streamable HTTP MCP server.
 // It routes by JSON-RPC method, assigns MCP-Session-Id on initialize,
@@ -54,7 +64,7 @@ func (s *streamableHTTPTestServer) snapshot() []httpTestRequest {
 }
 
 func (s *streamableHTTPTestServer) handle(w http.ResponseWriter, r *http.Request) {
-	var msg transport.Message
+	var msg testRPCMessage
 	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -69,12 +79,12 @@ func (s *streamableHTTPTestServer) handle(w http.ResponseWriter, r *http.Request
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("MCP-Session-Id", sid)
 		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(transport.Message{
+		_ = json.NewEncoder(w).Encode(testRPCMessage{
 			JSONRPC: "2.0",
 			ID:      msg.ID,
 			Result: map[string]any{
 				"protocolVersion": "2025-11-25",
-				"capabilities":    map[string]any{},
+				"capabilities":    map[string]any{"tools": map[string]bool{"listChanged": true}},
 				"serverInfo":      map[string]any{"name": "fake-http-mcp", "version": "0.1"},
 			},
 		})
@@ -91,7 +101,7 @@ func (s *streamableHTTPTestServer) handle(w http.ResponseWriter, r *http.Request
 	case "tools/list":
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(transport.Message{
+		_ = json.NewEncoder(w).Encode(testRPCMessage{
 			JSONRPC: "2.0",
 			ID:      msg.ID,
 			Result: map[string]any{
@@ -103,6 +113,12 @@ func (s *streamableHTTPTestServer) handle(w http.ResponseWriter, r *http.Request
 					},
 				},
 			},
+		})
+	case "resources/read":
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"jsonrpc": "2.0", "id": msg.ID,
+			"error": jsonrpc.Error{Code: -32002, Message: "resource not found"},
 		})
 
 	case "tools/call":
@@ -116,7 +132,7 @@ func (s *streamableHTTPTestServer) handle(w http.ResponseWriter, r *http.Request
 		s.mu.Unlock()
 
 		if useSSE {
-			payload, _ := json.Marshal(transport.Message{
+			payload, _ := json.Marshal(testRPCMessage{
 				JSONRPC: "2.0",
 				ID:      msg.ID,
 				Result:  result,
@@ -124,6 +140,12 @@ func (s *streamableHTTPTestServer) handle(w http.ResponseWriter, r *http.Request
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.Header().Set("Cache-Control", "no-cache")
 			w.WriteHeader(http.StatusOK)
+			if params, ok := msg.Params.(map[string]any); ok {
+				if meta, ok := params["_meta"].(map[string]any); ok {
+					fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\n"+
+						"data: \"params\":{\"progressToken\":%q,\"progress\":1,\"total\":0}}\n\n", meta["progressToken"])
+				}
+			}
 			fmt.Fprintf(w, "data: %s\n\n", payload)
 			if f, ok := w.(http.Flusher); ok {
 				f.Flush()
@@ -131,7 +153,7 @@ func (s *streamableHTTPTestServer) handle(w http.ResponseWriter, r *http.Request
 		} else {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
-			_ = json.NewEncoder(w).Encode(transport.Message{
+			_ = json.NewEncoder(w).Encode(testRPCMessage{
 				JSONRPC: "2.0",
 				ID:      msg.ID,
 				Result:  result,
@@ -154,7 +176,7 @@ func newStreamableHTTPTestConfig(t *testing.T, id string) (connector.ConnectorCo
 	t.Cleanup(ts.Close)
 	cfg := connector.ConnectorConfig{
 		ID:   id,
-		Name: "fake-http-" + id, Type: "mcp", MCP: &connectormcp.Config{Transport: connector.TransportStreamableHTTP,
+		Name: "fake-http-" + id, Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStreamableHTTP,
 			URL: ts.URL + "/mcp"},
 	}
 	return cfg, srv
@@ -171,8 +193,21 @@ func TestManagerStreamableHTTPInitialize(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Initialize: %v", err)
 	}
-	if payload["protocolVersion"] != "2025-11-25" {
-		t.Errorf("unexpected protocolVersion: %v", payload["protocolVersion"])
+	if payload.ProtocolVersion != "2025-11-25" {
+		t.Errorf("unexpected protocolVersion: %v", payload.ProtocolVersion)
+	}
+	if payload.ServerInfo == nil || payload.ServerInfo.Name != "fake-http-mcp" ||
+		payload.Capabilities == nil || payload.Capabilities.Tools == nil || !payload.Capabilities.Tools.ListChanged {
+		t.Fatalf("upstream handshake projection = %+v", payload)
+	}
+	payload.ServerInfo.Name = "edited"
+	payload.Capabilities.Tools.ListChanged = false
+	reloaded, err := mgr.Initialize(ctx, cfg.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.ServerInfo.Name != "fake-http-mcp" || !reloaded.Capabilities.Tools.ListChanged {
+		t.Fatal("editing the handshake response modified the cached session")
 	}
 }
 
@@ -190,8 +225,8 @@ func TestManagerStreamableHTTPInitializeAcceptsEmptyOKNotification(t *testing.T)
 	if err != nil {
 		t.Fatalf("Initialize: %v", err)
 	}
-	if payload["protocolVersion"] != "2025-11-25" {
-		t.Errorf("unexpected protocolVersion: %v", payload["protocolVersion"])
+	if payload.ProtocolVersion != "2025-11-25" {
+		t.Errorf("unexpected protocolVersion: %v", payload.ProtocolVersion)
 	}
 }
 
@@ -212,7 +247,7 @@ func TestManagerStreamableHTTPListTools(t *testing.T) {
 	if tools[0].Name != "echo" {
 		t.Errorf("unexpected tool name: %q", tools[0].Name)
 	}
-	if tools[0].InputSchema["type"] != "object" {
+	if schema, ok := tools[0].InputSchema.(map[string]any); !ok || schema["type"] != "object" {
 		t.Errorf("unexpected input schema: %#v", tools[0].InputSchema)
 	}
 }
@@ -233,8 +268,8 @@ func TestManagerStreamableHTTPCallTool(t *testing.T) {
 	}
 }
 
-// TestManagerStreamableHTTPCallToolSSEResponse verifies that the transport
-// correctly decodes a tools/call result delivered as a text/event-stream response.
+// TestManagerStreamableHTTPCallToolSSEResponse verifies that progress delivered
+// immediately before a text/event-stream result is available on return.
 func TestManagerStreamableHTTPCallToolSSEResponse(t *testing.T) {
 	cfg, srv := newStreamableHTTPTestConfig(t, "http4")
 	srv.mu.Lock()
@@ -246,9 +281,18 @@ func TestManagerStreamableHTTPCallToolSSEResponse(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	result, err := mgr.CallTool(ctx, cfg.ID, "echo", nil, nil)
+	progress := make(chan connectormcp.UpstreamProgress, 1)
+	result, err := mgr.CallTool(ctx, cfg.ID, "echo", nil, progress)
 	if err != nil {
 		t.Fatalf("CallTool via SSE response: %v", err)
+	}
+	select {
+	case update := <-progress:
+		if update.Progress != 1 || update.Total == nil || *update.Total != 0 {
+			t.Fatalf("progress = %+v", update)
+		}
+	default:
+		t.Fatal("upstream progress missing")
 	}
 	if result == nil || result.Content == nil {
 		t.Fatal("expected non-nil content in SSE-delivered result")
@@ -341,5 +385,148 @@ func TestManagerStreamableHTTPAuthHeader(t *testing.T) {
 		if req.AuthZ != "Bearer test-secret-key" {
 			t.Errorf("request %q: expected Authorization 'Bearer test-secret-key', got %q", req.Method, req.AuthZ)
 		}
+	}
+}
+
+// A vanished session rejects the first call before execution. A failed reply
+// on a live session does not prove that the tool can safely be called again.
+func TestMCPToolRetryRequiresMissingSession(t *testing.T) {
+	for _, mode := range []string{"missing_session", "uncertain_result"} {
+		t.Run(mode, func(t *testing.T) {
+			var calls, inits atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodDelete {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				var req testRPCMessage
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Error(err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				var result string
+				switch req.Method {
+				case "initialize":
+					w.Header().Set("Mcp-Session-Id", fmt.Sprint(inits.Add(1)))
+					result = `{"protocolVersion":"2025-11-25","capabilities":{"tools":{}}}`
+				case "tools/list":
+					result = `{"tools":[{"name":"write","inputSchema":{"type":"object"}}]}`
+				case "tools/call":
+					if calls.Add(1) == 1 {
+						if mode == "missing_session" {
+							w.WriteHeader(http.StatusNotFound)
+						} else {
+							w.WriteHeader(http.StatusBadGateway)
+						}
+						return
+					}
+					result = `{"content":[{"type":"text","text":"ok"}]}`
+				default:
+					w.WriteHeader(http.StatusAccepted)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(testRPCMessage{JSONRPC: "2.0", ID: req.ID, Result: json.RawMessage(result)})
+			}))
+			defer server.Close()
+			cfg := connector.ConnectorConfig{ID: "tool-retry", Name: "Tool retry", Type: "mcp", MCP: &connectormcp.Config{
+				Transport: connectormcp.TransportStreamableHTTP, URL: server.URL,
+			}}
+			manager := newInMemoryManager(t, cfg)
+			defer manager.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			if _, err := manager.ListTools(ctx, cfg.ID); err != nil {
+				t.Fatal(err)
+			}
+			_, err := manager.CallTool(ctx, cfg.ID, "write", nil, nil)
+			if mode == "missing_session" {
+				if err != nil || calls.Load() != 2 || inits.Load() != 2 {
+					t.Fatalf("missing session retry: calls=%d starts=%d err=%v", calls.Load(), inits.Load(), err)
+				}
+			} else if err == nil || calls.Load() != 1 || inits.Load() != 1 {
+				t.Fatalf("ambiguous tool outcome replay: calls=%d starts=%d err=%v", calls.Load(), inits.Load(), err)
+			}
+		})
+	}
+}
+
+func TestMCPResourceErrorKeepsHealthySession(t *testing.T) {
+	upstream := &streamableHTTPTestServer{}
+	server := httptest.NewServer(http.HandlerFunc(upstream.handle))
+	defer server.Close()
+	cfg := connector.ConnectorConfig{ID: "resource-error", Name: "Resource error", Type: "mcp", MCP: &connectormcp.Config{
+		Transport: connectormcp.TransportStreamableHTTP, URL: server.URL,
+	}}
+	manager := newInMemoryManager(t, cfg)
+	defer manager.Close()
+	if _, err := manager.ListTools(t.Context(), cfg.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.ReadResource(t.Context(), cfg.ID, "file:///missing", nil); err == nil {
+		t.Fatal("expected resource error")
+	}
+	if _, err := manager.ListTools(t.Context(), cfg.ID); err != nil {
+		t.Fatal(err)
+	}
+	var inits, reads int
+	for _, request := range upstream.snapshot() {
+		switch request.Method {
+		case "initialize":
+			inits++
+		case "resources/read":
+			reads++
+		}
+	}
+	if inits != 1 || reads != 1 {
+		t.Fatalf("initialize calls = %d, resource reads = %d; want 1 each", inits, reads)
+	}
+}
+
+func TestMCPMissingSessionOnFirstOperationReconnectsOnce(t *testing.T) {
+	var starts, reads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		var req testRPCMessage
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var result string
+		switch req.Method {
+		case "initialize":
+			w.Header().Set("Mcp-Session-Id", fmt.Sprint(starts.Add(1)))
+			result = `{"protocolVersion":"2025-11-25","capabilities":{"resources":{}}}`
+		case "resources/list":
+			if reads.Add(1) <= 2 {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			result = `{"resources":[]}`
+		default:
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(testRPCMessage{JSONRPC: "2.0", ID: req.ID, Result: json.RawMessage(result)})
+	}))
+	defer server.Close()
+	cfg := connector.ConnectorConfig{ID: "missing-first", Name: "Missing first session", Type: "mcp", MCP: &connectormcp.Config{
+		Transport: connectormcp.TransportStreamableHTTP, URL: server.URL,
+	}}
+	manager := newInMemoryManager(t, cfg)
+	defer manager.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, err := manager.ListResources(ctx, cfg.ID); err == nil || reads.Load() != 2 || starts.Load() != 2 {
+		t.Fatalf("first operation: starts=%d reads=%d err=%v", starts.Load(), reads.Load(), err)
+	}
+	if _, err := manager.ListResources(ctx, cfg.ID); err != nil || reads.Load() != 3 || starts.Load() != 3 {
+		t.Fatalf("next operation: starts=%d reads=%d err=%v", starts.Load(), reads.Load(), err)
 	}
 }

@@ -23,14 +23,12 @@ service ID, session ID or permission token establishes trusted identity.
 
 ## Concrete isolation constraint and handoff
 
-`pkg/connector/mcp/session.go` stores both discovery sessions and GatewaySession
-metadata by service ID. `operations.go`, callMethodWithRetry, obtains that same
-cached discoveryClient for tools/call, resources/read and prompts/get. Streamable
-HTTP, SSE and stdio transports carry upstream session/process state. The dispatcher
-passes route.ServiceID; the in-process einotool bridge also calls by service ID.
-Neither path partitions cached transport/session state by trusted Agent, VirtualKey
-or client. Service authentication is also service configuration, not a per-Agent
-credential selection boundary.
+The MCP engine caches the upstream SDK session and its inspection record by
+connector ID. Discovery, tool calls, resource reads, and prompt reads reuse
+that session. Streamable HTTP, SSE, and stdio transports carry upstream state.
+Ingress supplies the route's `connector_id` and the in-process tool bridge
+executes through the Connector lease. Those callers share the same
+connector-scoped session and upstream authentication.
 
 Consequently an attribution-only patch cannot prove that independent Agents or
 clients do not share upstream state. Different routes pointing at the same service

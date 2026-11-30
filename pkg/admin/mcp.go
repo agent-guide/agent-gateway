@@ -17,8 +17,8 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
 	connectormcp "github.com/agent-guide/agent-gateway/pkg/connector/mcp"
 	mcproute "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute"
+	mcptracking "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute/tracking"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
-	mcptracking "github.com/agent-guide/agent-gateway/pkg/mcp/tracking"
 )
 
 type MCPRouteView struct {
@@ -699,7 +699,7 @@ type GatewaySessionView struct {
 	ID                string                     `json:"id"`
 	ConnectorID       string                     `json:"connector_id"`
 	UpstreamSessionID string                     `json:"upstream_session_id,omitempty"`
-	Transport         connectorpkg.TransportType `json:"transport"`
+	Transport         connectormcp.TransportType `json:"transport"`
 	State             connectormcp.SessionState  `json:"state"`
 	CreatedAt         time.Time                  `json:"created_at"`
 	LastUsedAt        time.Time                  `json:"last_used_at"`

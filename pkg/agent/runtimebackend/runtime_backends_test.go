@@ -18,9 +18,9 @@ import (
 	builtinhost "github.com/agent-guide/agent-gateway/pkg/agent/builtin"
 	agentexecution "github.com/agent-guide/agent-gateway/pkg/agent/execution"
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func inlineACPRuntime(cfg acpsession.Config) *agent.ACPRuntime {
@@ -626,11 +626,11 @@ func (l hitlLease) Descriptor() execution.Descriptor {
 }
 func (l hitlLease) Close() error { return nil }
 func (l hitlLease) ListTools(context.Context) (execution.ToolCatalog, error) {
-	return execution.ToolCatalog{Tools: []basemcp.Tool{{Name: "fetch_doc", Description: "Fetch", InputSchema: map[string]any{"type": "object"}}}}, nil
+	return execution.ToolCatalog{Tools: []*sdk.Tool{{Name: "fetch_doc", Description: "Fetch", InputSchema: map[string]any{"type": "object"}}}}, nil
 }
 func (l hitlLease) CallTool(context.Context, execution.ToolCall) (execution.CallOutcome, error) {
 	l.t.calls++
-	return execution.CallOutcome{Result: &basemcp.ToolResult{Content: []any{map[string]any{"type": "text", "text": "tool output"}}}}, nil
+	return execution.CallOutcome{Result: &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "tool output"}}}}, nil
 }
 
 func TestBuiltinBackendRealCheckpointResumePreservesCommonSequenceAndSpanLink(t *testing.T) {

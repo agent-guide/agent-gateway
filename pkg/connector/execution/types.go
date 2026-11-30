@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/agent-guide/agent-gateway/internal/strictjson"
-	"github.com/agent-guide/agent-gateway/pkg/mcp"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type Resolver interface {
@@ -23,7 +23,7 @@ type Lease interface {
 type Descriptor struct{ ConnectorID, Type, Generation, Incarnation string }
 type ToolCatalog struct {
 	Generation string
-	Tools      []mcp.Tool
+	Tools      []*sdk.Tool
 }
 type ToolCall struct {
 	Name      string
@@ -37,7 +37,7 @@ type Progress struct {
 	Message       string
 }
 type CallOutcome struct {
-	Result  *mcp.ToolResult
+	Result  *sdk.CallToolResult
 	HTTP    *HTTPExecution
 	Failure *ExecutionFailure
 }

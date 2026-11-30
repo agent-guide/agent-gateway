@@ -3,6 +3,7 @@
 package tracking
 
 import (
+	"container/list"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,12 +11,16 @@ import (
 	"time"
 )
 
-const historyCapacity = 1000
+const (
+	historyCapacity  = 1000
+	progressCapacity = 1000
+)
 
 type Registry struct {
 	mu          sync.Mutex
 	inFlight    map[string]*InFlightRequest
-	progresses  map[string]ProgressNotification
+	progresses  map[string]*list.Element
+	progressLRU list.List
 	history     []CompletedRequest
 	historyHead int
 	historyLen  int
@@ -60,10 +65,12 @@ type CompletedRequest struct {
 	Error        string    `json:"error,omitempty"`
 }
 
+type requestContextKey struct{}
+
 func NewRegistry() *Registry {
 	return &Registry{
 		inFlight:   make(map[string]*InFlightRequest),
-		progresses: make(map[string]ProgressNotification),
+		progresses: make(map[string]*list.Element),
 	}
 }
 
@@ -97,7 +104,7 @@ func (r *Registry) BeginRequest(parent context.Context, routeID string, requestI
 	r.inFlight[requestKey] = entry
 	r.mu.Unlock()
 
-	return ctx, func(err error) {
+	return context.WithValue(ctx, requestContextKey{}, entry), func(err error) {
 		cancel()
 		r.mu.Lock()
 		completed := CompletedRequest{
@@ -156,28 +163,57 @@ func (r *Registry) StoreProgress(routeID string, progressToken any, progress flo
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if r.progresses == nil {
-		r.progresses = make(map[string]ProgressNotification)
+	var request *InFlightRequest
+	for _, entry := range r.inFlight {
+		if entry != nil && entry.ProgressTokenKey == tokenKey {
+			request = entry
+			break
+		}
 	}
+	r.storeProgressLocked(routeID, progressToken, tokenKey, progress, total, message, request)
+}
 
+// StoreRequestProgress records an upstream notification for the ingress
+// request that received it. The shared upstream session uses its own tokens.
+func (r *Registry) StoreRequestProgress(ctx context.Context, routeID string, token any, progress float64, total *float64, message string) {
+	request, _ := ctx.Value(requestContextKey{}).(*InFlightRequest)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if request != nil && request.ProgressToken != nil {
+		token = request.ProgressToken
+	}
+	r.storeProgressLocked(routeID, token, RouteProgressTokenKey(routeID, token), progress, total, message, request)
+}
+
+func (r *Registry) storeProgressLocked(routeID string, token any, tokenKey string, progress float64, total *float64, message string, request *InFlightRequest) {
 	record := ProgressNotification{
 		RouteID:          routeID,
-		ProgressToken:    progressToken,
+		ProgressToken:    token,
 		ProgressTokenKey: tokenKey,
 		Progress:         progress,
 		Total:            total,
 		Message:          message,
 		UpdatedAt:        time.Now().UTC(),
 	}
-	for _, entry := range r.inFlight {
-		if entry != nil && entry.ProgressTokenKey == tokenKey {
-			record.RequestID = entry.RequestID
-			record.RequestKey = entry.RequestKey
-			record.LastMethod = entry.Method
-			break
-		}
+	if request != nil {
+		record.RequestID = request.RequestID
+		record.RequestKey = request.RequestKey
+		record.LastMethod = request.Method
 	}
-	r.progresses[tokenKey] = record
+	if r.progresses == nil {
+		r.progresses = make(map[string]*list.Element)
+	}
+	if entry := r.progresses[tokenKey]; entry != nil {
+		entry.Value = record
+		r.progressLRU.MoveToBack(entry)
+		return
+	}
+	if len(r.progresses) == progressCapacity {
+		oldest := r.progressLRU.Front()
+		delete(r.progresses, oldest.Value.(ProgressNotification).ProgressTokenKey)
+		r.progressLRU.Remove(oldest)
+	}
+	r.progresses[tokenKey] = r.progressLRU.PushBack(record)
 }
 
 func (r *Registry) ListInFlight() []InFlightRequest {
@@ -199,8 +235,8 @@ func (r *Registry) ListProgress() []ProgressNotification {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := make([]ProgressNotification, 0, len(r.progresses))
-	for _, record := range r.progresses {
-		out = append(out, record)
+	for entry := r.progressLRU.Front(); entry != nil; entry = entry.Next() {
+		out = append(out, entry.Value.(ProgressNotification))
 	}
 	return out
 }

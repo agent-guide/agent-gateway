@@ -51,7 +51,7 @@ func TestMCPLeaseExecutesToolsFromLaterPages(t *testing.T) {
 	defer server.Close()
 	manager := connector.NewManager(newTestConfigStore(t))
 	defer manager.Close()
-	cfg := connector.ConnectorConfig{ID: "tools", Name: "Tools", Type: "mcp", MCP: &connectormcp.Config{Transport: connector.TransportStreamableHTTP, URL: server.URL}}
+	cfg := connector.ConnectorConfig{ID: "tools", Name: "Tools", Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStreamableHTTP, URL: server.URL}}
 	if err := manager.Create(t.Context(), cfg); err != nil {
 		t.Fatal(err)
 	}

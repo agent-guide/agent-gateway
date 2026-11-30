@@ -18,10 +18,10 @@ import (
 	"github.com/agent-guide/agent-gateway/internal/statuserr"
 	"github.com/agent-guide/agent-gateway/pkg/gateway"
 	agentroutepkg "github.com/agent-guide/agent-gateway/pkg/gateway/agentroute"
+	mcptracking "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute/tracking"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 	virtualkeypkg "github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
-	mcptracking "github.com/agent-guide/agent-gateway/pkg/mcp/tracking"
 	"go.uber.org/zap"
 )
 

@@ -12,9 +12,9 @@ import (
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
 	"github.com/agent-guide/agent-gateway/pkg/agent"
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // fakeChatModel scripts a sequence of assistant replies; when asked with tool
@@ -112,8 +112,8 @@ func (s *fakeAgentSource) Get(_ context.Context, id string) (agent.Agent, error)
 }
 
 type fakeToolResolver struct {
-	tools  []basemcp.Tool
-	result *basemcp.ToolResult
+	tools  []*sdk.Tool
+	result *sdk.CallToolResult
 	calls  int
 }
 
@@ -358,10 +358,10 @@ func TestServeTurnToolLoopProducesChildSpans(t *testing.T) {
 		return schema.AssistantMessage("file says hi", nil)
 	}}
 	tools := &fakeToolResolver{
-		tools: []basemcp.Tool{{Name: "read_file", Description: "Read a file", InputSchema: map[string]any{
+		tools: []*sdk.Tool{{Name: "read_file", Description: "Read a file", InputSchema: map[string]any{
 			"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}},
 		}}},
-		result: &basemcp.ToolResult{Content: []any{map[string]any{"type": "text", "text": "hi"}}},
+		result: &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "hi"}}},
 	}
 	a := testAgent("tooler")
 	a.Runtime.Builtin.Tools = []agent.BuiltinToolSelection{{ConnectorID: "fs", Tools: []string{"read_file"}}}
@@ -794,9 +794,9 @@ func TestToolErrorReachesModelAndRecordsFailure(t *testing.T) {
 		return schema.AssistantMessage("Please check the file path.", nil)
 	}}
 	tools := &fakeToolResolver{
-		tools: []basemcp.Tool{{Name: "read_file"}},
-		result: &basemcp.ToolResult{IsError: true, Content: []any{
-			map[string]any{"type": "text", "text": toolError},
+		tools: []*sdk.Tool{{Name: "read_file"}},
+		result: &sdk.CallToolResult{IsError: true, Content: []sdk.Content{
+			&sdk.TextContent{Text: toolError},
 		}},
 	}
 	a := testAgent("tool-error")

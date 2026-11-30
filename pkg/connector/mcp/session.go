@@ -2,16 +2,15 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
-	"github.com/agent-guide/agent-gateway/pkg/mcp/transport"
 	"github.com/google/uuid"
 )
 
@@ -30,23 +29,18 @@ const (
 // GatewaySession is the gateway's view of one upstream session for an MCP connector.
 // It maps a stable gateway-generated ID to the upstream transport session.
 type GatewaySession struct {
-	ID                string                `json:"id"`
-	ConnectorID       string                `json:"connector_id"`
-	UpstreamSessionID string                `json:"upstream_session_id,omitempty"`
-	Transport         basemcp.TransportType `json:"transport"`
-	State             SessionState          `json:"state"`
-	CreatedAt         time.Time             `json:"created_at"`
-	LastUsedAt        time.Time             `json:"last_used_at"`
-}
-
-// sessionIDer is implemented by transports that expose an upstream session ID.
-type sessionIDer interface {
-	SessionID() string
+	ID                string        `json:"id"`
+	ConnectorID       string        `json:"connector_id"`
+	UpstreamSessionID string        `json:"upstream_session_id,omitempty"`
+	Transport         TransportType `json:"transport"`
+	State             SessionState  `json:"state"`
+	CreatedAt         time.Time     `json:"created_at"`
+	LastUsedAt        time.Time     `json:"last_used_at"`
 }
 
 // beginGatewaySession creates a new GatewaySession in connecting state for connectorID,
 // stores it in the manager, and returns it so the caller can update it after initialization.
-func (m *Engine) beginGatewaySession(connectorID string, tr basemcp.TransportType) *GatewaySession {
+func (m *Engine) beginGatewaySession(connectorID string, tr TransportType) *GatewaySession {
 	if m == nil {
 		return nil
 	}
@@ -72,7 +66,7 @@ func (m *Engine) beginGatewaySession(connectorID string, tr basemcp.TransportTyp
 
 // finishGatewaySession transitions gsess to ready, extracts the upstream session ID
 // from client if it exposes one, and persists the update.
-func (m *Engine) finishGatewaySession(gsess *GatewaySession, client transport.Caller) {
+func (m *Engine) finishGatewaySession(gsess *GatewaySession, client upstreamClient) {
 	if m == nil || gsess == nil {
 		return
 	}
@@ -87,9 +81,7 @@ func (m *Engine) finishGatewaySession(gsess *GatewaySession, client transport.Ca
 	gsess = &copy
 	gsess.State = SessionStateReady
 	gsess.LastUsedAt = time.Now().UTC()
-	if sider, ok := client.(sessionIDer); ok {
-		gsess.UpstreamSessionID = sider.SessionID()
-	}
+	gsess.UpstreamSessionID = client.ID()
 	m.sessionViews[gsess.ConnectorID] = gsess
 }
 
@@ -140,7 +132,7 @@ func (m *Engine) ListGatewaySessions() []GatewaySession {
 	return out
 }
 
-func (m *Engine) sessionClient(ctx context.Context, target *Target) (transport.Caller, bool, error) {
+func (m *Engine) sessionClient(ctx context.Context, target *Target) (*Session, bool, error) {
 	if target == nil {
 		return nil, false, &execution.CallError{Category: "unsupported_capability", Message: "capability unsupported by connector"}
 	}
@@ -163,70 +155,38 @@ func (m *Engine) sessionClient(ctx context.Context, target *Target) (transport.C
 	}
 	signature := connectionSignature(cfg)
 	if cached := m.lookupSession(id, signature); cached != nil {
-		return cached.transport, true, nil
+		return cached, true, nil
 	}
-	candidate, err := newUpstreamTransport(cfg, m.client)
-	if err != nil {
-		return nil, false, err
-	}
-	client, err := m.initializeSession(ctx, id, cfg.Transport, signature, candidate)
-	return client, false, err
+	session, err := m.initializeSession(ctx, id, cfg.Transport, signature, newUpstreamClient(cfg, m.client))
+	return session, false, err
 }
 
-// connectingCaller is the common startup surface of the three linked transports.
-type connectingCaller interface {
-	transport.Caller
-	Connect(context.Context) error
-}
-
-// newUpstreamTransport only constructs the selected transport; lifecycle and
-// network operations are shared by initializeSession.
-func newUpstreamTransport(cfg Config, httpClient *http.Client) (connectingCaller, error) {
-	var client connectingCaller
-	switch cfg.Transport {
-	case basemcp.TransportStreamableHTTP:
-		client = transport.NewStreamableHTTPTransport(cfg.URL, httpClient)
-	case basemcp.TransportStdio:
-		client = transport.NewStdioTransport(cfg.Command, cfg.Args, osEnvWithOverrides(cfg.Env))
-	case basemcp.TransportSSE:
-		postURL := cfg.PostURL
-		if postURL == "" {
-			postURL = deriveSSEPostURL(cfg.URL)
-		}
-		client = transport.NewSSETransport(cfg.URL, postURL, httpClient)
-	default:
-		return nil, fmt.Errorf("MCP upstream transport %q does not support discovery yet", cfg.Transport)
-	}
-	if headers, ok := client.(headerSetter); ok {
-		applyAuth(headers, cfg.AuthConfig)
-	}
-	return client, nil
-}
-
-func (m *Engine) initializeSession(ctx context.Context, id string, tr basemcp.TransportType, signature string, candidate connectingCaller) (transport.Caller, error) {
+func (m *Engine) initializeSession(ctx context.Context, id string, tr TransportType, signature string, connect connectUpstream) (*Session, error) {
 	initCtx, cancelInit := context.WithCancel(ctx)
 	stopShutdown := context.AfterFunc(m.ctx, cancelInit)
 	defer stopShutdown()
 	defer cancelInit()
 	sessionCtx, sessionCancel := context.WithCancel(m.ctx)
 	stopCaller := context.AfterFunc(initCtx, sessionCancel)
-	session := &Session{cancel: sessionCancel, transport: candidate, configSignature: signature}
+	session := &Session{cancel: sessionCancel, configSignature: signature}
 	handedOff := false
+	gsess := m.beginGatewaySession(id, tr)
 	defer func() {
 		stopCaller()
 		if !handedOff {
+			m.setGatewaySessionState(id, SessionStateError)
 			m.closeSessions([]*Session{session})
 		}
 	}()
-	if err := candidate.Connect(sessionCtx); err != nil {
-		return nil, fmt.Errorf("%s: connect: %w", tr, err)
-	}
-	gsess := m.beginGatewaySession(id, tr)
-	result, err := initializeUpstream(initCtx, candidate)
+	client, err := connect(initCtx, sessionCtx, &session.progress)
 	if err != nil {
-		m.setGatewaySessionState(id, SessionStateError)
-		return nil, err
+		var startupErr *upstreamStartError
+		if errors.As(err, &startupErr) {
+			m.recordCloseError(startupErr.closeErr)
+		}
+		return nil, fmt.Errorf("%s: initialize MCP upstream: %w", tr, err)
 	}
+	session.client = client
 	// Caller cancellation owns initialization only; published sessions belong to
 	// the engine. Cancellation that already won must never publish a candidate.
 	if !stopCaller() {
@@ -235,17 +195,14 @@ func (m *Engine) initializeSession(ctx context.Context, id string, tr basemcp.Tr
 	if err := initCtx.Err(); err != nil {
 		return nil, err
 	}
-	session.initialize = result
-	session.protocolVersion = result.ProtocolVersion
-	session.initializedAt = time.Now().UTC()
-	session.lastUsedAt = session.initializedAt
+	session.lastUsedAt = time.Now().UTC()
 	// publishSession takes resource ownership on both success and rejection.
 	handedOff = true
 	if !m.publishSession(id, session) {
 		return nil, fmt.Errorf("connector closed during initialization")
 	}
-	m.finishGatewaySession(gsess, candidate)
-	return candidate, nil
+	m.finishGatewaySession(gsess, client)
+	return session, nil
 }
 
 // osEnvWithOverrides merges overrides into the current process environment.
@@ -281,7 +238,7 @@ func (m *Engine) lookupSession(id, signature string) *Session {
 		m.mu.Unlock()
 		return nil
 	}
-	expired := session.configSignature != signature || session.transport == nil || session.lastUsedAt.Add(idleSessionTTL).Before(time.Now())
+	expired := session.configSignature != signature || session.client == nil || session.lastUsedAt.Add(idleSessionTTL).Before(time.Now())
 	m.mu.Unlock()
 	if expired && m.retireSession(id) {
 		return nil
@@ -317,10 +274,19 @@ func (m *Engine) publishSession(id string, session *Session) bool {
 // server. If the stream URL ends with /sse the suffix is replaced with /message;
 // otherwise /message is appended to the path.
 func deriveSSEPostURL(streamURL string) string {
-	if strings.HasSuffix(streamURL, "/sse") {
-		return strings.TrimSuffix(streamURL, "/sse") + "/message"
+	endpoint, err := url.Parse(streamURL)
+	if err != nil {
+		return ""
 	}
-	return strings.TrimRight(streamURL, "/") + "/message"
+	path := endpoint.EscapedPath()
+	if strings.HasSuffix(path, "/sse") {
+		path = strings.TrimSuffix(path, "/sse")
+	} else {
+		path = strings.TrimRight(path, "/")
+	}
+	endpoint.RawPath = path + "/message"
+	endpoint.Path, _ = url.PathUnescape(endpoint.RawPath)
+	return endpoint.String()
 }
 
 func connectionSignature(cfg Config) string {
@@ -339,17 +305,17 @@ func connectionSignature(cfg Config) string {
 		}
 	}
 	switch cfg.Transport {
-	case basemcp.TransportStreamableHTTP:
+	case TransportStreamableHTTP:
 		b.WriteString(cfg.URL)
 		b.WriteString("\x00")
 		writeAuthSignature()
-	case basemcp.TransportSSE:
+	case TransportSSE:
 		b.WriteString(cfg.URL)
 		b.WriteString("\x00")
 		b.WriteString(cfg.PostURL)
 		b.WriteString("\x00")
 		writeAuthSignature()
-	case basemcp.TransportStdio:
+	case TransportStdio:
 		b.WriteString(cfg.Command)
 		b.WriteString("\x00")
 		for _, arg := range cfg.Args {

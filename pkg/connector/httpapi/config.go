@@ -13,7 +13,7 @@ import (
 
 	"github.com/agent-guide/agent-gateway/internal/strictjson"
 	"github.com/agent-guide/agent-gateway/pkg/connector/egress"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type Config struct {
@@ -207,7 +207,7 @@ type Catalog struct {
 	config Config
 	base   *url.URL
 	tools  map[string]*compiledTool
-	public []basemcp.Tool
+	public []*sdk.Tool
 }
 type compiledTool struct {
 	tool   Tool
@@ -343,9 +343,9 @@ func Compile(c Config) (*Catalog, error) {
 			}
 		}
 		cat.tools[t.Name] = &compiledTool{tool: t, schema: s}
-		cat.public = append(cat.public, basemcp.Tool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
+		cat.public = append(cat.public, &sdk.Tool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
 	}
-	b, _ := json.Marshal(basemcp.ToolListResult{Tools: cat.public})
+	b, _ := json.Marshal(sdk.ListToolsResult{Tools: cat.public})
 	if len(b) > 1<<20 {
 		return nil, fmt.Errorf("tool catalog exceeds 1 MiB")
 	}
@@ -388,9 +388,9 @@ func pointerParts(p string) ([]string, error) {
 	}
 	return parts, nil
 }
-func (c *Catalog) Tools() []basemcp.Tool {
+func (c *Catalog) Tools() []*sdk.Tool {
 	b, _ := json.Marshal(c.public)
-	var out []basemcp.Tool
+	var out []*sdk.Tool
 	_ = strictjson.Decode(b, &out, 1<<20, 64)
 	return out
 }

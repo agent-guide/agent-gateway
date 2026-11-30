@@ -330,14 +330,14 @@ local. See [scoped chat execution](../design/provider-chat-execution.md).
 
 Current status:
 
-- `pkg/mcp/`
-  - protocol DTOs, wire transports and ingress request tracking are active
+- MCP and Connector runtimes
+  - the official Go SDK supplies MCP protocol types and wire transports
   - `pkg/connector` manages `connectors`, shared admission and execution generations
   - `pkg/connector/mcp` owns MCP discovery, execution and upstream session reuse
   - `pkg/connector/httpapi` executes HTTP API tools through `pkg/connector/execution` contracts
   - builtin and custom factory tools retain Resolver/Lease identity and full outcomes through observation
   - internal MCP tool catalogs collect bounded complete pagination; ingress preserves client cursors
-  - `pkg/mcp/tracking` tracks in-flight requests and progress for the MCP dispatcher
+  - `pkg/gateway/mcproute/tracking` tracks in-flight requests and progress for the MCP dispatcher
   - `streamable_http`, `stdio`, and legacy `sse` are integrated upstream transports
 - `pkg/acp/`
   - `Agent.runtime.acp.launcher` selects a deployment-owned executable and shared arguments. Optional `runtime.acp.args` appends Agent-specific arguments before the cwd flag. The backend resolves the combined command into `session.Config` before publishing the Agent.
@@ -579,10 +579,10 @@ HTTP request
   -> match MCPRoute by host/path prefix/method
   -> validate virtual key if required
   -> apply the VirtualKey's configured MCP admission backend
-  -> decode JSON-RPC request
-  -> register in-flight request in pkg/mcp/tracking
-  -> resolve target MCP connector
-  -> initialize or reuse upstream Streamable HTTP session
+  -> validate the JSON boundary and decode JSON-RPC with the Go MCP SDK
+  -> register in-flight request in pkg/gateway/mcproute/tracking
+  -> resolve target connector
+  -> initialize or reuse the SDK client over Streamable HTTP, stdio, or legacy SSE
   -> invoke discovery or execution method on upstream MCP connector
   -> map notifications/cancelled and notifications/progress into runtime state
   -> translate upstream result into JSON-RPC response

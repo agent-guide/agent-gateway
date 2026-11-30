@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // CallTool executes one admitted HTTP tool call and returns the common outcome.
@@ -47,6 +47,6 @@ func (e *Engine) CallTool(ctx context.Context, id string, catalog *Catalog, call
 		message += "; write outcome is unconfirmed; do not automatically retry"
 	}
 	out.Failure = &execution.ExecutionFailure{Category: category, Message: message, OutcomeUncertain: uncertain}
-	out.Result = &basemcp.ToolResult{IsError: true, Content: []any{map[string]any{"type": "text", "text": message}}}
+	out.Result = &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: message}}}
 	return out, nil
 }

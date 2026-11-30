@@ -441,7 +441,7 @@ func TestGatewayConnectorInteractionCommands(t *testing.T) {
 				"messages": []map[string]any{
 					{
 						"role":    "user",
-						"content": "hello",
+						"content": map[string]any{"type": "text", "text": "hello"},
 					},
 				},
 			})

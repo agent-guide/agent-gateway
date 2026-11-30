@@ -155,7 +155,11 @@ Important types:
 
 ## `mcproute/`
 
-Defines the MCP route config expansion and runtime route model.
+Defines the MCP route config expansion and runtime route model. The `tracking/`
+subpackage owns the in-memory registry for ingress requests, cancellation,
+progress and completion history. `AgentGateway` owns the registry lifecycle,
+and the dispatcher and Admin adapters share the registry. Keep the tracking
+package independent of the route resolver and HTTP transport.
 
 Important types:
 

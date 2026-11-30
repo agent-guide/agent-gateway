@@ -18,8 +18,8 @@ MCP client
   -> pkg/dispatcher.Handler.dispatchMCP
   -> pkg/gateway/mcproute resolver
   -> pkg/connector.Manager (admission and execution-generation checks)
-  -> pkg/connector/mcp.Engine (protocol execution and sessions)
-  -> pkg/mcp/transport (streamable HTTP, stdio, or legacy SSE)
+  -> pkg/connector/mcp.Engine (connector-scoped sessions)
+  -> modelcontextprotocol/go-sdk (Streamable HTTP, stdio, or legacy SSE)
   -> upstream MCP server or local process
 ```
 
@@ -27,9 +27,10 @@ The shared `pkg/gateway/routecore` manager persists and matches LLM, MCP, and
 Agent routes. `pkg/gateway/mcproute` projects an MCP route from that common
 record and resolves its target `connector_id`. `pkg/connector` owns configuration and shared
 admission; `pkg/connector/mcp` owns protocol execution and gateway-visible
-sessions. `pkg/mcp/transport` owns only
-transport-specific connection, framing, upstream request ids, and session
-handles.
+sessions. The official Go SDK owns upstream negotiation, framing, request
+correlation and transport-specific handles. The Connector engines, dispatcher,
+Admin Go client and builtin tool bridge share SDK types. MCP results use SDK
+JSON fields, including an omitted `isError` on successful tool calls.
 
 ## Configuration And Storage
 
@@ -66,31 +67,49 @@ HTTP JSON-RPC request
   -> finish the interaction event
 ```
 
-The dispatcher handles the standard discovery and execution families,
-including tools, resources, resource templates, prompts, completions, ping,
-roots, and the supported notification set. Pagination cursors and upstream
-`nextCursor` values pass through the protocol layer.
+The dispatcher applies bounded, strict JSON validation before decoding the
+JSON-RPC envelope with the SDK. It retains exact request IDs and JSON numbers.
+It handles tools, resources, resource templates, prompts, completions, ping,
+roots and the supported notifications. External discovery preserves one page
+and its `nextCursor`. Internal tool catalogs collect all pages, up to 100 pages
+and 10,000 tools, and reject incomplete catalogs.
+
+Ingress serves the handshake-based HTTP POST/JSON profile through
+`2025-11-25`. It negotiates independently of the upstream, so a gateway client
+can use the legacy handshake with a `2026-07-28` upstream. The gateway reports
+its own server identity and intersects upstream capabilities with the methods
+it exposes. Upstream-only subscriptions and change notifications are omitted.
+
+The Admin Connector capabilities endpoint reports the upstream handshake
+identity, negotiated version, and capabilities. HTTP API connectors report
+their local tools capability.
 
 ## Transport Runtime
 
 ### Streamable HTTP
 
-The Streamable HTTP client performs initialization, retains
-`Mcp-Session-Id`, accepts JSON or SSE responses, and injects configured
-upstream authentication. Initialized clients are cached by the connector engine.
+The SDK client probes modern `server/discover` and falls back to legacy
+`initialize`. It sends per-request protocol metadata to modern upstreams.
+For legacy sessions it retains `Mcp-Session-Id` and terminates the session
+when closing. Either mode can receive a JSON or SSE response to a POST.
+The connector injects configured authentication and applies the host's egress
+policy to upstream HTTP requests.
 
 ### stdio
 
-The stdio transport starts a local MCP process with `exec.CommandContext`,
-exchanges framed JSON-RPC over its pipes, and ties process lifetime to the
-gateway-managed session. It is a first-class connector transport, not an HTTP
-proxy fallback.
+The SDK command transport starts the configured command with its arguments
+and environment, exchanges newline-delimited JSON-RPC over the pipes and
+terminates the process on session close. The modern discovery probe has a
+one-second budget so older commands that ignore it can still initialize.
+Cancellation interrupts a blocked write to stdin and closes that connection
+because an incomplete JSON-RPC frame can remain in the pipe.
 
 ### Legacy SSE
 
-The legacy SSE transport connects to the event stream, discovers the POST
-endpoint, sends requests over HTTP, matches responses, and records progress.
-It exists for MCP servers using the older HTTP+SSE transport shape.
+The SDK SSE client reads the event stream and sends requests to the
+connector's selected POST address. The gateway supplies the configured
+`post_url` or derives the existing `/message` endpoint from the stream URL.
+The same egress client checks GET, POST and redirect destinations.
 
 ## Sessions
 
@@ -100,20 +119,21 @@ upstream handles such as `Mcp-Session-Id`, but raw upstream ids are not the
 gateway's sole session identity. This separation lets the connector engine close
 or replace transports without changing route identity.
 
-Initialized sessions exist for Streamable HTTP, stdio, and legacy SSE. The
-Admin API exposes connector session inspection at:
-
-```text
-GET /admin/connectors/{id}/sessions
-```
+Initialized connections exist for Streamable HTTP, stdio and legacy SSE.
+A failed read-only call on a reused connection can reconnect once when it
+holds exclusive admission. Invalid parameters, missing methods and missing
+resources keep the session ready. Tool calls are replayed only after a confirmed
+missing upstream session. The Admin API exposes connector session inspection
+through `GET /admin/connectors/{id}/sessions`.
 
 ## Runtime Tracking
 
-The shared `pkg/mcp/tracking` ingress registry tracks:
+The shared `pkg/gateway/mcproute/tracking` ingress registry tracks:
 
 - in-flight requests;
 - cancellation state;
-- progress observed from upstream notifications;
+- the latest progress for up to 1,000 route/token pairs, including upstream
+  notifications associated with their ingress requests;
 - bounded completed-request history.
 
 Read-only snapshots are available from:
@@ -150,8 +170,13 @@ unified interaction queries, Prometheus counters, and optional OTLP export.
 
 ## Current Limits
 
-- Upstream progress and arbitrary notifications are observed selectively, not
-  transparently relayed end to end.
+- Runtime tracking observes progress. The gateway replies with JSON and does
+  not expose a downstream progress stream.
+- Modern discovery and per-request metadata are supported on upstream Streamable
+  HTTP and stdio. Ingress offers the existing handshake-based HTTP profile.
+  Results requiring further client input are rejected as unsupported.
+- The SDK validates upstream wire types. For example, tool content must be
+  an array of MCP content blocks.
 - Completed request history is bounded and in memory rather than durable.
 - Runtime Admin endpoints are inspection-oriented; they do not provide a
   general mutation API for arbitrary session state.

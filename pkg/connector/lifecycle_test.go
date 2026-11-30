@@ -110,7 +110,7 @@ func TestMCPInitializationIsBusyAndMetadataDoesNotReconnect(t *testing.T) {
 	defer s.Close()
 	m := connector.NewManager(newTestConfigStore(t))
 	defer m.Close()
-	cfg := connector.ConnectorConfig{ID: "tools", Name: "Tools", Type: "mcp", MCP: &connectormcp.Config{Transport: connector.TransportStreamableHTTP, URL: s.URL}}
+	cfg := connector.ConnectorConfig{ID: "tools", Name: "Tools", Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStreamableHTTP, URL: s.URL}}
 	if err := m.Create(t.Context(), cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func TestCloseDuringInitializationCannotPublishSession(t *testing.T) {
 	}))
 	defer s.Close()
 	m := connector.NewManager(newTestConfigStore(t))
-	cfg := connector.ConnectorConfig{ID: "mcp", Name: "MCP", Type: "mcp", MCP: &connectormcp.Config{Transport: connector.TransportStreamableHTTP, URL: s.URL}}
+	cfg := connector.ConnectorConfig{ID: "mcp", Name: "MCP", Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStreamableHTTP, URL: s.URL}}
 	if err := m.Create(t.Context(), cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func TestMCPReconnectPreservesCompetingCall(t *testing.T) {
 	defer server.Close()
 	manager := connector.NewManager(newTestConfigStore(t))
 	defer manager.Close()
-	cfg := connector.ConnectorConfig{ID: "tools", Name: "Tools", Type: "mcp", MCP: &connectormcp.Config{Transport: connector.TransportStreamableHTTP, URL: server.URL}}
+	cfg := connector.ConnectorConfig{ID: "tools", Name: "Tools", Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStreamableHTTP, URL: server.URL}}
 	if err := manager.Create(t.Context(), cfg); err != nil {
 		t.Fatal(err)
 	}

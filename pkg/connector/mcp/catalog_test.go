@@ -7,31 +7,30 @@ import (
 	"testing"
 	"time"
 
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
-	"github.com/agent-guide/agent-gateway/pkg/mcp/transport"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-type catalogTransport struct {
-	call func(*transport.Message) (*transport.Message, error)
+type catalogClient struct {
+	upstreamClient
+	list func(string) (*sdk.ListToolsResult, error)
 }
 
-func (c catalogTransport) Call(_ context.Context, msg *transport.Message) (*transport.Message, error) {
-	return c.call(msg)
+func (c catalogClient) ListTools(_ context.Context, params *sdk.ListToolsParams) (*sdk.ListToolsResult, error) {
+	return c.list(params.Cursor)
 }
-func (catalogTransport) Close() error { return nil }
+func (catalogClient) Close() error { return nil }
 
 func TestCompleteToolCatalogPaginationBounds(t *testing.T) {
 	for _, mode := range []string{"complete", "cycle", "page_limit", "tool_limit", "partial_failure", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			target := NewTarget("tools", Config{Transport: basemcp.TransportStdio, Command: "unused"})
+			target := NewTarget("tools", Config{Transport: TransportStdio, Command: "unused"})
 			engine := NewEngine(nil)
 			defer func() { <-engine.BeginClose() }()
 			calls := 0
-			engine.upstreamSessions["tools"] = &Session{configSignature: connectionSignature(target.config), lastUsedAt: time.Now(), transport: catalogTransport{call: func(msg *transport.Message) (*transport.Message, error) {
+			engine.upstreamSessions["tools"] = &Session{configSignature: connectionSignature(target.config), lastUsedAt: time.Now(), client: catalogClient{list: func(cursor string) (*sdk.ListToolsResult, error) {
 				calls++
-				cursor, _ := msg.Params.(map[string]any)["cursor"].(string)
 				if mode == "complete" && ((calls == 1 && cursor != "") || (calls == 2 && cursor != "page-2")) {
 					t.Fatalf("wrong cursor: %q", cursor)
 				}
@@ -39,7 +38,7 @@ func TestCompleteToolCatalogPaginationBounds(t *testing.T) {
 					return nil, errors.New("page unavailable")
 				}
 				next := "page-2"
-				tools := []basemcp.Tool{{Name: fmt.Sprintf("tool-%d", calls)}}
+				tools := []*sdk.Tool{{Name: fmt.Sprintf("tool-%d", calls)}}
 				switch mode {
 				case "complete":
 					if calls == 2 {
@@ -48,11 +47,15 @@ func TestCompleteToolCatalogPaginationBounds(t *testing.T) {
 				case "page_limit":
 					next = fmt.Sprintf("cursor-%d", calls)
 				case "tool_limit":
-					tools = make([]basemcp.Tool, maxToolCatalogTools+1)
+					tools = make([]*sdk.Tool, maxToolCatalogTools+1)
+					for i := range tools {
+						tools[i] = &sdk.Tool{}
+					}
 				case "cancel":
+					next = ""
 					cancel()
 				}
-				return &transport.Message{Result: map[string]any{"tools": tools, "nextCursor": next}}, nil
+				return &sdk.ListToolsResult{Tools: tools, NextCursor: next}, nil
 			}}}
 			tools, err := engine.ListTools(ctx, target)
 			if mode == "complete" {

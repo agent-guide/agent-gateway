@@ -14,7 +14,7 @@ func TestProtocolPackagesDoNotImportAgentControlPlane(t *testing.T) {
 	t.Parallel()
 
 	repositoryRoot := filepath.Clean(filepath.Join("..", "..", ".."))
-	for _, relativeRoot := range []string{"pkg/acp", "pkg/llm", "pkg/mcp", "pkg/a2a"} {
+	for _, relativeRoot := range []string{"pkg/acp", "pkg/llm", "pkg/connector", "pkg/a2a"} {
 		relativeRoot := relativeRoot
 		t.Run(relativeRoot, func(t *testing.T) {
 			t.Parallel()

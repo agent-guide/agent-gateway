@@ -166,7 +166,11 @@ implements the ACP, builtin, and HTTP backends selected by `Agent.runtime.type`.
 | Evaluate Codex or OpenCode | [Coding Agent evaluation](docs/guides/evaluate-coding-agent.md) | A workspace and upstream authentication. See the guide for adapter setup. |
 | Connect a remote A2A Agent | [HTTP Agent quick start](docs/getting-started/quickstart-http-agent.md) | An A2A Protocol 1.0 service, or the local fixture |
 | Route OpenAI, Anthropic, or Claude Code traffic | [LLM quick start](docs/getting-started/quickstart-llm.md) | A compatible provider and credential |
-| Govern MCP tools | [MCP quick start](docs/getting-started/quickstart-mcp.md) | A Streamable HTTP or stdio MCP connector |
+| Govern MCP tools | [MCP quick start](docs/getting-started/quickstart-mcp.md) | A Streamable HTTP, stdio, or legacy SSE MCP connector |
+
+MCP uses the official Go SDK for protocol types and upstream connections.
+Streamable HTTP and stdio can connect to `2026-07-28` upstreams, and MCP
+publishing routes serve the handshake-based HTTP POST/JSON profile. [MCP architecture](docs/architecture/mcp-architecture.md)
 
 ## What ships
 
@@ -348,7 +352,7 @@ Restart or bounded ownership-cache eviction requires a new client conversation.
 HTTP API tools can be configured without an upstream MCP server. See the
 [HTTP API connector guide](docs/guides/http-api-connectors.md) and
 [connector runtime architecture](docs/architecture/connectors.md). MCP ingress
-request, cancellation and progress tracking lives in `pkg/mcp/tracking`; shared
+request, cancellation and progress tracking lives in `pkg/gateway/mcproute/tracking`; shared
 Connector destinations are trusted by default, including HTTP and internal
 addresses. Optional host `connector_egress` mode `public_only` restricts both
 HTTP API and MCP HTTP/SSE to public HTTPS 443 plus exact `allow_origin` exceptions.

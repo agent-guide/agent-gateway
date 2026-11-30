@@ -15,7 +15,7 @@ func TestConnectorIdentityIsImmutableAndNameIsDisplayOnly(t *testing.T) {
 			ctx := t.Context()
 			manager := connector.NewManager(newTestConfigStore(t))
 			t.Cleanup(manager.Close)
-			cfg := connector.ConnectorConfig{ID: "Orders", Name: "Order system", Type: "mcp", MCP: &connectormcp.Config{Transport: connector.TransportStdio, Command: "unused"}}
+			cfg := connector.ConnectorConfig{ID: "Orders", Name: "Order system", Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStdio, Command: "unused"}}
 			if kind == "http_api" {
 				cfg = httpConnector(t, "https://orders.example.com", "/lookup")
 				cfg.ID = "Orders"

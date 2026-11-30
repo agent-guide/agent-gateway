@@ -7,15 +7,15 @@ import (
 	"testing"
 
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
 	"github.com/cloudwego/eino/components/tool"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type fakeResolver struct {
-	tools      []basemcp.Tool
+	tools      []*sdk.Tool
 	listErr    error
 	callErr    error
-	result     *basemcp.ToolResult
+	result     *sdk.CallToolResult
 	calledID   string
 	calledName string
 	calledArgs map[string]any
@@ -41,8 +41,8 @@ func (l fakeLease) CallTool(_ context.Context, call execution.ToolCall) (executi
 	return execution.CallOutcome{Result: l.f.result}, l.f.callErr
 }
 
-func testTools() []basemcp.Tool {
-	return []basemcp.Tool{
+func testTools() []*sdk.Tool {
+	return []*sdk.Tool{
 		{
 			Name:        "read_file",
 			Description: "Read a file",
@@ -94,10 +94,10 @@ func TestToolsMissingAllowlistedNameFails(t *testing.T) {
 func TestInvokableRunPassesArgsAndFlattensText(t *testing.T) {
 	caller := &fakeResolver{
 		tools: testTools(),
-		result: &basemcp.ToolResult{
-			Content: []any{
-				map[string]any{"type": "text", "text": "line one"},
-				map[string]any{"type": "text", "text": "line two"},
+		result: &sdk.CallToolResult{
+			Content: []sdk.Content{
+				&sdk.TextContent{Text: "line one"},
+				&sdk.TextContent{Text: "line two"},
 			},
 		},
 	}
@@ -129,9 +129,9 @@ func TestInvokableRunToolErrorFeedsModel(t *testing.T) {
 	// error, so it must reach the model instead of failing the turn.
 	caller := &fakeResolver{
 		tools: testTools(),
-		result: &basemcp.ToolResult{
+		result: &sdk.CallToolResult{
 			IsError: true,
-			Content: []any{map[string]any{"type": "text", "text": "permission denied"}},
+			Content: []sdk.Content{&sdk.TextContent{Text: "permission denied"}},
 		},
 	}
 	tools, err := Tools(t.Context(), caller, "svc-1", "read_file")

@@ -24,13 +24,13 @@ import (
 	agentroute "github.com/agent-guide/agent-gateway/pkg/gateway/agentroute"
 	llmroutepkg "github.com/agent-guide/agent-gateway/pkg/gateway/llmroute"
 	mcproute "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute"
+	mcptracking "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute/tracking"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/modelcatalog"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 	virtualkeypkg "github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 	_ "github.com/agent-guide/agent-gateway/pkg/llm/provider/deepseek"
 	_ "github.com/agent-guide/agent-gateway/pkg/llm/provider/openai"
-	mcptracking "github.com/agent-guide/agent-gateway/pkg/mcp/tracking"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -943,7 +943,7 @@ func TestLLMRouteCreateRejectsClientManagedTimestamps(t *testing.T) {
 // segment.
 func TestMCPRouteAutoIDIsSlashFreeAndAddressable(t *testing.T) {
 	handler := NewHandler(newTestAgentGateway(&testConfigStore{
-		connectorStore: &testConnectorStore{items: map[string]*connectorpkg.ConnectorConfig{"svc-main": {ID: "svc-main", Name: "tools", Type: "mcp", MCP: &connectormcp.Config{Transport: connectorpkg.TransportStdio, Command: "unused"}}}},
+		connectorStore: &testConnectorStore{items: map[string]*connectorpkg.ConnectorConfig{"svc-main": {ID: "svc-main", Name: "tools", Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStdio, Command: "unused"}}}},
 		routeStore:     &testMCPRouteStore{items: map[string]*routecore.RouteConfig{}},
 		agentStore:     newAgentConfigStore(),
 	}, nil, nil, nil, nil), nil)
@@ -1027,7 +1027,7 @@ func TestMCPRouteCreateRejectsSlashID(t *testing.T) {
 
 func TestMCPRouteCRUD(t *testing.T) {
 	handler := NewHandler(newTestAgentGateway(&testConfigStore{
-		connectorStore: &testConnectorStore{items: map[string]*connectorpkg.ConnectorConfig{"svc-main": {ID: "svc-main", Name: "tools", Type: "mcp", MCP: &connectormcp.Config{Transport: connectorpkg.TransportStdio, Command: "unused"}}}},
+		connectorStore: &testConnectorStore{items: map[string]*connectorpkg.ConnectorConfig{"svc-main": {ID: "svc-main", Name: "tools", Type: "mcp", MCP: &connectormcp.Config{Transport: connectormcp.TransportStdio, Command: "unused"}}}},
 		routeStore:     &testMCPRouteStore{items: map[string]*routecore.RouteConfig{}},
 	}, nil, nil, nil, nil), nil)
 	token := loginForTest(t, handler, "admin", "secret-pass")

@@ -154,7 +154,11 @@ Claude Code 的使用方式不同：它是专用 `cc` Anthropic Messages 入口 
 | 验证 Codex 或 OpenCode | [Coding Agent 验证指南](docs/guides/evaluate-coding-agent.md) | Workspace 和上游鉴权，Adapter 的安装方式见指南。 |
 | 连接远程 A2A Agent | [HTTP Agent 快速开始](docs/getting-started/quickstart-http-agent.md) | A2A Protocol 1.0 服务或本地 Fixture |
 | 路由 OpenAI、Anthropic 或 Claude Code 流量 | [LLM 快速开始](docs/getting-started/quickstart-llm.md) | 兼容的 Provider 和凭证 |
-| 治理 MCP 工具 | [MCP 快速开始](docs/getting-started/quickstart-mcp.md) | Streamable HTTP 或 stdio MCP Service |
+| 治理 MCP 工具 | [MCP 快速开始](docs/getting-started/quickstart-mcp.md) | Streamable HTTP、stdio 或旧版 SSE MCP Connector |
+
+MCP 协议类型与上游连接使用官方 Go SDK。Streamable HTTP 和 stdio 可以连接
+`2026-07-28` 上游，MCP 发布路由提供握手式 HTTP POST/JSON 入口。
+参见 [MCP 架构](docs/architecture/mcp-architecture.md)。
 
 ## 已包含的能力
 

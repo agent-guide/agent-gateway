@@ -8,8 +8,8 @@ import (
 	adminapi "github.com/agent-guide/agent-gateway/pkg/admin"
 	connectorpkg "github.com/agent-guide/agent-gateway/pkg/connector"
 	mcproute "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute"
-	basemcp "github.com/agent-guide/agent-gateway/pkg/mcp"
-	mcptracking "github.com/agent-guide/agent-gateway/pkg/mcp/tracking"
+	mcptracking "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute/tracking"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type ConnectorConfig = connectorpkg.ConnectorConfig
@@ -21,17 +21,9 @@ type MCPRuntimeInFlightRequest = mcptracking.InFlightRequest
 type MCPRuntimeProgressNotification = mcptracking.ProgressNotification
 type MCPRuntimeCompletedRequest = mcptracking.CompletedRequest
 type ConnectorSessionView = adminapi.GatewaySessionView
-type MCPTool = basemcp.Tool
 type MCPToolCallRequest = adminapi.MCPToolCallRequest
-type MCPToolResult = basemcp.ToolResult
-type MCPResource = basemcp.Resource
-type MCPResourceTemplate = basemcp.ResourceTemplate
 type MCPResourceReadRequest = adminapi.MCPResourceReadRequest
-type MCPResourceReadResult = basemcp.ResourceReadResult
-type MCPPrompt = basemcp.Prompt
 type MCPPromptGetRequest = adminapi.MCPPromptGetRequest
-type MCPPromptResult = basemcp.PromptResult
-type ConnectorCapabilities = map[string]any
 
 func (c *Client) ListConnectors(ctx context.Context) ([]ConnectorView, error) {
 	var resp itemsResponse[ConnectorView]
@@ -83,64 +75,64 @@ func (c *Client) GetConnectorSession(ctx context.Context, id string) (*Connector
 	return resp.Session, nil
 }
 
-func (c *Client) GetConnectorCapabilities(ctx context.Context, id string) (*ConnectorCapabilities, error) {
-	var resp ConnectorCapabilities
+func (c *Client) GetConnectorCapabilities(ctx context.Context, id string) (*sdk.InitializeResult, error) {
+	var resp sdk.InitializeResult
 	if err := c.do(ctx, http.MethodGet, "/admin/connectors/"+url.PathEscape(id)+"/capabilities", nil, &resp, true, http.StatusOK); err != nil {
 		return nil, err
 	}
 	return &resp, nil
 }
 
-func (c *Client) ListConnectorTools(ctx context.Context, id string) ([]MCPTool, error) {
-	var resp itemsResponse[MCPTool]
+func (c *Client) ListConnectorTools(ctx context.Context, id string) ([]*sdk.Tool, error) {
+	var resp itemsResponse[*sdk.Tool]
 	if err := c.do(ctx, http.MethodGet, "/admin/connectors/"+url.PathEscape(id)+"/tools", nil, &resp, true, http.StatusOK); err != nil {
 		return nil, err
 	}
 	return resp.Items, nil
 }
 
-func (c *Client) CallConnectorTool(ctx context.Context, id string, req MCPToolCallRequest) (*MCPToolResult, error) {
-	var resp MCPToolResult
+func (c *Client) CallConnectorTool(ctx context.Context, id string, req MCPToolCallRequest) (*sdk.CallToolResult, error) {
+	var resp sdk.CallToolResult
 	if err := c.do(ctx, http.MethodPost, "/admin/connectors/"+url.PathEscape(id)+"/tools/call", req, &resp, true, http.StatusOK); err != nil {
 		return nil, err
 	}
 	return &resp, nil
 }
 
-func (c *Client) ListConnectorResources(ctx context.Context, id string) ([]MCPResource, error) {
-	var resp itemsResponse[MCPResource]
+func (c *Client) ListConnectorResources(ctx context.Context, id string) ([]*sdk.Resource, error) {
+	var resp itemsResponse[*sdk.Resource]
 	if err := c.do(ctx, http.MethodGet, "/admin/connectors/"+url.PathEscape(id)+"/resources", nil, &resp, true, http.StatusOK); err != nil {
 		return nil, err
 	}
 	return resp.Items, nil
 }
 
-func (c *Client) ListConnectorResourceTemplates(ctx context.Context, id string) ([]MCPResourceTemplate, error) {
-	var resp itemsResponse[MCPResourceTemplate]
+func (c *Client) ListConnectorResourceTemplates(ctx context.Context, id string) ([]*sdk.ResourceTemplate, error) {
+	var resp itemsResponse[*sdk.ResourceTemplate]
 	if err := c.do(ctx, http.MethodGet, "/admin/connectors/"+url.PathEscape(id)+"/resource-templates", nil, &resp, true, http.StatusOK); err != nil {
 		return nil, err
 	}
 	return resp.Items, nil
 }
 
-func (c *Client) ReadConnectorResource(ctx context.Context, id string, req MCPResourceReadRequest) (*MCPResourceReadResult, error) {
-	var resp MCPResourceReadResult
+func (c *Client) ReadConnectorResource(ctx context.Context, id string, req MCPResourceReadRequest) (*sdk.ReadResourceResult, error) {
+	var resp sdk.ReadResourceResult
 	if err := c.do(ctx, http.MethodPost, "/admin/connectors/"+url.PathEscape(id)+"/resources/read", req, &resp, true, http.StatusOK); err != nil {
 		return nil, err
 	}
 	return &resp, nil
 }
 
-func (c *Client) ListConnectorPrompts(ctx context.Context, id string) ([]MCPPrompt, error) {
-	var resp itemsResponse[MCPPrompt]
+func (c *Client) ListConnectorPrompts(ctx context.Context, id string) ([]*sdk.Prompt, error) {
+	var resp itemsResponse[*sdk.Prompt]
 	if err := c.do(ctx, http.MethodGet, "/admin/connectors/"+url.PathEscape(id)+"/prompts", nil, &resp, true, http.StatusOK); err != nil {
 		return nil, err
 	}
 	return resp.Items, nil
 }
 
-func (c *Client) GetConnectorPrompt(ctx context.Context, id string, req MCPPromptGetRequest) (*MCPPromptResult, error) {
-	var resp MCPPromptResult
+func (c *Client) GetConnectorPrompt(ctx context.Context, id string, req MCPPromptGetRequest) (*sdk.GetPromptResult, error) {
+	var resp sdk.GetPromptResult
 	if err := c.do(ctx, http.MethodPost, "/admin/connectors/"+url.PathEscape(id)+"/prompts/get", req, &resp, true, http.StatusOK); err != nil {
 		return nil, err
 	}
