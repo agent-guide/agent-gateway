@@ -127,7 +127,7 @@ func (t bearerTestTransport) RoundTrip(req *http.Request) (*http.Response, error
 }
 
 func TestCopyStreamPreservesFramesAndRejectsWrongID(t *testing.T) {
-	good := []byte("data: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}\n\n")
+	good := []byte(": heartbeat\r\n\r\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"futureUpdate\":{}}}\r\n\r\n")
 	var out bytes.Buffer
 	if err := CopyStream(&out, bytes.NewReader(good), []byte("7")); err != nil {
 		t.Fatal(err)

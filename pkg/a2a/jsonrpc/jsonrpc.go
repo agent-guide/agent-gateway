@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/a2aproject/a2a-go/v2/a2a"
 )
 
 // InvalidSSEError identifies an SSE framing, size, or payload validation
@@ -42,8 +44,8 @@ func IsInvalidParams(err error) bool {
 
 const (
 	Version       = "2.0"
-	A2AVersion    = "1.0"
-	HeaderVersion = "A2A-Version"
+	A2AVersion    = string(a2a.Version)
+	HeaderVersion = a2a.SvcParamVersion
 	// Method constants are local because the SDK's constants are internal. Keep
 	// these literals identical to the A2A v1.0 SDK wire method strings.
 	MethodSendMessage          = "SendMessage"
@@ -196,6 +198,13 @@ func ParseRequestMeta(body []byte) (RequestMeta, error) {
 }
 
 func ValidateResponse(body []byte, requestID json.RawMessage) error {
+	_, err := ResponseResult(body, requestID)
+	return err
+}
+
+// ResponseResult validates the envelope and returns the raw result. A
+// JSON-RPC error response has no result and is decoded by the caller.
+func ResponseResult(body []byte, requestID json.RawMessage) (json.RawMessage, error) {
 	var envelope struct {
 		JSONRPC string          `json:"jsonrpc"`
 		ID      json.RawMessage `json:"id"`
@@ -203,17 +212,26 @@ func ValidateResponse(body []byte, requestID json.RawMessage) error {
 		Error   json.RawMessage `json:"error"`
 	}
 	if err := decodeOneObject(body, &envelope); err != nil {
-		return err
+		return nil, err
 	}
 	if envelope.JSONRPC != Version || !jsonEqual(envelope.ID, requestID) {
-		return fmt.Errorf("JSON-RPC version or response id mismatch")
+		return nil, fmt.Errorf("JSON-RPC version or response id mismatch")
 	}
 	hasResult := len(envelope.Result) != 0
 	hasError := len(envelope.Error) != 0
 	if hasResult == hasError {
-		return fmt.Errorf("JSON-RPC response must contain exactly one of result or error")
+		return nil, fmt.Errorf("JSON-RPC response must contain exactly one of result or error")
 	}
-	return nil
+	if hasError {
+		var rpcError struct {
+			Code    *int    `json:"code"`
+			Message *string `json:"message"`
+		}
+		if err := decodeOneObject(envelope.Error, &rpcError); err != nil || rpcError.Code == nil || rpcError.Message == nil {
+			return nil, fmt.Errorf("JSON-RPC error must contain an integer code and a string message")
+		}
+	}
+	return envelope.Result, nil
 }
 
 func decodeOneObject(body []byte, out any) error {
@@ -246,15 +264,21 @@ func CopyValidatedSSE(dst io.Writer, src io.Reader, maxEventBytes, maxStreamByte
 	var event bytes.Buffer
 	var total int64
 	var lineContentBytes int64
+	var endedEventBytes int64
 	var pendingCR bool
-	var pendingBlankCR bool
+	firstEvent := true
 	flush := func() error {
 		if event.Len() == 0 {
 			return nil
 		}
 		raw := append([]byte(nil), event.Bytes()...)
 		event.Reset()
-		data, hasFields := sseData(raw)
+		content := raw
+		if firstEvent {
+			content = bytes.TrimPrefix(content, []byte("\xef\xbb\xbf"))
+			firstEvent = false
+		}
+		data, hasFields := sseData(content)
 		if len(data) == 0 && hasFields {
 			return &InvalidSSEError{Err: fmt.Errorf("A2A SSE event has no data field")}
 		}
@@ -266,43 +290,48 @@ func CopyValidatedSSE(dst io.Writer, src io.Reader, maxEventBytes, maxStreamByte
 		_, err := dst.Write(raw)
 		return err
 	}
-	appendByte := func(b byte) error {
+	checkByte := func(eventBytes int64) error {
 		total++
 		if total > maxStreamBytes {
 			return &InvalidSSEError{Err: fmt.Errorf("A2A stream exceeds %d bytes", maxStreamBytes)}
 		}
-		if int64(event.Len()+1) > maxEventBytes {
+		if eventBytes > maxEventBytes {
 			return &InvalidSSEError{Err: fmt.Errorf("A2A SSE event exceeds %d bytes", maxEventBytes)}
 		}
-		return event.WriteByte(b)
+		return nil
 	}
 	consumeByte := func(b byte) error {
 		if pendingCR {
 			pendingCR = false
+			previousEventBytes := endedEventBytes
+			endedEventBytes = 0
 			if b == '\n' {
-				if err := appendByte(b); err != nil {
+				if err := checkByte(previousEventBytes + int64(event.Len()) + 1); err != nil {
 					return err
 				}
-				if pendingBlankCR {
-					return flush()
-				}
-				return nil
-			}
-			if pendingBlankCR {
-				if err := flush(); err != nil {
+				if previousEventBytes > 0 {
+					// The CR already completed and released the event. Forward
+					// its optional LF separately to preserve the original bytes.
+					_, err := io.WriteString(dst, "\n")
 					return err
 				}
+				return event.WriteByte(b)
 			}
 		}
 
-		if err := appendByte(b); err != nil {
+		if err := checkByte(int64(event.Len()) + 1); err != nil {
 			return err
 		}
+		_ = event.WriteByte(b)
 		switch b {
 		case '\r':
 			pendingCR = true
-			pendingBlankCR = lineContentBytes == 0
+			blankLine := lineContentBytes == 0
 			lineContentBytes = 0
+			if blankLine {
+				endedEventBytes = int64(event.Len())
+				return flush()
+			}
 		case '\n':
 			blankLine := lineContentBytes == 0
 			lineContentBytes = 0

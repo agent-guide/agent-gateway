@@ -167,13 +167,13 @@ pkg/a2a/
 
 ## Official SDK
 
-- Pin `github.com/a2aproject/a2a-go/v2` at v2.5.0 and depend on its `a2a`
-  package for v1.0 domain types.
+- Pin `github.com/a2aproject/a2a-go/v2` at v2.9.0 and use its `a2a`
+  package for v1.0 domain types and service parameter constants.
 - Path B uses `github.com/a2aproject/a2a-go/v2/a2aclient` with
   `WithDefaultsDisabled` and `WithJSONRPCTransport` / `NewJSONRPCTransport`.
   JSON-RPC is public. Do not import `a2agrpc`. Do not leave default REST
   transport enabled.
-- The v2.5.0 module graph includes unversioned
+- The v2.9.0 module graph includes unversioned
   `github.com/a2aproject/a2a-go v0.3.15`; that metadata presence is permitted,
   but no package from it may enter the compile dependency graph. Do not import
   or link `a2acompat/a2av0`, `a2apb/v0`, or any other v0.3 compatibility path.
@@ -181,12 +181,18 @@ pkg/a2a/
   tenant propagation disabled. Leave request tenant empty so the SDK's
   interface-bound decorator injects exactly the selected interface tenant; an
   inbound context must not override or invent it.
+- The Path B SDK client sets `A2A-Version` from its selected interface. The
+  gateway sets the header for Card fetches and Path A proxy requests.
 - Do not hand-roll a Path B JSON-RPC/SSE client.
+- Path B validates each SSE result with `a2a.StreamResponse` before the SDK
+  consumes it. Unknown result types fail the turn even when the SDK client
+  would skip the event. Path A validates the envelope and relays the record.
 - Path B leaves `returnImmediately` false. If synchronous `SendMessage` still
   returns `SUBMITTED` or `WORKING`, validate/capture ids only for a bounded
   best-effort `CancelTask`, return `turn_failed`, and never allow sequencer
   terminal synthesis to turn it into success.
-- Must not use `a2asrv` (that is an A2A executor; Path A is a proxy).
+- Gateway runtime packages must not use `a2asrv`. The upstream service fixture
+  in `examples/a2a-agent` uses it for JSON-RPC and SSE.
 
 ## Tests
 

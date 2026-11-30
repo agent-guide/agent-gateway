@@ -17,7 +17,7 @@ import (
 )
 
 func TestExampleCardAndPathBClient(t *testing.T) {
-	server := httptest.NewServer(exampleHandler{})
+	server := httptest.NewServer(newExampleHandler())
 	defer server.Close()
 
 	snapshot, _, err := a2acard.Fetch(context.Background(), server.Client(), server.URL+cardPath, a2acard.Validators{})
@@ -37,23 +37,32 @@ func TestExampleCardAndPathBClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result == nil {
-		t.Fatal("SendMessage returned no result")
+	message, ok := result.(*a2a.Message)
+	if !ok || message.ContextID != contextID {
+		t.Fatalf("SendMessage result = %#v", result)
 	}
-	var events int
-	for _, streamErr := range client.SendStreamingMessage(context.Background(), request) {
+	var events []a2a.Event
+	for event, streamErr := range client.SendStreamingMessage(context.Background(), request) {
 		if streamErr != nil {
 			t.Fatal(streamErr)
 		}
-		events++
+		events = append(events, event)
 	}
-	if events != 2 {
-		t.Fatalf("stream events = %d, want 2", events)
+	if len(events) != 2 {
+		t.Fatalf("stream events = %d, want 2", len(events))
+	}
+	task, ok := events[0].(*a2a.Task)
+	if !ok || task.ContextID != contextID || task.Status.State != a2a.TaskStateWorking {
+		t.Fatalf("initial stream event = %#v", events[0])
+	}
+	update, ok := events[1].(*a2a.TaskStatusUpdateEvent)
+	if !ok || update.TaskID != task.ID || update.ContextID != contextID || update.Status.State != a2a.TaskStateCompleted {
+		t.Fatalf("final stream event = %#v", events[1])
 	}
 }
 
 func TestExamplePathAProxyStripsIngressCredentials(t *testing.T) {
-	server := httptest.NewServer(exampleHandler{})
+	server := httptest.NewServer(newExampleHandler())
 	defer server.Close()
 	proxy, err := a2aproxy.New(a2aproxy.Options{InterfaceURL: server.URL + rpcPath, HTTPClient: server.Client()})
 	if err != nil {

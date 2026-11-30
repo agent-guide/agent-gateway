@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 )
 
 func TestValidateResponse(t *testing.T) {
@@ -16,12 +17,20 @@ func TestValidateResponse(t *testing.T) {
 	if err := ValidateResponse([]byte("{\"jsonrpc\":\"2.0\",\"id\":\"request-1\",\"result\":{\"ok\":true}}"), id); err != nil {
 		t.Fatalf("valid response rejected: %v", err)
 	}
+	if err := ValidateResponse([]byte(`{"jsonrpc":"2.0","id":"request-1","error":{"code":-32602,"message":"Invalid params","data":{"argument":"name"}}}`), id); err != nil {
+		t.Fatalf("valid error response rejected: %v", err)
+	}
 	for _, body := range []string{
 		"[]",
 		"{\"jsonrpc\":\"2.0\",\"id\":\"other\",\"result\":{}}",
 		"{\"jsonrpc\":\"2.0\",\"id\":\"request-1\"}",
 		"{\"jsonrpc\":\"2.0\",\"id\":\"request-1\",\"result\":{},\"error\":{}}",
 		"{\"jsonrpc\":\"2.0\",\"id\":\"request-1\",\"result\":{}} {}",
+		`{"jsonrpc":"2.0","id":"request-1","error":null}`,
+		`{"jsonrpc":"2.0","id":"request-1","error":"failed"}`,
+		`{"jsonrpc":"2.0","id":"request-1","error":{}}`,
+		`{"jsonrpc":"2.0","id":"request-1","error":{"code":0.5,"message":"failed"}}`,
+		`{"jsonrpc":"2.0","id":"request-1","error":{"code":-32602,"message":null}}`,
 	} {
 		if err := ValidateResponse([]byte(body), id); err == nil {
 			t.Fatalf("invalid response accepted: %s", body)
@@ -125,6 +134,44 @@ func TestCopyValidatedSSESupportsAllLineEndings(t *testing.T) {
 				t.Fatalf("copied bytes = %q, want %q", out.Bytes(), raw)
 			}
 		})
+	}
+}
+
+func TestCopyValidatedSSEFlushesCROnlyEventWhileStreamStaysOpen(t *testing.T) {
+	input, upstream := io.Pipe()
+	output, downstream := io.Pipe()
+	t.Cleanup(func() { upstream.Close(); output.Close() })
+	finished := make(chan error, 1)
+	go func() {
+		err := CopyValidatedSSE(downstream, input, 1024, 4096, func(data []byte) error {
+			return ValidateResponse(data, json.RawMessage("1"))
+		})
+		_ = downstream.CloseWithError(err)
+		finished <- err
+	}()
+	// Leave the upstream open after the complete event. The next event or
+	// heartbeat may depend on the downstream client seeing this one.
+	raw := "\xef\xbb\xbf" + `data: {"jsonrpc":"2.0","id":1,"result":{}}` + "\r\r"
+	go func() { _, _ = io.WriteString(upstream, raw) }()
+	forwarded := make(chan string, 1)
+	go func() {
+		data := make([]byte, len(raw))
+		n, _ := io.ReadFull(output, data)
+		forwarded <- string(data[:n])
+	}()
+	select {
+	case got := <-forwarded:
+		if got != raw {
+			t.Fatalf("relayed %q, want %q", got, raw)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("event remained buffered while the upstream was idle")
+	}
+	if err := upstream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-finished; err != nil {
+		t.Fatal(err)
 	}
 }
 

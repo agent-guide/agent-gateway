@@ -94,10 +94,9 @@ func RewritePublicCard(template *a2a.AgentCard, publicURL, tenant string, requir
 	if err != nil || !u.IsAbs() || u.Host == "" || u.User != nil || u.Fragment != "" {
 		return nil, fmt.Errorf("public Agent interface URL must be absolute")
 	}
-	public.SupportedInterfaces = []*a2a.AgentInterface{{
-		URL: u.String(), ProtocolBinding: a2a.TransportProtocolJSONRPC,
-		ProtocolVersion: a2a.Version, Tenant: tenant,
-	}}
+	iface := a2a.NewAgentInterface(u.String(), a2a.TransportProtocolJSONRPC)
+	iface.Tenant = tenant
+	public.SupportedInterfaces = []*a2a.AgentInterface{iface}
 	if requireBearer {
 		public.SecuritySchemes = a2a.NamedSecuritySchemes{
 			GatewayBearerScheme: a2a.HTTPAuthSecurityScheme{Scheme: "Bearer", Description: "Agent Gateway VirtualKey"},

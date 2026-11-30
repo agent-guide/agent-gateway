@@ -198,11 +198,12 @@ materially reduces duplication; it is not part of the protocol package API.
 
 ### 5.2 Official Go SDK
 
-Pin `github.com/a2aproject/a2a-go/v2` at **v2.5.0** (not the unversioned
+Pin `github.com/a2aproject/a2a-go/v2` at **v2.9.0** (not the unversioned
 `github.com/a2aproject/a2a-go` path). Path B **uses** the official client
 instead of hand-rolling JSON-RPC/SSE:
 
-- `github.com/a2aproject/a2a-go/v2/a2a` — v1.0 domain types
+- `github.com/a2aproject/a2a-go/v2/a2a` — v1.0 domain types and service
+  parameter constants
 - `github.com/a2aproject/a2a-go/v2/a2aclient` — Path B client, constructed
   with `WithDefaultsDisabled()` plus `WithJSONRPCTransport(httpClient)` (or
   `NewJSONRPCTransport`). JSON-RPC is a public transport. gRPC lives in
@@ -216,7 +217,7 @@ It must **not** use:
   is the same class of translation this design rejects for Path A.
 - Default factory transports — `NewFactory` registers JSON-RPC **and REST**
   unless defaults are disabled. The current scope must pin JSON-RPC only.
-- The v0.3 compatibility packages. The v2.5.0 module graph contains the
+- The v0.3 compatibility packages. The v2.9.0 module graph contains the
   unversioned `github.com/a2aproject/a2a-go v0.3.15`, but current scope must not import or
   link it, `a2acompat/a2av0`, or `a2apb/v0`. Module-graph presence alone is
   expected and is not evidence that the compatibility layer is linked.
@@ -530,9 +531,11 @@ closed.
   dispatched event must contain at least one `data:` line; multiple data lines
   are joined with `\n` as required by SSE. The joined data must be exactly one
   JSON-RPC 2.0 response object whose `id` matches the request and which contains
-  exactly one of `result` or `error`. JSON-RPC batches, trailing JSON values,
-  data-less named events, and both/neither result/error fail closed. Standard
-  `event`, `id`, and `retry` fields and unknown SSE fields do not change A2A
+  exactly one of `result` or `error`. The guard validates each `result` with
+  the SDK's `a2a.StreamResponse` decoder. An unknown event type fails the turn.
+  JSON-RPC batches, trailing JSON values, data-less named events, and
+  both/neither result/error fail closed. Standard `event`, `id`, and `retry`
+  fields and unknown SSE fields do not change A2A
   semantics and are ignored after framing validation. One dispatched event is
   capped at 1 MiB counting all of its raw identity-encoded field bytes, and the
   full identity stream is capped at 64 MiB.
