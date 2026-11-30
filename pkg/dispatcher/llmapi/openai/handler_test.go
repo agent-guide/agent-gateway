@@ -201,23 +201,20 @@ func newTestCredentialScheduler(t *testing.T, mgr *credential.Manager) sched.Cre
 	return scheduler
 }
 
-func TestMatchLLMApiRequiresVersionedOpenAIPath(t *testing.T) {
+func TestMatchLLMApiOpenAIPaths(t *testing.T) {
 	handler := newHandler()
-	for _, path := range []string{"/v1/chat/completions", "/v1/responses", "/v1/models", "/v1/embeddings"} {
+	for _, path := range []string{"/v1/chat/completions", "/v1/responses", "/v1/models", "/chat/completions", "/responses", "/models"} {
 		req := httptest.NewRequest(http.MethodPost, path, nil)
 		if !handler.MatchLLMApi(req) {
 			t.Fatalf("MatchLLMApi(%q) = false, want true", path)
 		}
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/tenant/chat/completions", nil)
-	if handler.MatchLLMApi(req) {
-		t.Fatal("MatchLLMApi matched unversioned suffix path")
-	}
-
-	req = httptest.NewRequest(http.MethodPost, "/v1/models/extra", nil)
-	if handler.MatchLLMApi(req) {
-		t.Fatal("MatchLLMApi matched non-endpoint path")
+	for _, path := range []string{"/tenant/chat/completions", "/v1/models/extra", "/v1/embeddings", "/embeddings"} {
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		if handler.MatchLLMApi(req) {
+			t.Errorf("MatchLLMApi(%q) = true, want false", path)
+		}
 	}
 }
 

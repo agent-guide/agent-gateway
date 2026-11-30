@@ -86,7 +86,7 @@ Memory support is not uniform across all current LLM ingress shapes.
 - OpenAI-compatible Responses API: retrieval may be supported only through a dedicated adapter that can safely augment `instructions` or equivalent structured fields; extraction is deferred
 - streaming extraction from client-visible SSE output: deferred
 - inband extraction that changes the primary model output contract: opt-in only, not the default
-- embeddings and models endpoints: never memory-aware
+- model listing and any future embeddings ingress bypass Memory
 
 This document only defines required behavior for request shapes that carry conversational content and can be safely enriched without breaking protocol guarantees.
 
