@@ -20,7 +20,7 @@ The current implementation baseline is:
 - shared route persistence through `pkg/gateway/routecore/`
 - LLM route expansion through `pkg/gateway/llmroute/`
 - Admin API in `pkg/admin`
-- `/admin/memory/...` endpoints are currently stubbed (`501 Not Implemented`)
+- `/admin/memory/...` is reserved for future endpoints
 - no Memory runtime, backend or embedding scaffold is linked or retained;
   the earlier unimplemented package tree was removed
 - provider EmbeddingProvider support is independent and remains available
@@ -86,7 +86,7 @@ Memory support is not uniform across all current LLM ingress shapes.
 - OpenAI-compatible Responses API: retrieval may be supported only through a dedicated adapter that can safely augment `instructions` or equivalent structured fields; extraction is deferred
 - streaming extraction from client-visible SSE output: deferred
 - inband extraction that changes the primary model output contract: opt-in only, not the default
-- embeddings and models endpoints: never memory-aware
+- model listing and any future embeddings ingress bypass Memory
 
 This document only defines required behavior for request shapes that carry conversational content and can be safely enriched without breaking protocol guarantees.
 
@@ -447,7 +447,7 @@ Whether that is implemented by adding `MemoryPolicy` directly to `routecore.Rout
 
 ## 13. Admin API
 
-The current stub `/admin/memory/...` family is replaced with namespace-oriented endpoints:
+The proposed API uses namespace-oriented endpoints.
 
 - `GET /admin/memory/namespaces`
 - `POST /admin/memory/namespaces`

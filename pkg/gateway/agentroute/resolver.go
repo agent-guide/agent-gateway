@@ -117,8 +117,8 @@ func (r *AgentRouteResolver) validateTarget(route routecore.RouteConfig) error {
 		return fmt.Errorf("route %q kind must be %q", route.ID, routecore.RouteKindAgent)
 	}
 	route.Protocol = routecore.NormalizeAgentRouteProtocol(route.Protocol)
-	if route.Protocol != routecore.RouteProtocolAT && route.Protocol != routecore.RouteProtocolA2A {
-		return fmt.Errorf("route %q protocol must be %q or %q", route.ID, routecore.RouteProtocolAT, routecore.RouteProtocolA2A)
+	if err := routecore.ValidateAgentRouteProtocol(route.ID, route.Protocol); err != nil {
+		return err
 	}
 	agentID, err := DecodeTargetAgentID(route.TargetPolicy)
 	if err != nil {

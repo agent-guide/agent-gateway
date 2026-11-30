@@ -7,6 +7,27 @@ version you are installing. For a direct upgrade to a build with ACP launchers,
 use the ACP launcher recovery commands below to prepare the database, and consult
 the older sections for changes to source configuration and integrations.
 
+## Upgrading Agent Route protocols and HTTP APIs
+
+Set `protocol: at` in AgentRoute Admin requests and Bundles applied online,
+or omit `protocol` to use the default. Keep `kind: agent` and the `agent`
+dispatcher setting. New writes with `protocol: agent` fail validation.
+
+During startup, SQLite route store registration updates `protocol` from
+`agent` to `at` in stored AgentRoute configuration. Route IDs, match policies,
+and timestamps are preserved. Historical usage records keep their recorded
+protocol value. Follow the backup steps below before starting the new gateway.
+
+Update MCP tool summaries to
+`/admin/metrics/mcp/breakdown?group_by=tool_name&order_by=request_count`.
+Add `method=tools/call` to restrict the report to tool calls. The breakdown
+also returns `tools_call_count`.
+Update ACP summaries to `/admin/metrics/acp/breakdown` with an explicit
+`group_by`. In unified interaction queries, `service_id` now filters MCP
+connectors. Use `agent_id` for ACP interaction history with confirmed Agent
+attribution. The old summary URLs and the Memory placeholders return `404`.
+The OpenAI dispatcher accepts Chat Completions, Responses, and Models paths.
+
 ## Upgrading the SQLite usage schema
 
 Stop every process using the database and take a consistent SQLite backup before
@@ -31,9 +52,6 @@ stopped. For example, an inner view can expose `agent_type AS agent_type`
 explicitly when an outer view relies on that name. SQLite can then rename the
 source column to `launcher_id` while keeping the view's output name. Start the
 gateway again to retry the rename.
-
-In unified interaction queries, `service_id` now filters MCP connectors.
-Use `agent_id` for ACP interaction history with confirmed Agent attribution.
 
 To roll back, stop the new binaries and restore the pre-upgrade SQLite backup
 with the previous binaries and configuration. Restore the backup in a clean

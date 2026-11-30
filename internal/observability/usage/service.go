@@ -56,7 +56,6 @@ type QueryService interface {
 	MCPToolsSummary(opts SummaryOptions) (BreakdownResponse, error)
 	ACPTimeseries(opts TimeseriesOptions) (SeriesResponse, error)
 	ACPBreakdown(opts BreakdownOptions) (BreakdownResponse, error)
-	ACPSummary(opts BreakdownOptions) (BreakdownResponse, error)
 	BuiltinSummary(opts BreakdownOptions) (BreakdownResponse, error)
 	InteractionsTimeseries(opts TimeseriesOptions) (SeriesResponse, error)
 	InteractionsSummary(opts BreakdownOptions) (BreakdownResponse, error)
@@ -212,7 +211,6 @@ type SummaryOptions struct {
 	From        string
 	To          string
 	Limit       int
-	Filters     map[string]string
 	Attribution *AttributionFilter
 }
 

@@ -129,7 +129,8 @@ separate systems.
 All three runtimes support **Agent Turn Protocol** (`protocol: at`), the
 default AgentRoute ingress. Clients send JSON to `POST /<route-prefix>/turn`
 and receive SSE events. HTTP Agents can also expose native A2A ingress.
-Existing route configurations using `protocol: agent` are read as `at`.
+For existing SQLite stores and configuration clients, see the
+[upgrade guide](docs/guides/upgrade.md#upgrading-agent-route-protocols-and-http-apis).
 
 Claude Code uses the gateway differently: it is a client of the dedicated `cc`
 Anthropic Messages ingress profile, not an ACP Agent runtime. That profile can

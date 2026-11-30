@@ -532,7 +532,7 @@ func (h *Handler) handleGetAgentUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out["mcp"] = mcp
-	acp, err := h.usageQuery.ACPSummary(usage.BreakdownOptions{From: from, To: to, GroupBy: "operation", Attribution: attribution})
+	acp, err := h.usageQuery.ACPBreakdown(usage.BreakdownOptions{From: from, To: to, GroupBy: "operation", Attribution: attribution})
 	if err != nil {
 		_ = httpjson.Error(w, http.StatusBadRequest, err.Error())
 		return

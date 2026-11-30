@@ -352,6 +352,17 @@ func applyOperations(records []Record, operations []Operation) ([]Record, error)
 			if id != op.ID {
 				return nil, fmt.Errorf("replacement ID must equal %q", op.ID)
 			}
+			if op.Family == "routes" {
+				var route routecore.RouteConfig
+				if err := json.Unmarshal(op.Data, &route); err != nil {
+					return nil, fmt.Errorf("%s: %w", key, err)
+				}
+				if route.Kind == routecore.RouteKindAgent {
+					if err := routecore.ValidateAgentRouteProtocol(id, route.Protocol); err != nil {
+						return nil, err
+					}
+				}
+			}
 			r.Data = append([]byte(nil), op.Data...)
 		case "extract-models":
 			converted, models, err := ExtractModels(*r)

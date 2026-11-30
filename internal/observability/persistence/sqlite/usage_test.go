@@ -975,13 +975,6 @@ func TestUsageWriterQuerySummaryAndEvents(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("InsertACPUsageEvent() error = %v", err)
 	}
-	acpSummary, err := q.ACPSummary(usage.BreakdownOptions{GroupBy: "operation", Limit: 10})
-	if err != nil {
-		t.Fatalf("ACPSummary() error = %v", err)
-	}
-	if len(acpSummary.Items) != 1 || acpSummary.Items[0]["group_value"] != "turn" {
-		t.Fatalf("acp summary = %#v, want turn", acpSummary.Items)
-	}
 	acpSeries, err := q.ACPTimeseries(usage.TimeseriesOptions{Bucket: "hour", GroupBy: "launcher_id"})
 	if err != nil {
 		t.Fatalf("ACPTimeseries() error = %v", err)

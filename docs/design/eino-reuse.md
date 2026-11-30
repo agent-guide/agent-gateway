@@ -317,8 +317,8 @@ Chat-Completions-only and the self-implemented Responses transport stays.
 
 Runner-managed session persistence, auto-memory middleware, and permission
 gates do not yet provide a stable contract adopted by this gateway. The
-auto-memory middleware overlaps with this project's reserved `/admin/memory`
-surface, which returns `501 Not Implemented`; when those APIs stabilize,
+auto-memory middleware overlaps with the planned `/admin/memory` API. When
+those APIs stabilize,
 evaluate "gateway memory = ADK memory middleware + gateway-owned storage
 and Admin API" before designing a separate memory engine.
 

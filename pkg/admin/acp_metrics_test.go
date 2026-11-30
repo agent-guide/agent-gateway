@@ -25,13 +25,20 @@ func TestACPMetricsLauncherID(t *testing.T) {
 	if err := db.Exec(`ALTER TABLE acp_usage_events RENAME COLUMN launcher_id TO agent_type`).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Exec(`ALTER TABLE acp_usage_events ADD COLUMN service_id TEXT`).Error; err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UTC()
-	if err := db.Exec(`INSERT INTO acp_usage_events (event_id, span_id, started_at, finished_at, agent_type, operation)
-		VALUES (?, ?, ?, ?, ?, ?)`, "historical", "span-old", now.UnixMilli(), now.UnixMilli(), "codex", "turn").Error; err != nil {
+	if err := db.Exec(`INSERT INTO acp_usage_events (event_id, span_id, started_at, finished_at, agent_type, operation, service_id)
+		VALUES (?, ?, ?, ?, 'codex', 'turn', 'legacy-service')`, "historical", "span-old", now.UnixMilli(), now.UnixMilli()).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := usagesqlite.MigrateUsageTables(db); err != nil {
 		t.Fatal(err)
+	}
+	var legacyServiceID string
+	if err := db.Raw(`SELECT service_id FROM acp_usage_events WHERE event_id = 'historical'`).Row().Scan(&legacyServiceID); err != nil || legacyServiceID != "legacy-service" {
+		t.Fatalf("retained ACP service ID = %q, err = %v", legacyServiceID, err)
 	}
 	if err := usagesqlite.InsertACPUsageEvent(db, usage.ACPUsageEvent{
 		InteractionEvent: usage.InteractionEvent{
@@ -66,7 +73,7 @@ func TestACPMetricsLauncherID(t *testing.T) {
 		{"events", "launcher_id=coding-agent", "launcher_id", "coding-agent"},
 		{"timeseries", "group_by=launcher_id&launcher_id=codex", "group_value", "codex"},
 		{"breakdown", "group_by=launcher_id&launcher_id=coding-agent", "group_value", "coding-agent"},
-		{"summary", "group_by=launcher_id&launcher_id=codex", "group_value", "codex"},
+		{"breakdown", "group_by=launcher_id&launcher_id=codex", "group_value", "codex"},
 	} {
 		t.Run(tt.endpoint+"/"+tt.want, func(t *testing.T) {
 			w := httptest.NewRecorder()
@@ -85,7 +92,10 @@ func TestACPMetricsLauncherID(t *testing.T) {
 				t.Fatalf("group_by = %q, want launcher_id", response.GroupBy)
 			}
 			if _, exists := response.Items[0]["agent_type"]; exists {
-				t.Fatalf("response exposes the physical column name: %s", w.Body)
+				t.Fatalf("response exposes the old launcher column: %s", w.Body)
+			}
+			if _, exists := response.Items[0]["service_id"]; exists {
+				t.Fatalf("response exposes the old ACP service ID: %s", w.Body)
 			}
 		})
 	}

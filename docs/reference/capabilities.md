@@ -19,7 +19,7 @@ software, credentials, or infrastructure. “Roadmap” is not implemented.
 | Configuration and persistence | Implemented | SQLite ConfigStore, Admin CRUD, declarative Bundle validate/apply/export, and idempotent apply. |
 | Metrics and traces | Implemented | Persisted usage events, Prometheus counters, Admin summaries, and optional OTLP export; the first-run stack provisions Prometheus, Tempo, and Grafana. |
 | Distributed limiter or HA coordination | Roadmap | No production distributed limiter backend or multi-node coordination ships in Community. |
-| Memory | Roadmap | `/admin/memory/...` is reserved and returns `501 Not Implemented`. |
+| Memory | Roadmap | `/admin/memory/...` is reserved for future APIs. |
 | Durable workflows, schedules, and human tasks | Roadmap | Owned by an upper-layer workbench and external workflow engine; the gateway exposes request-bound Agent/LLM/MCP APIs only. |
 | Enterprise IAM, SSO, organizations, and roles | Roadmap | Admin protection is supplied at the deployment boundary; these identity models do not ship in Community. |
 | Durable compliance audit and cost budgets | Roadmap | Current events and public sinks are bounded operational telemetry, not a durable audit ledger or budget enforcement system. |

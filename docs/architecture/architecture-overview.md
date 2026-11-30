@@ -234,11 +234,12 @@ workspace/activity/usage/interactions/resources/health, runtime capabilities,
 exact-run list/cancel, one-shot permission list/decision, and capability-gated
 session/transcript reads. ACP, builtin, and HTTP runtimes enter through
 Agent Turn Protocol routes (`kind=agent`, `protocol=at`). HTTP Agents may
-also use native A2A (`protocol=a2a`).
+also use native A2A (`protocol=a2a`). SQLite store registration updates old
+AgentRoute protocol values before the route snapshot is loaded.
 
 This makes the admin package the control-plane entrypoint for LLM, MCP, ACP,
-agents, and metrics inspection. The reserved memory family returns `501 Not
-Implemented`. Consumer runtime APIs scoped by route and VirtualKey, such as
+agents, and metrics inspection. The memory namespace is reserved for future
+APIs. Consumer runtime APIs scoped by route and VirtualKey, such as
 turns, permission decisions, session listing, and transcript replay, stay
 under the dispatcher route prefix rather than under `/admin/acp`.
 
@@ -369,8 +370,7 @@ Current status:
     [http-agent-architecture.md](http-agent-architecture.md)
 - Memory
   - unimplemented storage/backend/embedder scaffolding has been removed
-  - no request-path storage or retrieval subsystem exists; the Admin namespace
-    remains reserved and returns 501
+  - the Admin namespace is reserved for a future storage and retrieval subsystem
   - provider embedding APIs are independent of the Proposed Memory capability
 
 Architecturally, MCP and ACP are active native runtime subsystems, and `pkg/agent`
@@ -676,9 +676,8 @@ The current implementation includes:
   including unified AgentRoute dimensions and typed ACP/builtin/A2A persistence;
   Agent ingress carries direct `agent_id`, `run_id`, and `runtime_type`.
   SQLite and the ACP metrics API store and query the recorded launcher by
-  `launcher_id`. Unified interaction queries support `permission_request_id`
-  for ACP and builtin events.
-  SQLite queries map it to the existing storage column to include historical events.
+  `launcher_id`. The unified interaction event listing filters ACP and
+  builtin events by their recorded `permission_request_id`.
 - bounded-label Prometheus counters grouped by `route_kind` and `runtime_type`
 - OTLP span export of usage events to an OpenTelemetry collector (opt-in via the `metrics.otlp` config)
 

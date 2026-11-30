@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -30,15 +31,22 @@ const (
 	RouteProtocolA2A       RouteProtocol = "a2a"
 )
 
-// NormalizeAgentRouteProtocol defaults Agent routes to Agent Turn Protocol and
-// accepts the previous "agent" spelling in configuration input.
+// NormalizeAgentRouteProtocol defaults Agent routes to Agent Turn Protocol.
 func NormalizeAgentRouteProtocol(protocol RouteProtocol) RouteProtocol {
 	protocol = RouteProtocol(strings.TrimSpace(string(protocol)))
-	switch protocol {
-	case "", "agent":
+	if protocol == "" {
 		return RouteProtocolAT
+	}
+	return protocol
+}
+
+// ValidateAgentRouteProtocol checks the protocol after applying the route default.
+func ValidateAgentRouteProtocol(routeID string, protocol RouteProtocol) error {
+	switch NormalizeAgentRouteProtocol(protocol) {
+	case RouteProtocolAT, RouteProtocolA2A:
+		return nil
 	default:
-		return protocol
+		return fmt.Errorf("route %q protocol must be %q or %q", routeID, RouteProtocolAT, RouteProtocolA2A)
 	}
 }
 

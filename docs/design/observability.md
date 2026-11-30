@@ -640,9 +640,11 @@ Returns recent MCP usage events. Supports query parameters:
 - `result_status`
 - `limit` (default 100, max 1000)
 
-`GET /admin/metrics/mcp/tools/summary`
+`GET /admin/metrics/mcp/breakdown?group_by=tool_name&order_by=request_count`
 
-Returns per-tool aggregated statistics. Supports `from`, `to`, `service_id`, and `route_id` filters.
+Groups MCP events by the recorded tool name. Use `method=tools/call` to
+restrict the report to tool calls. The response includes `tools_call_count`,
+and the query accepts `from`, `to`, `service_id`, and `route_id` filters.
 
 ### 9.4 ACP Metrics Endpoints
 
@@ -658,10 +660,10 @@ Returns recent ACP usage events. Supports query parameters:
 - `success` (bool)
 - `limit` (default 100, max 1000)
 
-`GET /admin/metrics/acp/summary`
+`GET /admin/metrics/acp/breakdown`
 
 Returns ACP totals grouped by `route_id`, `route_protocol`, `launcher_id`, or
-`operation`. The ACP `timeseries`, `breakdown`, and `summary` endpoints
+`operation`. The ACP `timeseries` and `breakdown` endpoints
 support both filtering and grouping by `launcher_id`.
 Planned ACP context-token fields such as `context_growth_tokens`
 and `latest_context_used_tokens` are not part of the current response.

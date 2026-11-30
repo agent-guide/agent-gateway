@@ -538,20 +538,11 @@ func TestDispatchAgentRouteACPTurnSuccess(t *testing.T) {
 		t.Fatalf("accepted fingerprint was not established at agent create: %v", native.retirements)
 	}
 
-	routeStore, err := backend.Get(configschema.StoreRoutes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Write the previous on-disk format through the store, bypassing the
-	// route manager's canonical write path.
-	if err := routeStore.Create(ctx, routecore.RouteConfig{
-		ID: "legacy-acp", Kind: routecore.RouteKindAgent, Protocol: "agent",
+	if err := gw.AgentRouteResolver().CreateConfig(ctx, routecore.RouteConfig{
+		ID: "acp", Kind: routecore.RouteKindAgent, Protocol: routecore.RouteProtocolAT,
 		MatchPolicy:  routecore.RouteMatchPolicy{PathPrefix: "/agents/acp"},
 		TargetPolicy: json.RawMessage(`{"kind":"agent","agent_id":"acp-agent"}`),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := gw.AgentRouteResolver().ConfigManager().Refresh(ctx); err != nil {
+	}, ""); err != nil {
 		t.Fatal(err)
 	}
 	handler := NewHandler(gw, nil, zap.NewNop(), HandlerOptions{EnableAgent: true})

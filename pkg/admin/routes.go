@@ -113,11 +113,6 @@ func (h *Handler) Routes() []Route {
 		{Method: http.MethodGet, Path: "/admin/builtin/runtime", Handler: h.handleGetBuiltinRuntime},
 		{Method: http.MethodGet, Path: "/admin/builtin/runtime/inflight", Handler: h.handleListBuiltinInFlight},
 
-		// Memory
-		{Method: http.MethodGet, Path: "/admin/memory/config", Handler: h.handleGetMemoryConfig},
-		{Method: http.MethodPut, Path: "/admin/memory/config", Handler: h.handleSetMemoryConfig},
-		{Method: http.MethodGet, Path: "/admin/memory/search", Handler: h.handleSearchMemory},
-
 		// Agents
 		{Method: http.MethodGet, Path: "/admin/agents", Handler: h.handleListAgents},
 		{Method: http.MethodPost, Path: "/admin/agents", Handler: h.handleCreateAgent},
@@ -155,11 +150,9 @@ func (h *Handler) Routes() []Route {
 		{Method: http.MethodGet, Path: "/admin/metrics/mcp/events", Handler: h.handleListMCPMetricsEvents},
 		{Method: http.MethodGet, Path: "/admin/metrics/mcp/timeseries", Handler: h.handleMCPMetricsTimeseries},
 		{Method: http.MethodGet, Path: "/admin/metrics/mcp/breakdown", Handler: h.handleMCPMetricsBreakdown},
-		{Method: http.MethodGet, Path: "/admin/metrics/mcp/tools/summary", Handler: h.handleMCPMetricsToolsSummary},
 		{Method: http.MethodGet, Path: "/admin/metrics/acp/events", Handler: h.handleListACPMetricsEvents},
 		{Method: http.MethodGet, Path: "/admin/metrics/acp/timeseries", Handler: h.handleACPMetricsTimeseries},
 		{Method: http.MethodGet, Path: "/admin/metrics/acp/breakdown", Handler: h.handleACPMetricsBreakdown},
-		{Method: http.MethodGet, Path: "/admin/metrics/acp/summary", Handler: h.handleACPMetricsSummary},
 		{Method: http.MethodGet, Path: "/admin/metrics/interactions", Handler: h.handleListMetricInteractions},
 		{Method: http.MethodGet, Path: "/admin/metrics/interactions/timeseries", Handler: h.handleMetricInteractionsTimeseries},
 		{Method: http.MethodGet, Path: "/admin/metrics/interactions/summary", Handler: h.handleMetricInteractionsSummary},

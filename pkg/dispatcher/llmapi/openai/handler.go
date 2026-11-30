@@ -52,8 +52,7 @@ func (h *Handler) SetLogger(logger *zap.Logger) {
 func (h *Handler) MatchLLMApi(r *http.Request) bool {
 	return r.URL.Path == "/v1/chat/completions" || r.URL.Path == "/chat/completions" ||
 		r.URL.Path == "/v1/responses" || r.URL.Path == "/responses" ||
-		r.URL.Path == "/v1/models" || r.URL.Path == "/models" ||
-		r.URL.Path == "/v1/embeddings" || r.URL.Path == "/embeddings"
+		r.URL.Path == "/v1/models" || r.URL.Path == "/models"
 }
 
 func (h *Handler) PrepareLLMApiRequest(r *http.Request) (*dispatcher.PreparedLLMApiRequest, llmroutepkg.RequestRequirements, error) {

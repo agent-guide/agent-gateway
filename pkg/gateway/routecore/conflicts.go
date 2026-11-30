@@ -15,16 +15,20 @@ func ValidateRouteConfigs(routes []RouteConfig) error {
 	errs := RouteConflicts(routes)
 	ids := map[string]bool{}
 	var duplicates []string
-	var targetErrors []error
+	var validationErrors []error
 	for _, r := range routes {
-		if r.Kind == RouteKindMCP {
+		switch r.Kind {
+		case RouteKindMCP:
 			if err := ValidateMCPTargetFields(r.ID, r.TargetPolicy); err != nil {
-				targetErrors = append(targetErrors, err)
+				validationErrors = append(validationErrors, err)
 			}
-		}
-		if r.Kind == RouteKindLLM {
+		case RouteKindLLM:
 			if err := ValidateLLMTargetFields(r.ID, r.TargetPolicy); err != nil {
-				targetErrors = append(targetErrors, err)
+				validationErrors = append(validationErrors, err)
+			}
+		case RouteKindAgent:
+			if err := ValidateAgentRouteProtocol(r.ID, r.Protocol); err != nil {
+				validationErrors = append(validationErrors, err)
 			}
 		}
 		if ids[r.ID] {
@@ -32,9 +36,9 @@ func ValidateRouteConfigs(routes []RouteConfig) error {
 		}
 		ids[r.ID] = true
 	}
-	if len(targetErrors) > 0 {
-		sort.Slice(targetErrors, func(i, j int) bool { return targetErrors[i].Error() < targetErrors[j].Error() })
-		return errors.Join(targetErrors...)
+	if len(validationErrors) > 0 {
+		sort.Slice(validationErrors, func(i, j int) bool { return validationErrors[i].Error() < validationErrors[j].Error() })
+		return errors.Join(validationErrors...)
 	}
 	sort.Strings(duplicates)
 	for _, id := range duplicates {

@@ -250,10 +250,9 @@ delegates request-time token refresh back to the external `agw-auth` command.
 
 Implemented MCP admin families include:
 
-- MCP services
-- MCP routes
-- MCP discovery and execution endpoints
-- MCP dispatcher runtime inspection endpoints
+- `/admin/connectors` for managed Connectors and MCP discovery and execution
+- `/admin/mcp/routes` for MCP ingress route configuration
+- `/admin/mcp/runtime` for MCP dispatcher runtime inspection
 
 ## Agents And AgentRoutes
 
@@ -296,6 +295,19 @@ endpoints. Consumer-facing session endpoints resolve through the matched
 `/<agent-route>/sessions` and
 `/<agent-route>/sessions/{session_id}/transcript` paths.
 
+### ACP launcher configuration
+
+- `GET /admin/acp/launchers` returns all registered launchers in `items`,
+  sorted by `id`. Each item has `id`, `command`, optional `args`, optional
+  `cwd_flag`, and a boolean `is_custom`. The built-in `codex` and `opencode`
+  have `is_custom: false`; deployment-defined launchers have `is_custom: true`.
+- `POST /admin/acp/launchers` accepts one definition with `id`, `command`,
+  optional `args`, and optional `cwd_flag`. It returns an `action` of
+  `create`, `update`, or `skip`. The IDs `codex` and `opencode` are reserved.
+
+Both endpoints inherit the Admin mount's authentication. Launcher definitions
+select the process the gateway will start for referencing Agents.
+
 ## Builtin Runtime Admin
 
 - `GET /admin/builtin/runtime`
@@ -319,11 +331,9 @@ second session-keyed control operation.
 - `GET /admin/metrics/mcp/events`
 - `GET /admin/metrics/mcp/timeseries`
 - `GET /admin/metrics/mcp/breakdown`
-- `GET /admin/metrics/mcp/tools/summary`
 - `GET /admin/metrics/acp/events`
 - `GET /admin/metrics/acp/timeseries`
 - `GET /admin/metrics/acp/breakdown`
-- `GET /admin/metrics/acp/summary`
 - `GET /admin/metrics/interactions`
 - `GET /admin/metrics/interactions/timeseries`
 - `GET /admin/metrics/interactions/summary`
@@ -345,25 +355,12 @@ protocol's `group_by` dimensions and filter keys (LLM:
 `route_id`/`service_id`/`virtual_key_id`/`method`/`tool_name`/`result_status`;
 ACP: `route_id`/`route_protocol`/`virtual_key_id`/`launcher_id`/`operation`).
 
-All ACP metrics endpoints accept a `launcher_id` filter. Use
-`group_by=launcher_id` on `timeseries`, `breakdown`, and `summary` to
+ACP event, timeseries, and breakdown queries accept a `launcher_id` filter. Use
+`group_by=launcher_id` on `timeseries` and `breakdown` to
 aggregate across Agents by launcher. Each ACP event exposes `launcher_id`,
 which records the launcher's ID at the time of the operation when available.
-The ID matches `items[].id` in `GET /admin/acp/launchers`.
-
-### ACP launcher configuration
-
-- `GET /admin/acp/launchers` returns all registered launchers in `items`,
-  sorted by `id`. Each item has `id`, `command`, optional `args`, optional
-  `cwd_flag`, and a boolean `is_custom`. The built-in `codex` and `opencode`
-  have `is_custom: false`; deployment-defined launchers have `is_custom: true`.
-- `POST /admin/acp/launchers` accepts one definition with `id`, `command`,
-  optional `args`, and optional `cwd_flag`. It returns an `action` of
-  `create`, `update`, or `skip`. The IDs `codex` and `opencode` are reserved.
-
-Both endpoints inherit the Admin mount's authentication. Launcher definitions
-select the process the gateway will start for referencing Agents.
-For ACP events, `route_protocol=at` selects new Agent Turn Protocol events,
+`GET /admin/acp/launchers` lists the IDs of currently registered launchers.
+For ACP events, `route_protocol=at` selects Agent Turn Protocol events,
 `route_protocol=agent` selects historical turn events recorded under the old
 value, and `route_protocol=admin` selects audit spans from `/admin/acp`.
 
@@ -373,8 +370,9 @@ events on its configured MCP resource routes. The same attribution applies to
 `GET /admin/agents/{id}/usage`. An unknown `agent_id` returns `404`.
 The durable-tag lookup is indexed by `(agent_id, started_at)`.
 
-`GET /admin/metrics/interactions` joins LLM, MCP, ACP, builtin, and A2A events
-into a call-chain view using `trace_id`, `span_id`, and `parent_span_id`.
+`GET /admin/metrics/interactions` returns a unified list of LLM, MCP, ACP,
+builtin, and A2A events. Use `trace_id`, `span_id`, and `parent_span_id` to
+reconstruct a call chain.
 In addition to `from`, `to`, `limit`, `success`, and `agent_id`, it filters
 by `route_kind`, `route_protocol`, `route_id`, `virtual_key_id`, `service_id`,
 `session_id`, `trace_id`, `parent_span_id`, `agent_depth`, and
@@ -388,8 +386,7 @@ builtin and A2A-backed HTTP Agent event tables; the ACP-specific timeseries does
 not represent the other Agent runtimes.
 Timeseries supports `bucket=minute|hour|day` (plural and short forms such as
 `minutes`/`min`/`m` are also accepted, as are Grafana-style durations such as
-`3h`/`5m`/`30s`/`1d`; empty defaults to `hour`). `mcp/tools/summary` and
-`acp/summary` remain as fixed-grouping convenience views. Usage-event retention is configured through the Caddyfile
+`3h`/`5m`/`30s`/`1d`; empty defaults to `hour`). Usage-event retention is configured through the Caddyfile
 `metrics` block or the `agwd` `--metrics-retention-days` flag and is enforced at
 startup and by a periodic background janitor.
 
@@ -448,12 +445,6 @@ the selected runtime reports `backend_unavailable` during a retryable binding
 window. This includes an ACP run whose live protocol session is not bound yet
 and an HTTP Agent run whose upstream task ID is not known yet. The run remains
 active, so the same exact-run cancellation request can be retried.
-
-## Stubbed Families
-
-These families still contain `501 Not Implemented` endpoints:
-
-- memory
 
 ## Caddy Integration Notes
 

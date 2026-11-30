@@ -126,9 +126,8 @@ API path segment. Manage these routes through bundle `agentRoutes`,
 `/admin/agents/routes`, or `agwctl agent-route`.
 
 Agent Turn Protocol (`at`) is the default when `protocol` is omitted or empty.
-Clients send JSON to `POST /<route-prefix>/turn` and receive SSE events. Admin
-requests, bundles, and stored routes accept the legacy value `agent` and
-normalize it to `at`. Admin responses and bundle exports use `at`.
+Clients send JSON to `POST /<route-prefix>/turn` and receive SSE events. Use
+`at` for this protocol in Admin requests and Bundles.
 
 For native A2A ingress, use `protocol: "a2a"`. The target must be a ready HTTP
 Agent, `match_policy.host` is required, and `methods` must be empty or contain
@@ -141,7 +140,8 @@ Current static restrictions:
 - Caddyfile and startup Bundle model definitions are read-only through Admin
 - static/dynamic model identity conflicts fail startup
 - static and dynamic routes both require explicitly registered model references
-- Caddyfile and standalone static bundles accept AgentRoutes targeting Agents
+- Caddyfile and standalone startup Bundles accept LLM routes. Configure Agent
+  and MCP routes through the Admin API or apply a GatewayBundle to a running gateway.
 
 ## Related Docs
 

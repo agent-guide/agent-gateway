@@ -424,8 +424,9 @@ operation instead of bypassing the engine.
 
 Initial coverage should start with the current provider-facing chat request used
 by OpenAI Chat Completions, Anthropic Messages, and the CC profile. Later
-Community phases add the current Responses and embeddings request types,
-upstream MCP operations, and unified Agent turn input. Builtin model calls use
+coverage can include Responses, upstream MCP operations, and unified Agent
+turn input. Embeddings coverage requires an embeddings execution path.
+Builtin model calls use
 the same LLM request view because the eino bridge terminates in
 `RoutedProvider`; they are not a fourth wire protocol.
 

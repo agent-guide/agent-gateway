@@ -879,8 +879,8 @@ agentRoutes:
     match_policy: {path_prefix: /agents/reviewer}
     auth_policy: {require_virtual_key: true}
   - agent_id: reviewer
-    protocol: agent
-    match_policy: {path_prefix: /legacy/reviewer}
+    protocol: at
+    match_policy: {path_prefix: /explicit/reviewer}
 virtualKeys:
   - id: reviewer-key
     allowed_route_ids: [agent:reviewer:agents-reviewer]
@@ -905,6 +905,13 @@ virtualKeys:
 	}
 	if strings.Count(string(exported), "protocol: at") != len(bundle.AgentRoutes) {
 		t.Fatalf("export must use the canonical protocol:\n%s", exported)
+	}
+	legacy, err := DecodeYAML([]byte(strings.Replace(string(exported), "protocol: at", "protocol: agent", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.ValidateForConfigStore(); err == nil || !strings.Contains(err.Error(), "protocol must be") {
+		t.Fatalf("removed protocol validation error = %v", err)
 	}
 	roundTrip, err := DecodeYAML(exported)
 	if err != nil {

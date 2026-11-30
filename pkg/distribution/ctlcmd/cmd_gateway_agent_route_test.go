@@ -11,11 +11,9 @@ import (
 func TestGatewayAgentRouteCommands(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/admin/auth/login":
-			_ = json.NewEncoder(w).Encode(map[string]string{"token": "test-token", "username": "admin"})
 		case "/admin/agents/routes":
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{
-				"id": "assistant", "kind": "agent", "protocol": "agent", "agent_id": "assistant",
+				"id": "assistant", "kind": "agent", "protocol": "at", "agent_id": "assistant",
 				"match_policy": map[string]any{"path_prefix": "/agents/assistant"}, "source": "store",
 			}}})
 		case "/admin/agents/routes/assistant":

@@ -8,8 +8,8 @@ Root rules and the affected subsystem AGENTS apply. Provider, VirtualKey,
 credential, route, Agent and extension business invariants belong to their
 application managers; every internal, HTTP and Bundle entry must share them.
 Do not restore reference checking or multi-store mutations in HTTP handlers.
-AgentRoute responses use the canonical Agent Turn Protocol value `at`. The
-shared route model normalizes the legacy request value `agent`.
+AgentRoute requests and responses use `at` for Agent Turn Protocol and `a2a`
+for native A2A. An omitted or empty request protocol defaults to `at`.
 
 Routes() is only the endpoint registry. providers.go and virtualkeys.go own their
 DTOs and HTTP adapters; metrics.go owns typed protocol query flows and
@@ -17,7 +17,7 @@ metrics_query.go owns common bounded parameters. Keep each endpoint's explicit
 filter allowlist, typed result and error status. Common query/response helpers
 must not turn different protocol contracts into untyped maps or arbitrary SQL
 filters. The metrics summary's query error remains 500; detail query errors remain
-400. Memory endpoints remain reserved 501 stubs in memory.go.
+400. The `/admin/memory` namespace is reserved for future endpoints.
 ACP metrics use `launcher_id` for the launcher filter, grouping dimension,
 and event response field. Both global and per-Agent interaction listings
 accept `permission_request_id` as a filter.
