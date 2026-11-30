@@ -15,7 +15,7 @@ This allows operators and agent builders to:
 - expose gateway-executed synthetic tools that are more token-efficient or more observable than raw upstream tools
 - unify tool naming across different upstream services
 
-This document extends the MCP gateway architecture described in `architecture/mcp-architecture.md`. Observability for tool policy executions is defined in `observability.md`; the `presented_tool_name`, `executed_tool_name`, and `execution_mode` audit fields on `MCPUsageEvent` capture policy attribution.
+This document extends the MCP gateway architecture described in `architecture/mcp-architecture.md`. The proposed audit fields on `MCPUsageEvent` extend the usage model in `observability.md`.
 
 The current implementation baseline is:
 
@@ -447,7 +447,7 @@ It should not default to returning unrestricted `git diff` or `git status --verb
 
 #### 6.7.7 Audit Impact
 
-Synthetic replacement extends the audit model defined in `observability.md`. The `MCPUsageEvent` already carries `presented_tool_name`, `executed_tool_name`, `execution_mode`, and `policy_action` fields in the observability event schema. The tool policy layer is responsible for populating these fields when it resolves the tool call:
+Synthetic replacement extends the audit model defined in `observability.md`. The policy layer adds `presented_tool_name`, `executed_tool_name`, `execution_mode`, and `policy_action` to `MCPUsageEvent` and populates them when resolving a tool call.
 
 - `presented_tool_name`: set to the client-provided tool name (the alias or synthetic name)
 - `executed_tool_name`: set to the upstream tool name (for aliases) or synthetic executor ID (for synthetic tools)
@@ -504,7 +504,7 @@ pkg/connector/
 ## 10. Relationship To Existing Documents
 
 `observability.md`:
-- the `MCPUsageEvent` in that document carries `presented_tool_name`, `executed_tool_name`, `execution_mode`, and `policy_action` fields that this tool policy layer is responsible for populating
+- the tool policy layer adds and populates `presented_tool_name`, `executed_tool_name`, `execution_mode`, and `policy_action` on `MCPUsageEvent`
 - the `InteractionObserver` / `InteractionSpan` interface defined there is used by `CallToolForRoute` to record policy-attributed audit events
 
 `architecture/mcp-architecture.md`:

@@ -58,6 +58,68 @@ func TestRepairScriptResolvesRelativePathsFromCaller(t *testing.T) {
 	}
 }
 
+func TestPrepareACPUsageArchivesOriginalAndBackfillsConfirmedEvents(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	path := filepath.Join(dir, "config.db")
+	db := openExportFixture(t, path, []string{
+		`CREATE TABLE acp_usage_events (event_id TEXT PRIMARY KEY, service_id TEXT, agent_id TEXT)`,
+		`INSERT INTO acp_usage_events VALUES ('confirmed', 'old-service', NULL), ('unmapped', 'other-service', 'original-agent')`,
+	})
+	mapPath := filepath.Join(dir, "agent-map.json")
+	writeMap := func(value string) {
+		t.Helper()
+		if err := os.WriteFile(mapPath, []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := []string{"--db", path, "--prepare-acp-usage", "--acp-usage-agent-map", mapPath}
+	var out bytes.Buffer
+	writeMap(`{"confirmed":"known-agent","unmapped":"wrong-agent"}`)
+	if err := run(t.Context(), append(args, "--backup", filepath.Join(dir, "before-conflict.db")), &out); err == nil || !strings.Contains(err.Error(), "conflicting Agent ID") {
+		t.Fatalf("prepare with conflicting map = %v", err)
+	}
+	var unchanged bool
+	if err := db.QueryRow(`SELECT agent_id IS NULL AND service_id = 'old-service' FROM acp_usage_events WHERE event_id = 'confirmed'`).Scan(&unchanged); err != nil || !unchanged {
+		t.Fatalf("failed mapping left row unchanged = %v, err = %v", unchanged, err)
+	}
+	writeMap(`{"confirmed":"known-agent"}`)
+	if _, err := db.Exec(`CREATE TRIGGER undo_agent_mapping AFTER UPDATE OF service_id ON acp_usage_events
+		WHEN NEW.event_id = 'confirmed'
+		BEGIN UPDATE acp_usage_events SET agent_id = NULL WHERE event_id = NEW.event_id; END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(t.Context(), append(args, "--backup", filepath.Join(dir, "before-readback-failure.db")), &out); err == nil || !strings.Contains(err.Error(), "did not retain its confirmed Agent ID") {
+		t.Fatalf("prepare with mismatched readback = %v", err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) = 2 AND COUNT(service_id) = 2 FROM acp_usage_events`).Scan(&unchanged); err != nil || !unchanged {
+		t.Fatalf("failed readback left service IDs intact = %v, err = %v", unchanged, err)
+	}
+	if _, err := db.Exec(`DROP TRIGGER undo_agent_mapping`); err != nil {
+		t.Fatal(err)
+	}
+
+	const backup = "file:usage-archive.db"
+	if err := run(t.Context(), append(args, "--backup", backup), &out); err != nil {
+		t.Fatal(err)
+	}
+	var confirmed, unmapped string
+	var ids int
+	if err := db.QueryRow(`SELECT MAX(CASE WHEN event_id = 'confirmed' THEN agent_id END),
+		MAX(CASE WHEN event_id = 'unmapped' THEN agent_id END), COUNT(service_id) FROM acp_usage_events`).Scan(&confirmed, &unmapped, &ids); err != nil || confirmed != "known-agent" || unmapped != "original-agent" || ids != 0 {
+		t.Fatalf("Agent IDs = %q / %q, service IDs = %d, err = %v", confirmed, unmapped, ids, err)
+	}
+	archived, err := sql.Open("sqlite", filepath.Join(dir, backup))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archived.Close()
+	var serviceID string
+	if err := archived.QueryRow(`SELECT service_id FROM acp_usage_events WHERE event_id = 'unmapped'`).Scan(&serviceID); err != nil || serviceID != "other-service" {
+		t.Fatalf("archived service ID = %q, err = %v", serviceID, err)
+	}
+}
+
 func TestReservedACPLauncherRepairRequiresExplicitAgentChoice(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.db")

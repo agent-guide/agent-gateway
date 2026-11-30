@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"github.com/agent-guide/agent-gateway/internal/configrepair"
+	usagesqlite "github.com/agent-guide/agent-gateway/internal/observability/persistence/sqlite"
+	"github.com/agent-guide/agent-gateway/internal/strictjson"
 	_ "github.com/agent-guide/agent-gateway/pkg/llm/provider/anthropic"
 	_ "github.com/agent-guide/agent-gateway/pkg/llm/provider/claudecode"
 	_ "github.com/agent-guide/agent-gateway/pkg/llm/provider/codex"
@@ -48,6 +50,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	staticPath := flags.String("static-config", "", "static GatewayBundle YAML or adapted Caddy JSON")
 	caddy := flags.Bool("caddy-json", false, "static file is adapted Caddy JSON")
 	convertConnectors := flags.Bool("convert-connectors", false, "convert legacy MCP services and Agent/route references after stopping services")
+	prepareACPUsage := flags.Bool("prepare-acp-usage", false, "archive and prepare legacy ACP usage service IDs after stopping services")
+	acpUsageAgents := flags.String("acp-usage-agent-map", "", "JSON object mapping historical ACP usage event IDs to confirmed Agent IDs")
 	operations := flags.String("repair", "", "repair operations JSON to apply after stopping services or include in an export")
 	export := flags.String("export-repairs", "", "write a validated SQLite repair batch to a new JSON file without applying it")
 	allowedModels := make(map[string][]allowedModel)
@@ -72,6 +76,15 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if *target != "db" && *target != "static" {
 		return fmt.Errorf("--target must be db or static")
+	}
+	if *prepareACPUsage {
+		if *dbPath == "" || *backup == "" || *target != "db" || *staticPath != "" || *caddy || *operations != "" || *export != "" || *convertConnectors || len(allowedModels) != 0 {
+			return fmt.Errorf("--prepare-acp-usage requires --db and an unused --backup path and runs separately from configuration repairs")
+		}
+		return prepareLegacyACPUsage(ctx, out, *dbPath, *backup, *acpUsageAgents)
+	}
+	if *acpUsageAgents != "" {
+		return fmt.Errorf("--acp-usage-agent-map requires --prepare-acp-usage")
 	}
 	if *export != "" && (*dbPath == "" || *target != "db") {
 		return fmt.Errorf("--export-repairs requires --db and --target db")
@@ -282,6 +295,38 @@ func exportRepairs(ctx context.Context, out io.Writer, dbPath, outputPath string
 	if convertConnectors {
 		fmt.Fprintln(out, "Include --convert-connectors when applying this batch.")
 	}
+	return nil
+}
+
+func prepareLegacyACPUsage(ctx context.Context, out io.Writer, dbPath, backup, mapPath string) error {
+	var eventAgents map[string]string
+	if mapPath != "" {
+		raw, err := os.ReadFile(mapPath)
+		if err != nil {
+			return err
+		}
+		if err := strictjson.Decode(raw, &eventAgents, 4<<20, 4); err != nil || eventAgents == nil {
+			return fmt.Errorf("ACP usage Agent map must be a JSON object of event IDs to Agent IDs")
+		}
+		for eventID, agentID := range eventAgents {
+			if strings.TrimSpace(eventID) == "" || strings.TrimSpace(agentID) != agentID || agentID == "" {
+				return fmt.Errorf("ACP usage Agent map requires nonempty event and Agent IDs")
+			}
+		}
+	}
+	db, err := configrepair.OpenSQLite(dbPath, true)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := configrepair.BackupSQLite(ctx, db, backup); err != nil {
+		return err
+	}
+	count, err := usagesqlite.PrepareLegacyACPUsage(ctx, db, eventAgents)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Archived %d ACP usage service IDs in %s and applied %d confirmed Agent mappings\n", count, backup, len(eventAgents))
 	return nil
 }
 

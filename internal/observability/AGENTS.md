@@ -15,7 +15,8 @@ operational descriptions in the architecture documentation rather than here.
   bounded `runtime_type` while preserving `route_kind=agent`.
   `route_protocol=at` identifies Agent Turn Protocol ingress and
   `route_protocol=a2a` identifies native A2A ingress. Stamp `agent_id` directly
-  from AgentRoute.
+  from AgentRoute. Legacy ACP service IDs are available for explicit offline
+  archival and confirmed attribution.
 - ACP events record the launcher ID from the Agent definition at execution.
   SQLite and Admin event queries use `launcher_id`.
 - A failed span without an explicit `error_type` maps 4xx statuses to
@@ -74,3 +75,6 @@ and retention SQL. Pipeline sinks borrow the generic Database handle supplied by
 assembly; only the host storage owner closes that connection, after pipeline drain.
 ConfigStore must neither import observability types nor own usage ORM contracts.
 Preserve existing table names and query/history semantics when moving code.
+The required ACP launcher column rename commits before optional cleanup of
+empty legacy columns. A cleanup failure leaves those columns available to
+existing SQLite dependencies and keeps usage collection and queries active.

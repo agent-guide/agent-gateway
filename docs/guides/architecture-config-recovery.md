@@ -68,6 +68,10 @@ Bundles as well. For routine adapter
 registration on a running gateway, use `acpLaunchers` in a
 [GatewayBundle](bundle-yaml.md).
 
+To archive historical ACP service IDs and backfill confirmed Agent IDs in
+usage records, run the separate `--prepare-acp-usage` operation. Follow the
+[SQLite usage upgrade steps](upgrade.md#upgrading-the-sqlite-usage-schema).
+
 ## Generate a repair batch from SQLite
 
 Run the exporter against the old database. It opens SQLite read-only, validates

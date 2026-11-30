@@ -314,7 +314,7 @@ Compatibility rules:
 - request and operation volume exports as counters
 - token usage exports as monotonic counters
 - high-cardinality identifiers such as route IDs, virtual key IDs, and credential IDs must be configurable or sampled before export when necessary
-- gateway-specific fields such as `virtual_key_id`, `agent_depth`, `presented_tool_name`, and ACP thread IDs export under a gateway-owned namespace such as `agw.*`
+- gateway-specific fields such as `virtual_key_id`, `agent_depth`, and ACP thread IDs export under a gateway-owned namespace such as `agw.*`
 
 Because GenAI, MCP, and ACP telemetry conventions may evolve, the internal SQLite schema and Admin API should not be renamed solely to mirror provisional OpenTelemetry field names. Exporter layers own translation to external conventions.
 
@@ -451,10 +451,6 @@ request_id          JSON-RPC request id, not globally unique
 service_id
 method              initialize | tools/list | tools/call | resources/read | ...
 tool_name           populated for tools/call
-presented_tool_name client-visible tool name after alias/policy application
-executed_tool_name  actual execution target when different from presented name
-execution_mode      forwarded_tool | wrapped_tool | synthetic_tool
-policy_action       forward | deny | alias | replace
 resource_uri        populated for resources/read
 prompt_name         populated for prompts/get
 completion_ref_type populated for completion/complete
@@ -466,10 +462,8 @@ tool_args_json      null unless audit.capture_tool_args is enabled
 ```
 
 `tool_name` and `arg_count` are captured when the method shape includes them.
-`tool_args_json` is null by default. The `presented_tool_name`,
-`executed_tool_name`, `execution_mode`, and `policy_action` columns stay null
-until MCP tool policy is implemented; that layer populates them through
-`InteractionSpan.SetExtension` (see `mcp-tool-policy.md`).
+`tool_args_json` is null by default. The proposed tool-policy attribution
+fields are described in `mcp-tool-policy.md`.
 
 The existing `CompletedRequest` struct in `pkg/gateway/mcproute/tracking/registry.go` remains a runtime inspection record. It may gain small display-oriented fields if needed, but it is not the canonical persisted audit event and should not be consumed by the SQLite sink. The dispatcher constructs `MCPUsageEvent` from the resolved route, virtual key, parsed JSON-RPC request, method-specific params, cancellation state, and upstream outcome.
 
@@ -534,7 +528,7 @@ latency_ms
 
 -- ACP extension --
 agent_id
-agent_type          ACP launcher recorded for the operation
+launcher_id         ACP launcher ID at the time of the operation (for example codex or opencode)
 operation           turn | permission | sessions | transcript
 thread_id           populated for turn and permission when available
 session_id          populated when the route operation addresses a session
@@ -657,7 +651,7 @@ Returns per-tool aggregated statistics. Supports `from`, `to`, `service_id`, and
 Returns recent ACP usage events. Supports query parameters:
 
 - `route_id`, `virtual_key_id`
-- `agent_type`
+- `launcher_id`
 - `operation` (`turn`, `permission`, `sessions`, `transcript`)
 - `thread_id`, `session_id`
 - `from`, `to`
@@ -666,8 +660,10 @@ Returns recent ACP usage events. Supports query parameters:
 
 `GET /admin/metrics/acp/summary`
 
-Returns ACP totals grouped by `route_id`, `route_protocol`, `agent_type`, or
-`operation`. Planned ACP context-token fields such as `context_growth_tokens`
+Returns ACP totals grouped by `route_id`, `route_protocol`, `launcher_id`, or
+`operation`. The ACP `timeseries`, `breakdown`, and `summary` endpoints
+support both filtering and grouping by `launcher_id`.
+Planned ACP context-token fields such as `context_growth_tokens`
 and `latest_context_used_tokens` are not part of the current response.
 
 ### 9.5 Unified Cross-Protocol Interactions Endpoint
@@ -888,5 +884,5 @@ default ACP usage event.
 
 `mcp-tool-policy.md`:
 
-- tool policy populates `presented_tool_name`, `executed_tool_name`, `execution_mode`, and `policy_action` when policy support is implemented; the columns stay null until then
+- the proposed tool policy adds attribution fields when policy support is implemented
 - metrics instrumentation must keep policy attribution explicit so synthetic or wrapped tools remain auditable

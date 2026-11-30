@@ -40,8 +40,7 @@ func MigrateUsageTables(db *gorm.DB) error {
 			agent_depth INTEGER NOT NULL DEFAULT 0, started_at INTEGER NOT NULL, finished_at INTEGER NOT NULL,
 			route_id TEXT, route_kind TEXT NOT NULL DEFAULT 'mcp', route_protocol TEXT, virtual_key_id TEXT,
 			success INTEGER NOT NULL DEFAULT 0, status_code INTEGER, error_type TEXT, latency_ms INTEGER,
-			request_id TEXT, service_id TEXT, method TEXT, tool_name TEXT, presented_tool_name TEXT,
-			executed_tool_name TEXT, execution_mode TEXT, policy_action TEXT, resource_uri TEXT, prompt_name TEXT,
+			request_id TEXT, service_id TEXT, method TEXT, tool_name TEXT, resource_uri TEXT, prompt_name TEXT,
 			completion_ref_type TEXT, completion_argument TEXT, arg_count INTEGER, result_status TEXT,
 			cancelled INTEGER NOT NULL DEFAULT 0, tool_args_json TEXT,
 			agent_id TEXT, run_id TEXT, runtime_type TEXT
