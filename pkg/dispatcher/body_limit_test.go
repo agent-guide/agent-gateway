@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agent-guide/agent-gateway/internal/statuserr"
 	"github.com/agent-guide/agent-gateway/pkg/dispatcher"
 	"github.com/agent-guide/agent-gateway/pkg/dispatcher/llmapi/anthropic"
 	"github.com/agent-guide/agent-gateway/pkg/dispatcher/llmapi/cc"
@@ -21,10 +22,14 @@ import (
 // Exercise the real protocol parsers while stopping before upstream execution.
 type bodyLimitAPI struct {
 	dispatcher.LLMApiHandler
-	prepared bool
+	prepared   bool
+	prepareErr error
 }
 
 func (p *bodyLimitAPI) PrepareLLMApiRequest(r *http.Request) (*dispatcher.PreparedLLMApiRequest, llmroute.RequestRequirements, error) {
+	if p.prepareErr != nil {
+		return nil, llmroute.RequestRequirements{}, p.prepareErr
+	}
 	v, req, err := p.LLMApiHandler.PrepareLLMApiRequest(r)
 	if err == nil {
 		p.prepared = true
@@ -151,6 +156,21 @@ func TestLLMRequestBodyLimitPreservesOuterLimit(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "exceeds 64 bytes") {
 		t.Fatalf("outer limit lost: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestLLMRequestBodyLimitPreservesAdapterRejection(t *testing.T) {
+	const message = "request exceeds the adapter limit"
+	g := bodyLimitGateway(t, "openai")
+	api := &bodyLimitAPI{
+		LLMApiHandler: openai.NewHandler(),
+		prepareErr:    statuserr.New(http.StatusRequestEntityTooLarge, message),
+	}
+	h := dispatcher.NewHandler(g, map[string]dispatcher.LLMApiHandler{"openai": api}, nil, dispatcher.HandlerOptions{})
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/probe/v1/chat/completions", strings.NewReader(bodyLimitPayload)))
+	if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), message) {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
 }
 
