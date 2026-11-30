@@ -1,8 +1,8 @@
 # Local A2A Agent
 
 This development-only fixture serves deterministic A2A Protocol 1.0 JSON-RPC
-responses for the HTTP Agent quick start and release smoke tests. It is not a
-production Agent SDK or a complete A2A implementation.
+responses for the HTTP Agent quick start and release smoke tests. It uses the
+official A2A Go SDK to serve JSON-RPC and stream events over SSE.
 
 Start it on loopback:
 

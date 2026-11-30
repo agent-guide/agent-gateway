@@ -87,7 +87,6 @@ func (t *guardTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("A2A request body is required")
 	}
 	clone := req.Clone(req.Context())
-	clone.Header.Set(agwjsonrpc.HeaderVersion, agwjsonrpc.A2AVersion)
 	clone.Header.Set("Accept-Encoding", "identity")
 	if clone.Header.Get("Accept") == "" {
 		clone.Header.Set("Accept", "application/json")
@@ -262,8 +261,17 @@ func copyValidatedSSE(dst io.Writer, src io.Reader, requestID json.RawMessage) e
 
 func copyValidatedSSEWithLimits(dst io.Writer, src io.Reader, requestID json.RawMessage, maxEventBytes, maxStreamBytes int64) error {
 	return agwjsonrpc.CopyValidatedSSE(dst, src, maxEventBytes, maxStreamBytes, func(data []byte) error {
-		if err := agwjsonrpc.ValidateResponse(data, requestID); err != nil {
+		result, err := agwjsonrpc.ResponseResult(data, requestID)
+		if err != nil {
 			return fmt.Errorf("invalid A2A SSE event: %w", err)
+		}
+		if result != nil {
+			// The SDK client skips unknown event types. Path B requires every
+			// result to map to an A2A event, even after a direct reply.
+			var response a2a.StreamResponse
+			if err := json.Unmarshal(result, &response); err != nil {
+				return fmt.Errorf("invalid A2A stream result: %w", err)
+			}
 		}
 		return nil
 	})

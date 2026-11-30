@@ -7,66 +7,67 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
-	"fmt"
+	"iter"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
+
+	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2asrv"
 )
 
 const (
-	cardPath  = "/.well-known/agent-card.json"
+	cardPath  = a2asrv.WellKnownAgentCardPath
 	rpcPath   = "/a2a"
 	contextID = "example-context"
-	taskID    = "example-task"
 )
 
-type requestEnvelope struct {
-	JSONRPC string          `json:"jsonrpc"`
-	ID      json.RawMessage `json:"id"`
-	Method  string          `json:"method"`
-}
-
-type exampleHandler struct{}
-
-func (exampleHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	switch {
-	case r.Method == http.MethodGet && r.URL.Path == "/healthz":
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write([]byte("ok\n"))
-	case r.Method == http.MethodGet && r.URL.Path == cardPath:
-		serveCard(w, r)
-	case r.Method == http.MethodPost && r.URL.Path == rpcPath:
-		serveRPC(w, r)
-	default:
-		http.NotFound(w, r)
-	}
-}
-
-func serveCard(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"name":               "Agent Gateway A2A Example",
-		"description":        "Development-only deterministic A2A service",
-		"version":            "1.0.0",
-		"capabilities":       map[string]any{"streaming": true},
-		"defaultInputModes":  []string{"text/plain"},
-		"defaultOutputModes": []string{"text/plain"},
-		"skills": []map[string]any{{
-			"id": "echo", "name": "Echo", "description": "Returns a deterministic response",
-		}},
-		"supportedInterfaces": []map[string]any{{
-			"url": "http://" + r.Host + rpcPath, "protocolBinding": "JSONRPC", "protocolVersion": "1.0",
-		}},
+func newExampleHandler() http.Handler {
+	handler := a2asrv.NewHandler(
+		a2asrv.AgentExecutorFunc(executeExample),
+		a2asrv.WithCallInterceptors(exampleMethods{}),
+	)
+	rpc := a2asrv.NewJSONRPCHandler(handler)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/healthz":
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			_, _ = w.Write([]byte("ok\n"))
+		case r.Method == http.MethodGet && r.URL.Path == cardPath:
+			serveCard(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == rpcPath:
+			serveRPC(rpc, w, r)
+		default:
+			http.NotFound(w, r)
+		}
 	})
 }
 
-func serveRPC(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("A2A-Version") != "1.0" {
+func serveCard(w http.ResponseWriter, r *http.Request) {
+	card := a2a.AgentCard{
+		Name:               "Agent Gateway A2A Example",
+		Description:        "Development-only deterministic A2A service",
+		Version:            "1.0.0",
+		Capabilities:       a2a.AgentCapabilities{Streaming: true},
+		DefaultInputModes:  []string{"text/plain"},
+		DefaultOutputModes: []string{"text/plain"},
+		Skills: []a2a.AgentSkill{{
+			ID: "echo", Name: "Echo", Description: "Returns a deterministic response",
+		}},
+		SupportedInterfaces: []*a2a.AgentInterface{
+			a2a.NewAgentInterface("http://"+r.Host+rpcPath, a2a.TransportProtocolJSONRPC),
+		},
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(card)
+}
+
+func serveRPC(handler http.Handler, w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get(a2a.SvcParamVersion) != string(a2a.Version) {
 		http.Error(w, "A2A-Version 1.0 is required", http.StatusBadRequest)
 		return
 	}
@@ -76,70 +77,50 @@ func serveRPC(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unexpected credential header", http.StatusBadRequest)
 		return
 	}
-	var request requestEnvelope
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20))
-	if err := decoder.Decode(&request); err != nil {
-		writeJSONError(w, nil, -32700, "Parse error")
-		return
-	}
-	if request.JSONRPC != "2.0" || len(request.ID) == 0 || strings.TrimSpace(request.Method) == "" {
-		writeJSONError(w, request.ID, -32600, "Invalid Request")
-		return
-	}
-	switch request.Method {
-	case "SendMessage":
-		w.Header().Set("Content-Type", "application/json")
-		writeEnvelope(w, request.ID, map[string]any{"message": agentMessage("example-message")})
-	case "SendStreamingMessage":
-		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-		writeSSE(w, request.ID, map[string]any{"task": map[string]any{
-			"id": taskID, "contextId": contextID,
-			"status": map[string]any{
-				"state": "TASK_STATE_WORKING", "message": agentMessage("example-stream-message"),
-			},
-		}})
-		writeSSE(w, request.ID, map[string]any{"statusUpdate": map[string]any{
-			"taskId": taskID, "contextId": contextID,
-			"status": map[string]any{"state": "TASK_STATE_COMPLETED"},
-			"final":  true,
-		}})
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
+	handler.ServeHTTP(w, r)
+}
+
+type exampleMethods struct {
+	a2asrv.PassthroughCallInterceptor
+}
+
+func (exampleMethods) Before(ctx context.Context, call *a2asrv.CallContext, req *a2asrv.Request) (context.Context, any, error) {
+	switch call.Method() {
+	case "SendMessage", "SendStreamingMessage":
+		// Keep the documented example context without mutating the SDK's request.
+		send := *req.Payload.(*a2a.SendMessageRequest)
+		if send.Message != nil {
+			message := *send.Message
+			message.ContextID = contextID
+			send.Message = &message
+			req.Payload = &send
+		}
+		return ctx, nil, nil
 	default:
-		writeJSONError(w, request.ID, -32601, "Method not found")
+		return ctx, nil, a2a.ErrMethodNotFound
 	}
 }
 
-func agentMessage(id string) map[string]any {
-	return map[string]any{
-		"messageId": id, "role": "ROLE_AGENT", "parts": []map[string]any{{"text": "hello from the local A2A example"}},
-		"contextId": contextID,
+func executeExample(ctx context.Context, execution *a2asrv.ExecutorContext) iter.Seq2[a2a.Event, error] {
+	return func(yield func(a2a.Event, error) bool) {
+		call, _ := a2asrv.CallContextFrom(ctx)
+		message := a2a.NewMessage(a2a.MessageRoleAgent, a2a.NewTextPart("hello from the local A2A example"))
+		message.ContextID = execution.ContextID
+		if call.Method() == "SendMessage" {
+			message.ID = "example-message"
+			yield(message, nil)
+			return
+		}
+		message.ID = "example-stream-message"
+		task := &a2a.Task{
+			ID: execution.TaskID, ContextID: execution.ContextID,
+			Status: a2a.TaskStatus{State: a2a.TaskStateWorking, Message: message},
+		}
+		if yield(task, nil) {
+			yield(a2a.NewStatusUpdateEvent(execution, a2a.TaskStateCompleted, nil), nil)
+		}
 	}
-}
-
-func writeEnvelope(w http.ResponseWriter, id json.RawMessage, result any) {
-	_, _ = w.Write(envelopeBytes(id, result))
-}
-
-func writeSSE(w http.ResponseWriter, id json.RawMessage, result any) {
-	_, _ = fmt.Fprintf(w, "data: %s\n\n", envelopeBytes(id, result))
-	if flusher, ok := w.(http.Flusher); ok {
-		flusher.Flush()
-	}
-}
-
-func envelopeBytes(id json.RawMessage, result any) []byte {
-	resultJSON, err := json.Marshal(result)
-	if err != nil {
-		panic(err)
-	}
-	return fmt.Appendf(nil, `{"jsonrpc":"2.0","id":%s,"result":%s}`, id, resultJSON)
-}
-
-func writeJSONError(w http.ResponseWriter, id json.RawMessage, code int, message string) {
-	if len(id) == 0 {
-		id = json.RawMessage("null")
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":%q}}`, id, code, message)
 }
 
 func main() {
@@ -163,7 +144,7 @@ func main() {
 	}
 	log.Printf("A2A example listening at %s", baseURL)
 
-	server := &http.Server{Handler: exampleHandler{}, ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Handler: newExampleHandler(), ReadHeaderTimeout: 5 * time.Second}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	go func() {

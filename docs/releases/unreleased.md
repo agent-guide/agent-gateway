@@ -39,5 +39,9 @@
   protocol types in place of `pkg/mcp` types. Ingress tracking moved to
   `pkg/gateway/mcproute/tracking`. Successful tool results may omit `isError`.
 
+- The official A2A SDK is now v2.9.0. HTTP Agent turns reject unrecognized
+  upstream stream events. Native A2A ingress continues to relay validated
+  JSON-RPC envelopes to the caller.
+
 - Standalone startup Bundles reject `agents`, `agentRoutes`, and `mcpRoutes`.
   Apply those resources to a running gateway with `agwctl apply`.

@@ -126,7 +126,7 @@ func TestDispatchA2APathAEndToEnd(t *testing.T) {
 		t.Fatalf("rewritten Card = %#v", card)
 	}
 	capabilities := card["capabilities"].(map[string]any)
-	if capabilities["pushNotifications"] != nil || capabilities["extendedAgentCard"] != nil {
+	if capabilities["pushNotifications"] != false || capabilities["extendedAgentCard"] != nil {
 		t.Fatalf("unsafe capabilities = %#v", capabilities)
 	}
 	if card["securitySchemes"] == nil || card["securityRequirements"] == nil {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/a2aproject/a2a-go/v2/a2aclient"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -27,8 +28,8 @@ func TestClientUsesOfficialMethodVersionAndTenant(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Fatal(err)
 		}
-		if r.Header.Get("A2A-Version") != "1.0" {
-			t.Errorf("A2A-Version = %q", r.Header.Get("A2A-Version"))
+		if versions := r.Header.Values("A2A-Version"); len(versions) != 1 || versions[0] != "1.0" {
+			t.Errorf("A2A-Version = %q", versions)
 		}
 		params, _ := request["params"].(map[string]any)
 		if params["tenant"] != "tenant-a" {
@@ -51,11 +52,12 @@ func TestClientUsesOfficialMethodVersionAndTenant(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	_, err = client.SendMessage(context.Background(), &a2a.SendMessageRequest{Message: a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("hello"))})
+	ctx := a2aclient.AttachServiceParams(t.Context(), a2aclient.ServiceParams{"A2a-Version": {"0.3"}})
+	_, err = client.SendMessage(ctx, &a2a.SendMessageRequest{Message: a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("hello"))})
 	if err != nil {
 		t.Fatalf("SendMessage() error = %v", err)
 	}
-	_, err = client.CancelTask(context.Background(), &a2a.CancelTaskRequest{ID: "task-1"})
+	_, err = client.CancelTask(ctx, &a2a.CancelTaskRequest{ID: "task-1"})
 	if err != nil {
 		t.Fatalf("CancelTask() error = %v", err)
 	}
@@ -185,6 +187,41 @@ func TestClientRejectsDataLessNamedSSEEvent(t *testing.T) {
 	}
 	if gotErr == nil {
 		t.Fatal("data-less named event accepted")
+	}
+}
+
+func TestClientRejectsUnknownSSEEventAfterDirectReply(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			ID string `json:"id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode request: %v", err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%q,\"result\":{\"message\":{\"messageId\":\"m1\",\"role\":\"ROLE_AGENT\",\"parts\":[{\"text\":\"ok\"}]}}}\n\n", request.ID)
+		fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%q,\"result\":{\"futureUpdate\":{}}}\n\n", request.ID)
+	}))
+	defer server.Close()
+	iface := a2a.NewAgentInterface(server.URL, a2a.TransportProtocolJSONRPC)
+	client, err := New(t.Context(), *iface, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	request := &a2a.SendMessageRequest{Message: a2a.NewMessage(a2a.MessageRoleUser, a2a.NewTextPart("hello"))}
+	var events int
+	var streamErr error
+	for _, err := range client.SendStreamingMessage(t.Context(), request) {
+		if err != nil {
+			streamErr = err
+			break
+		}
+		events++
+	}
+	if events != 1 || streamErr == nil || !strings.Contains(streamErr.Error(), "futureUpdate") {
+		t.Fatalf("events = %d, stream error = %v", events, streamErr)
 	}
 }
 

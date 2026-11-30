@@ -16,12 +16,20 @@ func TestValidateResponse(t *testing.T) {
 	if err := ValidateResponse([]byte("{\"jsonrpc\":\"2.0\",\"id\":\"request-1\",\"result\":{\"ok\":true}}"), id); err != nil {
 		t.Fatalf("valid response rejected: %v", err)
 	}
+	if err := ValidateResponse([]byte(`{"jsonrpc":"2.0","id":"request-1","error":{"code":-32602,"message":"Invalid params","data":{"argument":"name"}}}`), id); err != nil {
+		t.Fatalf("valid error response rejected: %v", err)
+	}
 	for _, body := range []string{
 		"[]",
 		"{\"jsonrpc\":\"2.0\",\"id\":\"other\",\"result\":{}}",
 		"{\"jsonrpc\":\"2.0\",\"id\":\"request-1\"}",
 		"{\"jsonrpc\":\"2.0\",\"id\":\"request-1\",\"result\":{},\"error\":{}}",
 		"{\"jsonrpc\":\"2.0\",\"id\":\"request-1\",\"result\":{}} {}",
+		`{"jsonrpc":"2.0","id":"request-1","error":null}`,
+		`{"jsonrpc":"2.0","id":"request-1","error":"failed"}`,
+		`{"jsonrpc":"2.0","id":"request-1","error":{}}`,
+		`{"jsonrpc":"2.0","id":"request-1","error":{"code":0.5,"message":"failed"}}`,
+		`{"jsonrpc":"2.0","id":"request-1","error":{"code":-32602,"message":null}}`,
 	} {
 		if err := ValidateResponse([]byte(body), id); err == nil {
 			t.Fatalf("invalid response accepted: %s", body)

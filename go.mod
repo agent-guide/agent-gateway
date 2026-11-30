@@ -3,7 +3,7 @@ module github.com/agent-guide/agent-gateway
 go 1.26.11
 
 require (
-	github.com/a2aproject/a2a-go/v2 v2.5.0
+	github.com/a2aproject/a2a-go/v2 v2.9.0
 	github.com/anthropics/anthropic-sdk-go v1.56.0
 	github.com/caddyserver/caddy/v2 v2.11.7
 	github.com/cloudwego/eino v0.9.22

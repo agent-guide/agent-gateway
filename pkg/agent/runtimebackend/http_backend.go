@@ -691,9 +691,7 @@ func emitA2AMessage(message *a2a.Message, emit agentexecution.EventSink) error {
 		if part == nil {
 			return agentexecution.NewError(agentexecution.ErrorTurnFailed, "A2A message contains a nil part")
 		}
-		if value, ok := part.Content.(a2a.Text); ok {
-			text.WriteString(string(value))
-		}
+		text.WriteString(part.Text())
 	}
 	data, err := json.Marshal(map[string]any{"parts": message.Parts})
 	if err != nil {
@@ -708,9 +706,7 @@ func emitA2AArtifact(artifact *a2a.Artifact, emit agentexecution.EventSink) erro
 		if part == nil {
 			return agentexecution.NewError(agentexecution.ErrorTurnFailed, "A2A artifact contains a nil part")
 		}
-		if value, ok := part.Content.(a2a.Text); ok {
-			text.WriteString(string(value))
-		}
+		text.WriteString(part.Text())
 	}
 	data, err := json.Marshal(map[string]any{"artifact": artifact})
 	if err != nil {
