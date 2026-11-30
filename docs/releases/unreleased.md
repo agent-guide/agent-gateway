@@ -5,6 +5,10 @@
   AgentRoutes from `protocol: agent` to `at`. Use `at` in Admin writes and Bundles.
   Admin responses, bundle exports, and new usage events emit `at`.
 
+- Removed the Memory placeholders, the unwired OpenAI embeddings paths, and
+  the dedicated ACP and MCP tool summary URLs. Use the corresponding metrics
+  `breakdown` endpoints. See the [upgrade guide](../guides/upgrade.md#upgrading-agent-route-protocols-and-http-apis).
+
 - The Community container image includes Codex and OpenCode ACP runtimes.
   Mount a writable workspace and configure upstream authentication for each
   Agent. Standalone binary deployments install their ACP executables separately.

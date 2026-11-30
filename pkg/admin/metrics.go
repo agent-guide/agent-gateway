@@ -167,20 +167,6 @@ func (h *Handler) handleMCPMetricsBreakdown(w http.ResponseWriter, r *http.Reque
 	writeMetricResult(w, resp, err)
 }
 
-func (h *Handler) handleMCPMetricsToolsSummary(w http.ResponseWriter, r *http.Request) {
-	opts, err := metricSummaryOptions(r, []string{"route_id", "service_id"})
-	if err != nil {
-		_ = httpjson.Error(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if h.usageQuery == nil {
-		_ = httpjson.Write(w, http.StatusOK, usage.BreakdownResponse{GroupBy: "tool_name", Limit: opts.Limit})
-		return
-	}
-	resp, err := h.usageQuery.MCPToolsSummary(opts)
-	writeMetricResult(w, resp, err)
-}
-
 func (h *Handler) handleListACPMetricsEvents(w http.ResponseWriter, r *http.Request) {
 	h.handleListMetricsEvents(w, r, "acp", []string{
 		"route_id", "route_protocol", "virtual_key_id", "launcher_id", "operation", "thread_id", "session_id",
@@ -225,20 +211,6 @@ func (h *Handler) handleACPMetricsBreakdown(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	resp, err := h.usageQuery.ACPBreakdown(opts)
-	writeMetricResult(w, resp, err)
-}
-
-func (h *Handler) handleACPMetricsSummary(w http.ResponseWriter, r *http.Request) {
-	opts, err := metricBreakdownOptions(r, []string{"route_id", "route_protocol", "launcher_id", "operation"})
-	if err != nil {
-		_ = httpjson.Error(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if h.usageQuery == nil {
-		_ = httpjson.Write(w, http.StatusOK, usage.BreakdownResponse{GroupBy: opts.GroupBy, Limit: opts.Limit})
-		return
-	}
-	resp, err := h.usageQuery.ACPSummary(opts)
 	writeMetricResult(w, resp, err)
 }
 

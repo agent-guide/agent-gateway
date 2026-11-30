@@ -873,6 +873,8 @@ func TestRemovedAdminEndpointsAreNotRegistered(t *testing.T) {
 		{http.MethodGet, "/admin/memory/config"},
 		{http.MethodPut, "/admin/memory/config"},
 		{http.MethodGet, "/admin/memory/search"},
+		{http.MethodGet, "/admin/metrics/acp/summary"},
+		{http.MethodGet, "/admin/metrics/mcp/tools/summary"},
 	} {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(endpoint.method, endpoint.path, nil))

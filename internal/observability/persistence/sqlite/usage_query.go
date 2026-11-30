@@ -143,10 +143,8 @@ var (
 	mcpGroups = map[string]string{"connector_type": "connector_type",
 		"route_id": "route_id", "service_id": "service_id", "virtual_key_id": "virtual_key_id", "method": "method", "tool_name": "tool_name", "result_status": "result_status", "run_id": "run_id", "runtime_type": "runtime_type",
 	}
-	mcpMeasures = `COUNT(*) AS request_count, COALESCE(SUM(success),0) AS success_count,
-		COALESCE(SUM(CASE WHEN success=0 THEN 1 ELSE 0 END),0) AS failure_count,
-		COALESCE(SUM(CASE WHEN method='tools/call' THEN 1 ELSE 0 END),0) AS tools_call_count,
-		COALESCE(AVG(latency_ms),0) AS avg_latency_ms`
+	mcpMeasures = requestMeasures + `,
+		COALESCE(SUM(CASE WHEN method='tools/call' THEN 1 ELSE 0 END),0) AS tools_call_count`
 
 	acpGroups = map[string]string{
 		"route_id": "route_id", "route_protocol": "route_protocol", "virtual_key_id": "virtual_key_id", "launcher_id": "launcher_id", "operation": "operation", "run_id": "run_id", "runtime_type": "runtime_type",
@@ -181,14 +179,8 @@ func (q *UsageQueries) ACPBreakdown(opts usage.BreakdownOptions) (usage.Breakdow
 }
 
 func (q *UsageQueries) MCPToolsSummary(opts usage.SummaryOptions) (usage.BreakdownResponse, error) {
-	bo := usage.BreakdownOptions{From: opts.From, To: opts.To, GroupBy: "tool_name", Limit: opts.Limit, Filters: opts.Filters, OrderBy: "request_count", Attribution: opts.Attribution}
-	return q.breakdown(`mcp_usage_events`, bo, map[string]string{"tool_name": "tool_name", "route_id": "route_id", "service_id": "service_id", "run_id": "run_id", "runtime_type": "runtime_type"}, `COUNT(*) AS request_count,
-		COALESCE(SUM(success),0) AS success_count, COALESCE(SUM(CASE WHEN success=0 THEN 1 ELSE 0 END),0) AS failure_count,
-		COALESCE(AVG(latency_ms),0) AS avg_latency_ms`)
-}
-
-func (q *UsageQueries) ACPSummary(opts usage.BreakdownOptions) (usage.BreakdownResponse, error) {
-	return q.breakdown(`acp_usage_events`, opts, acpGroups, acpMeasures)
+	bo := usage.BreakdownOptions{From: opts.From, To: opts.To, GroupBy: "tool_name", Limit: opts.Limit, Attribution: opts.Attribution}
+	return q.breakdown(`mcp_usage_events`, bo, mcpGroups, requestMeasures)
 }
 
 // BuiltinSummary excludes permission-expiry diagnostics, matching Summary and
@@ -209,7 +201,7 @@ var interactionFilters = map[string]string{
 	"session_id": "session_id", "run_id": "run_id",
 }
 
-const interactionMeasures = `COUNT(*) AS request_count, COALESCE(SUM(success),0) AS success_count,
+const requestMeasures = `COUNT(*) AS request_count, COALESCE(SUM(success),0) AS success_count,
 	COALESCE(SUM(CASE WHEN success=0 THEN 1 ELSE 0 END),0) AS failure_count,
 	COALESCE(AVG(latency_ms),0) AS avg_latency_ms`
 
@@ -224,7 +216,7 @@ func interactionAggregateTable() string {
 }
 
 func (q *UsageQueries) InteractionsTimeseries(opts usage.TimeseriesOptions) (usage.SeriesResponse, error) {
-	return q.timeseriesWithFilters(interactionAggregateTable(), opts, interactionGroups, interactionFilters, interactionMeasures)
+	return q.timeseriesWithFilters(interactionAggregateTable(), opts, interactionGroups, interactionFilters, requestMeasures)
 }
 
 func (q *UsageQueries) InteractionsSummary(opts usage.BreakdownOptions) (usage.BreakdownResponse, error) {
@@ -237,10 +229,9 @@ func (q *UsageQueries) InteractionsSummary(opts usage.BreakdownOptions) (usage.B
 		opts.GroupBy = "route_kind"
 	}
 	// Filterable columns are a superset of the group-by columns: service_id and
-	// session_id are projected from the protocol tables (NULL where absent) so the
-	// mixed interaction view can be narrowed to a single ACP service or session
-	// without exposing them as group_by dimensions.
-	query := "SELECT " + groupCol + " AS group_value, " + interactionMeasures + " FROM " + interactionAggregateTable()
+	// session_id are projected from the protocol tables (NULL where absent) to
+	// filter by MCP service or Agent session without grouping by those IDs.
+	query := "SELECT " + groupCol + " AS group_value, " + requestMeasures + " FROM " + interactionAggregateTable()
 	where, args, err := buildTimeWhere(opts.From, opts.To)
 	if err != nil {
 		return usage.BreakdownResponse{}, err

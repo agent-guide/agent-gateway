@@ -74,21 +74,6 @@ func metricBreakdownOptions(r *http.Request, filterKeys []string) (usage.Breakdo
 	}, nil
 }
 
-func metricSummaryOptions(r *http.Request, filterKeys []string) (usage.SummaryOptions, error) {
-	q := r.URL.Query()
-	limit, err := metricLimit(q.Get("limit"))
-	if err != nil {
-		return usage.SummaryOptions{}, err
-	}
-	filters := metricFilters(q, filterKeys)
-	return usage.SummaryOptions{
-		From:    strings.TrimSpace(q.Get("from")),
-		To:      strings.TrimSpace(q.Get("to")),
-		Limit:   limit,
-		Filters: filters,
-	}, nil
-}
-
 func metricLimit(raw string) (int, error) {
 	limit := 100
 	if raw = strings.TrimSpace(raw); raw != "" {

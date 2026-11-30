@@ -364,9 +364,6 @@ func (q *recordingUsageQuery) ACPTimeseries(usage.TimeseriesOptions) (usage.Seri
 func (q *recordingUsageQuery) ACPBreakdown(usage.BreakdownOptions) (usage.BreakdownResponse, error) {
 	return usage.BreakdownResponse{}, nil
 }
-func (q *recordingUsageQuery) ACPSummary(usage.BreakdownOptions) (usage.BreakdownResponse, error) {
-	return usage.BreakdownResponse{}, nil
-}
 func (q *recordingUsageQuery) BuiltinSummary(opts usage.BreakdownOptions) (usage.BreakdownResponse, error) {
 	q.builtinOpts = opts
 	return usage.BreakdownResponse{GroupBy: opts.GroupBy, Items: []map[string]any{{"group_value": "turn", "request_count": int64(2)}}}, q.builtinErr
