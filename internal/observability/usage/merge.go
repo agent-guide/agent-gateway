@@ -107,18 +107,6 @@ func mergeMCP(dst *MCPExtension, src MCPExtension) {
 	if src.ToolName != "" {
 		dst.ToolName = src.ToolName
 	}
-	if src.PresentedToolName != "" {
-		dst.PresentedToolName = src.PresentedToolName
-	}
-	if src.ExecutedToolName != "" {
-		dst.ExecutedToolName = src.ExecutedToolName
-	}
-	if src.ExecutionMode != "" {
-		dst.ExecutionMode = src.ExecutionMode
-	}
-	if src.PolicyAction != "" {
-		dst.PolicyAction = src.PolicyAction
-	}
 	if src.ResourceURI != "" {
 		dst.ResourceURI = src.ResourceURI
 	}
@@ -182,9 +170,6 @@ func mergeBuiltin(dst *BuiltinExtension, src BuiltinExtension) {
 }
 
 func mergeACP(dst *ACPExtension, src ACPExtension) {
-	if src.ServiceID != "" {
-		dst.ServiceID = src.ServiceID
-	}
 	if src.LauncherID != "" {
 		dst.LauncherID = src.LauncherID
 	}

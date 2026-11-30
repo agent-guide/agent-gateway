@@ -106,26 +106,39 @@ func ReadSQLite(ctx context.Context, db queryer) ([]Record, error) {
 	return out, nil
 }
 
-// RepairSQLite applies one transactional repair batch after the operator stops
-// every service using the database. VACUUM INTO captures committed WAL contents
-// in a standalone backup before writes.
-func RepairSQLite(ctx context.Context, db *sql.DB, backup string, static []Record, operations []Operation) error {
+// BackupSQLite captures committed WAL contents in a new standalone backup.
+func BackupSQLite(ctx context.Context, db *sql.DB, backup string) error {
 	if backup == "" {
 		return fmt.Errorf("an unused --backup path is required")
 	}
-	if err := CheckSQLiteLayout(ctx, db); err != nil {
-		return err
+	// SQLite interprets filenames starting with file: as URIs. Use the same
+	// absolute path for the exclusive reservation and the SQLite backup.
+	absolute, err := filepath.Abs(backup)
+	if err != nil {
+		return fmt.Errorf("resolve backup path: %w", err)
 	}
-	file, err := os.OpenFile(backup, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	file, err := os.OpenFile(absolute, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("create backup: %w", err)
 	}
 	if err := file.Close(); err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, backup); err != nil {
-		_ = os.Remove(backup)
+	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, absolute); err != nil {
+		_ = os.Remove(absolute)
 		return fmt.Errorf("backup: %w", err)
+	}
+	return nil
+}
+
+// RepairSQLite applies one transactional repair batch after the operator stops
+// every service using the database.
+func RepairSQLite(ctx context.Context, db *sql.DB, backup string, static []Record, operations []Operation) error {
+	if err := CheckSQLiteLayout(ctx, db); err != nil {
+		return err
+	}
+	if err := BackupSQLite(ctx, db, backup); err != nil {
+		return err
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

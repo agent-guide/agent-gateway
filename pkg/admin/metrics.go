@@ -243,17 +243,11 @@ func (h *Handler) handleACPMetricsSummary(w http.ResponseWriter, r *http.Request
 }
 
 func (h *Handler) handleListMetricInteractions(w http.ResponseWriter, r *http.Request) {
-	opts, err := metricEventListOptions(r, []string{
-		"route_kind", "route_protocol", "route_id", "virtual_key_id", "trace_id", "parent_span_id", "agent_depth",
-		"service_id", "session_id",
-	})
+	opts, err := interactionEventListOptions(r)
 	if err != nil {
 		_ = httpjson.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// agent_id resolves to the agent's full attribution (durable tag OR owned
-	// routes/ACP service), matching the per-agent interactions/usage reads — not a
-	// literal tag filter, so untagged-but-mappable spans still surface.
 	attribution, ok := h.agentAttributionFromRequest(w, r)
 	if !ok {
 		return

@@ -614,8 +614,7 @@ func TestDispatchAgentRouteACPTurnSuccess(t *testing.T) {
 		t.Fatal("native turn request carries no gateway run id")
 	}
 
-	// kind=agent attribution persists in the ACP typed family without restoring
-	// the removed service identity.
+	// kind=agent attribution persists in the ACP typed family.
 	turnEvents := eventsOfType[usage.ACPUsageEvent](sink.events)
 	if len(turnEvents) == 0 {
 		t.Fatalf("no interaction events recorded: %#v", sink.events)
@@ -624,7 +623,7 @@ func TestDispatchAgentRouteACPTurnSuccess(t *testing.T) {
 	if turnEvent.AgentID != "acp-agent" || turnEvent.RunID != native.req.RunID || turnEvent.RouteKind != "agent" || turnEvent.RouteProtocol != "at" || turnEvent.RuntimeType != "acp" {
 		t.Fatalf("interaction event = %+v", turnEvent)
 	}
-	if turnEvent.ServiceID != "" || turnEvent.LauncherID != "opencode" || turnEvent.Operation != "turn" ||
+	if turnEvent.LauncherID != "opencode" || turnEvent.Operation != "turn" ||
 		turnEvent.ThreadID != "thread-1" || turnEvent.SessionID != "native-session" {
 		t.Fatalf("typed acp extension = %+v", turnEvent)
 	}

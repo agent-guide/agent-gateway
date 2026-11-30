@@ -277,6 +277,10 @@ Implemented MCP admin families include:
 - `GET /admin/agents/{id}/sessions`
 - `GET /admin/agents/{id}/sessions/{session_id}/transcript`
 
+`GET /admin/agents/{id}/interactions` applies the event filters from
+`GET /admin/metrics/interactions`, including `permission_request_id`, to the
+Agent identified in the path.
+
 An Agent owns its execution config under `runtime`; an AgentRoute targets its
 stable `agent_id`. The old ACP service/route and builtin route Admin families
 are removed. Delete targeting AgentRoutes before deleting an Agent.
@@ -363,24 +367,20 @@ For ACP events, `route_protocol=at` selects new Agent Turn Protocol events,
 `route_protocol=agent` selects historical turn events recorded under the old
 value, and `route_protocol=admin` selects audit spans from `/admin/acp`.
 
-The LLM/MCP/ACP `breakdown`, `timeseries`, and `events` endpoints — and
-`interactions`/`interactions/{summary,timeseries}` — also accept an `agent_id` filter. Unlike a
-plain column filter, `agent_id` resolves the agent server-side and scopes results
-by its full attribution — the durable `agent_id` tag **OR** the resource routes
-the agent currently owns — matching `GET /admin/agents/{id}/usage`. This lets
-untagged-but-mappable events (pre-tag history, or events written before a
-resource route was assigned to the agent) still surface, so an `agent_id`-filtered
-read is a strict superset of the per-agent rollup. An unknown `agent_id` returns
-`404`. The durable-tag arm is indexed by `(agent_id, started_at)`.
+The LLM, MCP, ACP, and unified interaction queries accept an `agent_id` filter.
+It selects events carrying that Agent's durable `agent_id` tag and untagged MCP
+events on its configured MCP resource routes. The same attribution applies to
+`GET /admin/agents/{id}/usage`. An unknown `agent_id` returns `404`.
+The durable-tag lookup is indexed by `(agent_id, started_at)`.
 
-`GET /admin/metrics/interactions` is the cross-protocol call-chain view (LLM +
-MCP + ACP spans unified by `trace_id`/`span_id`/`parent_span_id`). Beyond the
-common `from`/`to`/`limit`/`success`, it filters by `route_kind`,
-`route_protocol`, `route_id`, `virtual_key_id`, `service_id`, `session_id`,
-`trace_id`, `parent_span_id`, and `agent_depth`, plus the `agent_id` attribution
-filter described above — pass `agent_id` to scope the whole call chain to a single
-agent server-side. The durable `agent_id` tag, when present, is surfaced per span
-in the response.
+`GET /admin/metrics/interactions` joins LLM, MCP, ACP, builtin, and A2A events
+into a call-chain view using `trace_id`, `span_id`, and `parent_span_id`.
+In addition to `from`, `to`, `limit`, `success`, and `agent_id`, it filters
+by `route_kind`, `route_protocol`, `route_id`, `virtual_key_id`, `service_id`,
+`session_id`, `trace_id`, `parent_span_id`, `agent_depth`, and
+`permission_request_id`. The `service_id` filter selects MCP connector events,
+and `permission_request_id` selects matching ACP and builtin events.
+Each event includes its recorded `agent_id` when available.
 `GET /admin/metrics/interactions/timeseries` buckets the unified interaction
 projection and supports grouping by route kind/protocol/id, Virtual Key or
 runtime type, with service/session/run filters. It is the complete Agent trend source because it combines ACP,
@@ -440,9 +440,8 @@ native ACP payloads, builtin checkpoints, tool arguments, transcripts, or
 trace-link state.
 The unified Agent management plane is independent of the `kind=agent` data
 plane: data-plane requests still authenticate through VirtualKeys and route
-policy. Agent usage and activity views prefer durable `agent_id` attribution
-and fall back to the agent's owned routes and ACP runtime service for older or
-untagged events.
+policy. Agent usage and activity views use the recorded `agent_id` and also
+include untagged MCP events on the Agent's configured MCP resource routes.
 
 Run cancellation returns `503 Service Unavailable` with `Retry-After: 1` when
 the selected runtime reports `backend_unavailable` during a retryable binding

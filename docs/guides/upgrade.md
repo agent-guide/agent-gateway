@@ -4,8 +4,68 @@ Read every section between the installed version and the target version. Back
 up the SQLite store and retain the current binaries or image digest before
 starting a new release. Run recovery commands from the checkout for the
 version you are installing. For a direct upgrade to a build with ACP launchers,
-use the first section's recovery commands to prepare the database, and consult
+use the ACP launcher recovery commands below to prepare the database, and consult
 the older sections for changes to source configuration and integrations.
+
+## Upgrading the SQLite usage schema
+
+Stop every process using the database and take a consistent SQLite backup before
+opening it with the new binary. `agw validate --config ...` also opens the
+database and can run migrations and usage retention cleanup. Point validation
+at a database copy when checking an upgrade.
+
+Both server hosts rename `acp_usage_events.agent_type` to `launcher_id`,
+preserving stored values, and remove the ACP `service_id`
+column and index when the column contains only nulls or empty strings. The
+hosts also remove unused MCP policy columns when they contain only nulls or
+empty strings. Startup logs the names of any populated legacy columns it
+leaves in place. The Admin event API uses the new schema after startup.
+If a SQLite dependency such as a reporting view blocks dropping an empty
+column, the gateway logs the affected column and continues cleaning up the
+other empty columns. Usage collection and queries continue with `launcher_id`.
+
+The launcher rename itself is required for SQLite usage collection and queries.
+If the gateway logs `migrate ACP launcher column` because a dependent reporting
+view uses the old column name, revise the affected views while the gateway is
+stopped. For example, an inner view can expose `agent_type AS agent_type`
+explicitly when an outer view relies on that name. SQLite can then rename the
+source column to `launcher_id` while keeping the view's output name. Start the
+gateway again to retry the rename.
+
+In unified interaction queries, `service_id` now filters MCP connectors.
+Use `agent_id` for ACP interaction history with confirmed Agent attribution.
+
+To roll back, stop the new binaries and restore the pre-upgrade SQLite backup
+with the previous binaries and configuration. Restore the backup in a clean
+location so SQLite creates fresh `-wal` and `-shm` files when needed.
+
+If you want to archive or backfill historical ACP service IDs, run the offline
+tool before the first startup while all services are stopped. Startup also
+applies your configured usage retention period, which can remove historical
+events. To prepare mappings, query the backup for the historical event IDs.
+
+```sql
+SELECT event_id, service_id, started_at
+FROM acp_usage_events
+WHERE service_id <> '';
+```
+
+Create a JSON object mapping event IDs to Agent IDs for events whose owner you
+can confirm. Supply an unused backup path when running the command.
+
+```sh
+scripts/repair-architecture-config --db /absolute/path/configstore.db \
+  --prepare-acp-usage --backup /absolute/path/configstore.before-acp-usage.db \
+  --acp-usage-agent-map /absolute/path/event-agents.json
+```
+
+The tool archives the complete original database, applies confirmed bindings,
+and reads them back before committing. It preserves existing Agent IDs and
+leaves unresolved events as recorded. A conflict or failed verification rolls
+back changes to the source database. The archive retains the original service
+IDs by event ID. Omit `--acp-usage-agent-map` to archive without backfilling
+Agent IDs. At the next startup, the gateway attempts to drop the cleared
+column. Older configuration formats still follow the relevant sections below.
 
 ## Upgrading from v0.8.0-preview.1 to a build with ACP launchers
 

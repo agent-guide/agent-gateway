@@ -30,6 +30,143 @@ func TestUsageFinalizedHasNoSQLDefault(t *testing.T) {
 	}
 }
 
+func TestMigrateLegacyUsageColumnsPreservesPopulatedFields(t *testing.T) {
+	backend, err := configsqlite.Open(t.Context(), configsqlite.Config{SQLitePath: t.TempDir() + "/usage.db"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	db := backend.Database()
+	if err := MigrateUsageTables(db); err != nil {
+		t.Fatal(err)
+	}
+	statements := []string{
+		`ALTER TABLE acp_usage_events RENAME COLUMN launcher_id TO agent_type`,
+		`ALTER TABLE acp_usage_events ADD COLUMN service_id TEXT`,
+		`CREATE INDEX idx_acp_events_service ON acp_usage_events (service_id, started_at)`,
+		`INSERT INTO acp_usage_events (event_id, span_id, started_at, finished_at, agent_type, service_id)
+			VALUES ('old-acp', 'span', 1, 2, 'opencode', '')`,
+		`ALTER TABLE mcp_usage_events ADD COLUMN presented_tool_name TEXT`,
+		`ALTER TABLE mcp_usage_events ADD COLUMN executed_tool_name TEXT`,
+		`ALTER TABLE mcp_usage_events ADD COLUMN execution_mode TEXT`,
+		`ALTER TABLE mcp_usage_events ADD COLUMN policy_action TEXT`,
+		`INSERT INTO mcp_usage_events (event_id, span_id, started_at, finished_at, service_id, presented_tool_name, execution_mode)
+			VALUES ('old-mcp', 'span', 1, 2, 'docs', 'published', '')`,
+	}
+	for _, statement := range statements {
+		if err := db.Exec(statement).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := MigrateUsageTables(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var remaining []string
+	if err := db.Raw(`SELECT name FROM pragma_table_info('mcp_usage_events')
+		WHERE name IN ('presented_tool_name', 'executed_tool_name', 'execution_mode', 'policy_action')`).Scan(&remaining).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(remaining, []string{"presented_tool_name"}) {
+		t.Fatalf("remaining MCP columns = %v", remaining)
+	}
+	var presented string
+	if err := db.Raw(`SELECT presented_tool_name FROM mcp_usage_events WHERE event_id = 'old-mcp'`).Row().Scan(&presented); err != nil || presented != "published" {
+		t.Fatalf("populated value = %q, err = %v", presented, err)
+	}
+	var acpLegacyObjects int
+	if err := db.Raw(`SELECT (SELECT count(*) FROM pragma_table_info('acp_usage_events') WHERE name IN ('agent_type', 'service_id')) +
+		(SELECT count(*) FROM sqlite_master WHERE name = 'idx_acp_events_service')`).Row().Scan(&acpLegacyObjects); err != nil || acpLegacyObjects != 0 {
+		t.Fatalf("legacy ACP columns or index count = %d, err = %v", acpLegacyObjects, err)
+	}
+	query := NewUsageQueries(db)
+	acp, err := query.ListEvents("acp", usage.EventListOptions{Filters: map[string]string{"launcher_id": "opencode"}})
+	if err != nil || len(acp.Items) != 1 || acp.Items[0]["event_id"] != "old-acp" {
+		t.Fatalf("ACP events = %#v, err = %v", acp.Items, err)
+	}
+	mcp, err := query.ListEvents("mcp", usage.EventListOptions{})
+	if err != nil || len(mcp.Items) != 1 || mcp.Items[0]["service_id"] != "docs" {
+		t.Fatalf("MCP events = %#v, err = %v", mcp.Items, err)
+	}
+	if _, legacy := mcp.Items[0]["presented_tool_name"]; legacy {
+		t.Fatal("MCP event response exposes a retained legacy column")
+	}
+}
+
+func TestUsageMigrationKeepsMetricsAvailableWhenLegacyCleanupIsBlocked(t *testing.T) {
+	backend, err := configsqlite.Open(t.Context(), configsqlite.Config{SQLitePath: t.TempDir() + "/usage.db"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	db := backend.Database()
+	if err := MigrateUsageTables(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []string{
+		`ALTER TABLE acp_usage_events RENAME COLUMN launcher_id TO agent_type`,
+		`ALTER TABLE acp_usage_events ADD COLUMN service_id TEXT`,
+		`CREATE INDEX idx_acp_events_service ON acp_usage_events (service_id, started_at)`,
+		`CREATE VIEW acp_service_report AS SELECT service_id, agent_type FROM acp_usage_events`,
+		`ALTER TABLE mcp_usage_events ADD COLUMN presented_tool_name TEXT`,
+		`ALTER TABLE mcp_usage_events ADD COLUMN executed_tool_name TEXT`,
+		`CREATE VIEW mcp_tool_report AS SELECT presented_tool_name FROM mcp_usage_events`,
+		`INSERT INTO acp_usage_events (event_id, span_id, started_at, finished_at, agent_type) VALUES ('old-acp', 'span', 1, 2, 'codex')`,
+	} {
+		if err := db.Exec(statement).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := MigrateUsageTables(db); err != nil {
+		t.Fatal(err)
+	}
+	var viewRows, indexes int
+	if err := db.Raw(`SELECT COUNT(*) FROM acp_service_report WHERE service_id IS NULL AND launcher_id = 'codex'`).Row().Scan(&viewRows); err != nil || viewRows != 1 {
+		t.Fatalf("legacy report rows = %d, error = %v", viewRows, err)
+	}
+	if err := db.Raw(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_acp_events_service'`).Row().Scan(&indexes); err != nil || indexes != 1 {
+		t.Fatalf("legacy index count = %d, error = %v", indexes, err)
+	}
+	mcpColumns, err := tableColumns(db, "mcp_usage_events")
+	if err != nil || !slices.Contains(mcpColumns, "presented_tool_name") || slices.Contains(mcpColumns, "executed_tool_name") {
+		t.Fatalf("MCP columns after cleanup = %v, error = %v", mcpColumns, err)
+	}
+	now := time.Now().UTC()
+	if err := InsertACPUsageEvent(db, usage.ACPUsageEvent{
+		InteractionEvent: usage.InteractionEvent{EventID: "new-acp", SpanID: "new-span", StartedAt: now, FinishedAt: now},
+		LauncherID:       "codex",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	q := NewUsageQueries(db)
+	options := usage.EventListOptions{Filters: map[string]string{"launcher_id": "codex"}}
+	events, err := q.ListEvents("acp", options)
+	if err != nil || len(events.Items) != 2 {
+		t.Fatalf("ACP events = %#v, error = %v", events.Items, err)
+	}
+
+	for _, statement := range []string{
+		`DROP VIEW acp_service_report`,
+		`DROP INDEX idx_acp_events_service`,
+		`CREATE INDEX idx_acp_events_service ON mcp_usage_events (started_at)`,
+	} {
+		if err := db.Exec(statement).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := MigrateUsageTables(db); err != nil {
+		t.Fatal(err)
+	}
+	columns, err := tableColumns(db, "acp_usage_events")
+	if err != nil || slices.Contains(columns, "service_id") {
+		t.Fatalf("ACP columns after retry = %v, error = %v", columns, err)
+	}
+	if err := db.Raw(`SELECT COUNT(*) FROM pragma_index_list('mcp_usage_events') WHERE name = 'idx_acp_events_service'`).Row().Scan(&indexes); err != nil || indexes != 1 {
+		t.Fatalf("unrelated MCP index count = %d, error = %v", indexes, err)
+	}
+}
+
 func TestUsageWriterColumnsMatchSchema(t *testing.T) {
 	backend, err := configsqlite.Open(t.Context(), configsqlite.Config{SQLitePath: t.TempDir() + "/usage.db"}, nil)
 	if err != nil {
@@ -533,18 +670,16 @@ func TestInteractionAggregatesSupportUnifiedFilters(t *testing.T) {
 		t.Fatalf("MigrateUsageTables() error = %v", err)
 	}
 	now := time.Now().UTC()
-	// Two ACP sessions on the same service plus an LLM event that carries neither
-	// a service_id nor a session_id. The new filters must narrow to just the
-	// matching ACP rows.
+	// Service filters select MCP rows. Session and run filters select ACP rows.
 	if err := InsertACPUsageEvent(db, usage.ACPUsageEvent{
 		InteractionEvent: usage.InteractionEvent{EventID: "acp-a", SpanID: "s1", StartedAt: now, FinishedAt: now, RouteID: "acp-route", RouteKind: "acp", Success: true, StatusCode: 200, RunID: "run-1"},
-		ServiceID:        "codex-main", LauncherID: "codex", Operation: "turn", SessionID: "sess-1",
+		LauncherID:       "codex", Operation: "turn", SessionID: "sess-1",
 	}); err != nil {
 		t.Fatalf("insert acp-a: %v", err)
 	}
 	if err := InsertACPUsageEvent(db, usage.ACPUsageEvent{
 		InteractionEvent: usage.InteractionEvent{EventID: "acp-b", SpanID: "s2", StartedAt: now, FinishedAt: now, RouteID: "acp-route", RouteKind: "acp", Success: true, StatusCode: 200, RunID: "run-2"},
-		ServiceID:        "codex-main", LauncherID: "codex", Operation: "turn", SessionID: "sess-2",
+		LauncherID:       "codex", Operation: "turn", SessionID: "sess-2",
 	}); err != nil {
 		t.Fatalf("insert acp-b: %v", err)
 	}
@@ -554,19 +689,24 @@ func TestInteractionAggregatesSupportUnifiedFilters(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("insert llm-1: %v", err)
 	}
+	if err := InsertMCPUsageEvent(db, usage.MCPUsageEvent{
+		InteractionEvent: usage.InteractionEvent{EventID: "mcp-1", SpanID: "s4", StartedAt: now, FinishedAt: now, RouteKind: "mcp"},
+		ServiceID:        "docs",
+	}); err != nil {
+		t.Fatalf("insert mcp-1: %v", err)
+	}
 
 	q := NewUsageQueries(db)
 
-	// service_id narrows to both ACP rows (the LLM row projects NULL service_id).
-	byService, err := q.InteractionsSummary(usage.BreakdownOptions{GroupBy: "route_kind", Limit: 10, Filters: map[string]string{"service_id": "codex-main"}})
+	byService, err := q.InteractionsSummary(usage.BreakdownOptions{GroupBy: "route_kind", Limit: 10, Filters: map[string]string{"service_id": "docs"}})
 	if err != nil {
 		t.Fatalf("InteractionsSummary(service_id) error = %v", err)
 	}
-	if len(byService.Items) != 1 || byService.Items[0]["group_value"] != "acp" {
-		t.Fatalf("service_id summary = %#v, want only acp group", byService.Items)
+	if len(byService.Items) != 1 || byService.Items[0]["group_value"] != "mcp" {
+		t.Fatalf("service_id summary = %#v, want only mcp group", byService.Items)
 	}
-	if rc := byService.Items[0]["request_count"]; rc != int64(2) {
-		t.Fatalf("service_id summary request_count = %v, want 2", rc)
+	if rc := byService.Items[0]["request_count"]; rc != int64(1) {
+		t.Fatalf("service_id summary request_count = %v, want 1", rc)
 	}
 
 	// session_id narrows to a single ACP session.
@@ -584,11 +724,12 @@ func TestInteractionAggregatesSupportUnifiedFilters(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		filters map[string]string
+		kind    string
 		want    int64
 	}{
-		{name: "service", filters: map[string]string{"service_id": "codex-main"}, want: 2},
-		{name: "session", filters: map[string]string{"session_id": "sess-1"}, want: 1},
-		{name: "run", filters: map[string]string{"run_id": "run-1"}, want: 1},
+		{name: "service", filters: map[string]string{"service_id": "docs"}, kind: "mcp", want: 1},
+		{name: "session", filters: map[string]string{"session_id": "sess-1"}, kind: "acp", want: 1},
+		{name: "run", filters: map[string]string{"run_id": "run-1"}, kind: "acp", want: 1},
 	} {
 		t.Run("timeseries_"+tc.name, func(t *testing.T) {
 			series, err := q.InteractionsTimeseries(usage.TimeseriesOptions{
@@ -597,8 +738,8 @@ func TestInteractionAggregatesSupportUnifiedFilters(t *testing.T) {
 			if err != nil {
 				t.Fatalf("InteractionsTimeseries() error = %v", err)
 			}
-			if len(series.Items) != 1 || series.Items[0]["group_value"] != "acp" {
-				t.Fatalf("InteractionsTimeseries() items = %#v, want only acp", series.Items)
+			if len(series.Items) != 1 || series.Items[0]["group_value"] != tc.kind {
+				t.Fatalf("InteractionsTimeseries() items = %#v, want only %s", series.Items, tc.kind)
 			}
 			if got := series.Items[0]["request_count"]; got != tc.want {
 				t.Fatalf("InteractionsTimeseries() request_count = %v, want %d", got, tc.want)
@@ -621,9 +762,18 @@ func TestAgentAttributionDoesNotUseHistoricalACPServiceID(t *testing.T) {
 	// active Agent identity after the unified route cutover.
 	if err := InsertACPUsageEvent(db, usage.ACPUsageEvent{
 		InteractionEvent: usage.InteractionEvent{EventID: "acp-svc-only", SpanID: "s1", StartedAt: now, FinishedAt: now, RouteID: "unlisted-route", RouteKind: "acp", Success: true, StatusCode: 200},
-		ServiceID:        "codex-main", LauncherID: "codex", Operation: "turn", SessionID: "sess-1",
+		LauncherID:       "codex", Operation: "turn", SessionID: "sess-1",
 	}); err != nil {
 		t.Fatalf("insert acp: %v", err)
+	}
+	if err := db.Exec(`ALTER TABLE acp_usage_events ADD COLUMN service_id TEXT`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`UPDATE acp_usage_events SET service_id = 'codex-main' WHERE event_id = 'acp-svc-only'`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateUsageTables(db); err != nil {
+		t.Fatal(err)
 	}
 	// Untagged MCP event whose service_id COLLIDES with the agent's ACP service id
 	// (acp_services and connectors are separate stores with no global id
@@ -821,7 +971,7 @@ func TestUsageWriterQuerySummaryAndEvents(t *testing.T) {
 	}
 	if err := InsertACPUsageEvent(db, usage.ACPUsageEvent{
 		InteractionEvent: usage.InteractionEvent{EventID: "ev-3", SpanID: "span-3", StartedAt: now, FinishedAt: now, RouteID: "acp-route", RouteKind: "acp", RouteProtocol: "acp", Success: true, StatusCode: 200},
-		ServiceID:        "acp-svc", LauncherID: "codex", Operation: "turn",
+		LauncherID:       "codex", Operation: "turn",
 	}); err != nil {
 		t.Fatalf("InsertACPUsageEvent() error = %v", err)
 	}

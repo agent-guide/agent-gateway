@@ -75,10 +75,6 @@ type MCPUsageEvent struct {
 	ServiceID          string
 	Method             string
 	ToolName           string
-	PresentedToolName  string
-	ExecutedToolName   string
-	ExecutionMode      string
-	PolicyAction       string
 	ResourceURI        string
 	PromptName         string
 	CompletionRefType  string
@@ -91,7 +87,6 @@ type MCPUsageEvent struct {
 
 type ACPUsageEvent struct {
 	InteractionEvent
-	ServiceID           string
 	LauncherID          string
 	Operation           string
 	ThreadID            string
@@ -166,10 +161,6 @@ type MCPExtension struct {
 	ServiceID          string
 	Method             string
 	ToolName           string
-	PresentedToolName  string
-	ExecutedToolName   string
-	ExecutionMode      string
-	PolicyAction       string
 	ResourceURI        string
 	PromptName         string
 	CompletionRefType  string
@@ -181,7 +172,6 @@ type MCPExtension struct {
 }
 
 type ACPExtension struct {
-	ServiceID           string
 	LauncherID          string
 	Operation           string
 	ThreadID            string

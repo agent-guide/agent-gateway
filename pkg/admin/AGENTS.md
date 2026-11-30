@@ -19,7 +19,8 @@ must not turn different protocol contracts into untyped maps or arbitrary SQL
 filters. The metrics summary's query error remains 500; detail query errors remain
 400. Memory endpoints remain reserved 501 stubs in memory.go.
 ACP metrics use `launcher_id` for the launcher filter, grouping dimension,
-and event response field.
+and event response field. Both global and per-Agent interaction listings
+accept `permission_request_id` as a filter.
 
 Preserve the shared full-body limit, compression rejection, authentication mount,
 CORS, logging and JSON recovery boundaries. Pending mutation errors are projected

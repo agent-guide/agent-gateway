@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/agent-guide/agent-gateway/internal/strictjson"
 )
@@ -28,16 +27,8 @@ func ConvertConnectors(ctx context.Context, db *sql.DB, backup string, static []
 	if err := checkConnectorLayout(ctx, db, true); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(backup, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
+	if err := BackupSQLite(ctx, db, backup); err != nil {
 		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	if _, err = db.ExecContext(ctx, `VACUUM INTO ?`, backup); err != nil {
-		_ = os.Remove(backup)
-		return fmt.Errorf("backup failed: %w", err)
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

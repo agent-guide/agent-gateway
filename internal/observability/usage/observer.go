@@ -333,10 +333,6 @@ func mcpEvent(base InteractionEvent, ext MCPExtension) MCPUsageEvent {
 	ev.ServiceID = ext.ServiceID
 	ev.Method = ext.Method
 	ev.ToolName = ext.ToolName
-	ev.PresentedToolName = ext.PresentedToolName
-	ev.ExecutedToolName = ext.ExecutedToolName
-	ev.ExecutionMode = ext.ExecutionMode
-	ev.PolicyAction = ext.PolicyAction
 	ev.ResourceURI = ext.ResourceURI
 	ev.PromptName = ext.PromptName
 	ev.CompletionRefType = ext.CompletionRefType
@@ -377,7 +373,6 @@ func builtinEvent(base InteractionEvent, ext BuiltinExtension) BuiltinUsageEvent
 
 func acpEvent(base InteractionEvent, ext ACPExtension) ACPUsageEvent {
 	ev := ACPUsageEvent{InteractionEvent: base}
-	ev.ServiceID = ext.ServiceID
 	ev.LauncherID = ext.LauncherID
 	ev.Operation = ext.Operation
 	ev.ThreadID = ext.ThreadID

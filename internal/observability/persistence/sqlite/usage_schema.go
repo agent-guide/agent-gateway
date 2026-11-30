@@ -7,9 +7,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// acpLauncherIDColumn stores the launcher ID in the existing SQLite schema.
-const acpLauncherIDColumn = "agent_type"
-
 // llmUsageEventsDDL is parameterized by table name so the live table and the
 // rebuild scratch table in dropUsageFinalizedDefault cannot drift apart.
 func llmUsageEventsDDL(table string) string {
@@ -32,11 +29,6 @@ func llmUsageEventsDDL(table string) string {
 
 // MigrateUsageTables creates the typed usage event tables and brings an older
 // database up to the current shape.
-//
-// The mcp_usage_events columns presented_tool_name, executed_tool_name,
-// execution_mode, and policy_action are reserved for a future MCP tool-policy
-// layer. Nothing populates them in v0.4.x, so they are always NULL; do not read
-// them as dimensions.
 func MigrateUsageTables(db *gorm.DB) error {
 	if db == nil {
 		return nil
@@ -48,8 +40,7 @@ func MigrateUsageTables(db *gorm.DB) error {
 			agent_depth INTEGER NOT NULL DEFAULT 0, started_at INTEGER NOT NULL, finished_at INTEGER NOT NULL,
 			route_id TEXT, route_kind TEXT NOT NULL DEFAULT 'mcp', route_protocol TEXT, virtual_key_id TEXT,
 			success INTEGER NOT NULL DEFAULT 0, status_code INTEGER, error_type TEXT, latency_ms INTEGER,
-			request_id TEXT, service_id TEXT, method TEXT, tool_name TEXT, presented_tool_name TEXT,
-			executed_tool_name TEXT, execution_mode TEXT, policy_action TEXT, resource_uri TEXT, prompt_name TEXT,
+			request_id TEXT, service_id TEXT, method TEXT, tool_name TEXT, resource_uri TEXT, prompt_name TEXT,
 			completion_ref_type TEXT, completion_argument TEXT, arg_count INTEGER, result_status TEXT,
 			cancelled INTEGER NOT NULL DEFAULT 0, tool_args_json TEXT,
 			agent_id TEXT, run_id TEXT, runtime_type TEXT
@@ -59,7 +50,7 @@ func MigrateUsageTables(db *gorm.DB) error {
 			agent_depth INTEGER NOT NULL DEFAULT 0, started_at INTEGER NOT NULL, finished_at INTEGER NOT NULL,
 			route_id TEXT, route_kind TEXT NOT NULL DEFAULT 'agent', route_protocol TEXT, virtual_key_id TEXT,
 			success INTEGER NOT NULL DEFAULT 0, status_code INTEGER, error_type TEXT, latency_ms INTEGER,
-			service_id TEXT, agent_type TEXT, operation TEXT, thread_id TEXT, session_id TEXT,
+			launcher_id TEXT, operation TEXT, thread_id TEXT, session_id TEXT,
 			permission_request_id TEXT, fresh_session INTEGER, event_counts_json TEXT, usage_json TEXT,
 			result_status TEXT, agent_id TEXT, run_id TEXT, runtime_type TEXT
 		)`,
@@ -131,6 +122,9 @@ func MigrateUsageTables(db *gorm.DB) error {
 	if err := dropUsageFinalizedDefault(db); err != nil {
 		return err
 	}
+	if err := migrateLegacyUsageColumns(db); err != nil {
+		return err
+	}
 	// Indexes are created last: dropUsageFinalizedDefault drops the old table and
 	// takes its indexes with it, so these statements also recreate them.
 	indexes := []string{
@@ -152,7 +146,6 @@ func MigrateUsageTables(db *gorm.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_mcp_events_runtime ON mcp_usage_events (runtime_type, started_at) WHERE runtime_type IS NOT NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_acp_events_started ON acp_usage_events (started_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_acp_events_route ON acp_usage_events (route_id, started_at)`,
-		`CREATE INDEX IF NOT EXISTS idx_acp_events_service ON acp_usage_events (service_id, started_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_acp_events_trace ON acp_usage_events (trace_id, started_at) WHERE trace_id IS NOT NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_acp_events_thread ON acp_usage_events (thread_id, started_at) WHERE thread_id IS NOT NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_acp_events_agent ON acp_usage_events (agent_id, started_at) WHERE agent_id IS NOT NULL`,

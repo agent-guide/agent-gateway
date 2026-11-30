@@ -27,8 +27,7 @@ var llmUsageInsertColumns = []string{
 var mcpUsageInsertColumns = []string{
 	"event_id", "trace_id", "span_id", "parent_span_id", "agent_depth", "started_at", "finished_at",
 	"route_id", "route_kind", "route_protocol", "virtual_key_id", "success", "status_code", "error_type", "latency_ms",
-	"request_id", "service_id", "method", "tool_name", "presented_tool_name", "executed_tool_name",
-	"execution_mode", "policy_action", "resource_uri", "prompt_name", "completion_ref_type", "completion_argument",
+	"request_id", "service_id", "method", "tool_name", "resource_uri", "prompt_name", "completion_ref_type", "completion_argument",
 	"arg_count", "result_status", "cancelled", "tool_args_json", "agent_id", "run_id", "runtime_type", "connector_type", "http_execution",
 }
 
@@ -43,7 +42,7 @@ var builtinUsageInsertColumns = []string{
 var acpUsageInsertColumns = []string{
 	"event_id", "trace_id", "span_id", "parent_span_id", "agent_depth", "started_at", "finished_at",
 	"route_id", "route_kind", "route_protocol", "virtual_key_id", "success", "status_code", "error_type", "latency_ms",
-	"service_id", acpLauncherIDColumn, "operation", "thread_id", "session_id", "permission_request_id", "fresh_session",
+	"launcher_id", "operation", "thread_id", "session_id", "permission_request_id", "fresh_session",
 	"event_counts_json", "usage_json", "result_status", "agent_id", "run_id", "runtime_type",
 }
 
@@ -85,8 +84,7 @@ func InsertMCPUsageEvent(db *gorm.DB, ev usage.MCPUsageEvent) error {
 	return db.Exec(usageInsertSQL("mcp_usage_events", mcpUsageInsertColumns),
 		ev.EventID, ev.TraceID, ev.SpanID, ev.ParentSpanID, ev.AgentDepth, unixMillis(ev.StartedAt), unixMillis(ev.FinishedAt),
 		ev.RouteID, ev.RouteKind, ev.RouteProtocol, ev.VirtualKeyID, boolInt(ev.Success), ev.StatusCode, ev.ErrorType, ev.LatencyMS,
-		ev.RequestID, ev.ServiceID, ev.Method, ev.ToolName, ev.PresentedToolName, ev.ExecutedToolName,
-		ev.ExecutionMode, ev.PolicyAction, ev.ResourceURI, ev.PromptName, ev.CompletionRefType, ev.CompletionArgument,
+		ev.RequestID, ev.ServiceID, ev.Method, ev.ToolName, ev.ResourceURI, ev.PromptName, ev.CompletionRefType, ev.CompletionArgument,
 		ev.ArgCount, ev.ResultStatus, boolInt(ev.Cancelled), truncatePayload(ev.ToolArgsJSON), nullString(ev.AgentID), nullString(ev.RunID), nullString(ev.RuntimeType), nullString(ev.ConnectorType), summary,
 	).Error
 }
@@ -100,7 +98,7 @@ func InsertACPUsageEvent(db *gorm.DB, ev usage.ACPUsageEvent) error {
 	return db.Exec(usageInsertSQL("acp_usage_events", acpUsageInsertColumns),
 		ev.EventID, ev.TraceID, ev.SpanID, ev.ParentSpanID, ev.AgentDepth, unixMillis(ev.StartedAt), unixMillis(ev.FinishedAt),
 		ev.RouteID, ev.RouteKind, ev.RouteProtocol, ev.VirtualKeyID, boolInt(ev.Success), ev.StatusCode, ev.ErrorType, ev.LatencyMS,
-		ev.ServiceID, ev.LauncherID, ev.Operation, ev.ThreadID, ev.SessionID, ev.PermissionRequestID, fresh,
+		ev.LauncherID, ev.Operation, ev.ThreadID, ev.SessionID, ev.PermissionRequestID, fresh,
 		string(counts), truncatePayload(ev.UsageJSON), ev.ResultStatus, nullString(ev.AgentID), nullString(ev.RunID), nullString(ev.RuntimeType),
 	).Error
 }

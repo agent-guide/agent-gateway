@@ -36,6 +36,13 @@
   them in a stopped-service repair with an unused `--backup` path. The
   `--service-stopped` flag has been removed.
 
+- The SQLite usage schema stores ACP launcher IDs in `launcher_id`.
+  Both hosts attempt to remove empty legacy ACP service and MCP tool policy
+  columns on startup. Usage collection stays active if a SQLite dependency
+  blocks cleanup. The offline recovery tool can archive historical ACP service
+  IDs and backfill verified Agent IDs. Global and per-Agent interaction listings
+  now honor the `permission_request_id` filter. See the [upgrade guide](../guides/upgrade.md#upgrading-the-sqlite-usage-schema).
+
 - MCP upstream Streamable HTTP, stdio, and legacy SSE use the official Go SDK.
   Go integrations must adopt `github.com/modelcontextprotocol/go-sdk/mcp`
   protocol types in place of `pkg/mcp` types. Ingress tracking moved to
