@@ -159,14 +159,14 @@ var ProviderModelSchema = configstore.StoreSchema{
 
 var ConnectorSchema = configstore.StoreSchema{
 	Name:              StoreConnectors,
-	Kind:              "mcp service",
+	Kind:              "connector",
 	Table:             "connectors",
 	PrimaryKeyColumns: []string{"id"},
 	TagColumn:         "tag",
 	DataColumn:        "config",
 	Timestamped:       true,
 	Codec: typedJSONCodec{
-		kind:     "mcp service",
+		kind:     "connector",
 		decode:   connectorpkg.DecodeStoredConnectorConfig,
 		validate: validateConnectorObject,
 	},
@@ -328,11 +328,11 @@ func validateConnectorObject(obj any) error {
 		return value.Validate()
 	case *connectorpkg.ConnectorConfig:
 		if value == nil {
-			return fmt.Errorf("mcp service object is nil")
+			return fmt.Errorf("connector object is nil")
 		}
 		return value.Validate()
 	default:
-		return fmt.Errorf("mcp service object has unexpected type %T", obj)
+		return fmt.Errorf("connector object has unexpected type %T", obj)
 	}
 }
 
