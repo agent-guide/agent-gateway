@@ -136,7 +136,7 @@ func TestCodexCustomChatStream(t *testing.T) {
 }
 
 func TestCustomChatRejectsInvalidOutputWithoutRetry(t *testing.T) {
-	for _, args := range []string{`{`, `{}`, `{"input":null}`, `{"input":3}`, `{"input":"ok","extra":true}`} {
+	for _, args := range []string{`{`, `{}`, `{"input":null}`, `{"input":3}`, `{"input":"ok","extra":true}`, `{"input":"first","input":"second"}`} {
 		p := &namespaceProvider{chat: func(r *ChatRequest) (*ChatResponse, error) {
 			return &ChatResponse{Message: &schema.Message{ToolCalls: []schema.ToolCall{{Function: schema.FunctionCall{Name: einomodel.GetCommonOptions(nil, r.Options...).Tools[0].Name, Arguments: args}}}}}, nil
 		}}
@@ -144,6 +144,30 @@ func TestCustomChatRejectsInvalidOutputWithoutRetry(t *testing.T) {
 		var restoration *ResponsesRestorationError
 		if !errors.As(err, &restoration) {
 			t.Fatalf("arguments=%s error=%v", args, err)
+		}
+	}
+}
+
+func TestCustomHistoryNamespaceAndAlias(t *testing.T) {
+	for _, history := range []string{
+		`{"type":"custom_tool_call","name":"edit","call_id":"old","input":"text","namespace":null}`,
+		`{"type":"custom_tool_call","name":"edit","call_id":"old","input":"text","namespace":""}`,
+	} {
+		var item map[string]any
+		if err := json.Unmarshal([]byte(history), &item); err != nil {
+			t.Fatal(err)
+		}
+		req := &ResponsesRequest{Input: []any{item, map[string]any{"type": "custom_tool_call_output", "call_id": "old", "output": "ok"}}}
+		chat, err := ResponsesToChatRequest(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if call := chat.Messages[0].ToolCalls[0]; call.Function.Name != customToolAlias("edit") || call.ID != "old" {
+			t.Fatalf("custom history call = %+v", call)
+		}
+		req.Tools = []ResponsesToolDefinition{{Type: "function", Name: " " + customToolAlias("edit") + " "}}
+		if _, err := ResponsesToChatRequest(req); err == nil || !strings.Contains(err.Error(), "ambiguous custom tool") {
+			t.Fatalf("expected alias collision, got %v", err)
 		}
 	}
 }

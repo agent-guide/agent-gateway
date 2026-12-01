@@ -880,14 +880,20 @@ func imageURLFromInputPart(part map[string]any) (string, string, error) {
 	}
 }
 
+func (t ResponsesToolDefinition) chatFunctionName() string {
+	if t.Function != nil {
+		return strings.TrimSpace(t.Function.Name)
+	}
+	return strings.TrimSpace(t.Name)
+}
+
 func responsesToolDefsToToolInfos(defs []ResponsesToolDefinition) []*schema.ToolInfo {
 	tools := make([]*schema.ToolInfo, 0, len(defs))
 	for _, td := range defs {
-		name := strings.TrimSpace(td.Name)
+		name := td.chatFunctionName()
 		desc := td.Description
 		params := td.Parameters
 		if td.Function != nil {
-			name = strings.TrimSpace(td.Function.Name)
 			desc = td.Function.Description
 			params = td.Function.Parameters
 		}
