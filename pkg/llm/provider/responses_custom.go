@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/agent-guide/agent-gateway/internal/strictjson"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -61,6 +62,12 @@ func lowerResponsesCustomTools(req *ResponsesRequest, options map[string]any) (*
 	out := *req
 	out.Tools = append([]ResponsesToolDefinition(nil), req.Tools...)
 	custom := responsesCustomTools{}
+	functions := make(map[string]bool, len(req.Tools))
+	for _, tool := range req.Tools {
+		if tool.Type == "function" || tool.Type == "" {
+			functions[tool.chatFunctionName()] = true
+		}
+	}
 	for i, tool := range out.Tools {
 		if tool.Type != "custom" {
 			continue
@@ -72,14 +79,8 @@ func lowerResponsesCustomTools(req *ResponsesRequest, options map[string]any) (*
 		if _, exists := custom[alias]; exists {
 			return nil, nil, namespaceError("duplicate custom tool " + tool.Name)
 		}
-		for _, other := range req.Tools {
-			name := other.Name
-			if other.Function != nil {
-				name = other.Function.Name
-			}
-			if other.Type != "custom" && (name == alias || name == tool.Name) {
-				return nil, nil, namespaceError("ambiguous custom tool " + tool.Name)
-			}
+		if functions[alias] || functions[tool.Name] {
+			return nil, nil, namespaceError("ambiguous custom tool " + tool.Name)
 		}
 		raw, err := json.Marshal(tool)
 		if err != nil {
@@ -132,6 +133,23 @@ func lowerResponsesCustomTools(req *ResponsesRequest, options map[string]any) (*
 			Parameters: json.RawMessage(`{"type":"object","properties":{"input":{"type":"string"}},"required":["input"],"additionalProperties":false}`)}
 	}
 	if items != nil {
+		// Unscoped historical functions keep the same identity as callable
+		// functions. Reserve their names before lowering any historical custom call.
+		for _, value := range items {
+			item, ok := value.(map[string]any)
+			if !ok || item["type"] != "function_call" {
+				continue
+			}
+			if namespace, _ := item["namespace"].(string); namespace != "" {
+				continue
+			}
+			name, _ := item["name"].(string)
+			name = strings.TrimSpace(name)
+			if customName, exists := custom[name]; exists {
+				return nil, nil, namespaceError("ambiguous custom tool " + customName)
+			}
+			functions[name] = true
+		}
 		outItems := make([]any, len(items))
 		for i, value := range items {
 			outItems[i] = value
@@ -153,12 +171,16 @@ func lowerResponsesCustomTools(req *ResponsesRequest, options map[string]any) (*
 					return nil, nil, namespaceError("invalid custom tool history")
 				}
 				alias := customToolAlias(name)
+				if functions[alias] {
+					return nil, nil, namespaceError("ambiguous custom tool " + name)
+				}
 				if _, declared := custom[alias]; !declared {
 					custom[alias] = "" // Historical calls do not declare callable tools.
 				}
 				arguments, _ := json.Marshal(map[string]string{"input": input})
-				copy["type"], copy["name"], copy["arguments"] = "function_call", customToolAlias(name), string(arguments)
+				copy["type"], copy["name"], copy["arguments"] = "function_call", alias, string(arguments)
 				delete(copy, "input")
+				delete(copy, "namespace")
 			} else {
 				copy["type"] = "function_call_output"
 			}
@@ -198,10 +220,7 @@ func (c responsesCustomTools) prepareChatStream(stream *schema.StreamReader[*sch
 		pendingBytes := 0
 		ordinary := map[string]bool{}
 		for _, tool := range req.Tools {
-			name := tool.Name
-			if tool.Function != nil {
-				name = tool.Function.Name
-			}
+			name := tool.chatFunctionName()
 			if _, custom := c[name]; !custom {
 				ordinary[name] = true
 			}
@@ -324,12 +343,14 @@ func (c responsesCustomTools) restoreItem(item *ResponsesResponseOutput, complet
 	}
 	input := ""
 	if complete {
-		var args map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(item.Arguments), &args); err != nil || len(args) != 1 {
+		value, err := strictjson.Parse([]byte(item.Arguments), len(item.Arguments), 2)
+		args, _ := value.(map[string]any)
+		if err != nil || len(args) != 1 {
 			return &ResponsesRestorationError{Err: fmt.Errorf("custom tool %q: expected an input string argument", name)}
 		}
-		raw, ok := args["input"]
-		if !ok || string(raw) == "null" || json.Unmarshal(raw, &input) != nil {
+		var ok bool
+		input, ok = args["input"].(string)
+		if !ok {
 			return &ResponsesRestorationError{Err: fmt.Errorf("custom tool %q: invalid input string", name)}
 		}
 	}
