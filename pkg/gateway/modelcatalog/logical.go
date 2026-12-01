@@ -144,17 +144,20 @@ func (s *service) refreshModels(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for key, m := range s.staticProviderModels {
-		for _, v := range models {
-			if key == [2]string{v.ProviderID, v.UpstreamModel} {
-				return fmt.Errorf("static/dynamic ProviderModel conflict %q/%q", key[0], key[1])
-			}
-		}
-		models = append(models, cloneProviderModel(m))
-	}
-	pm := map[[2]string]ProviderModel{}
+	pm := make(map[[2]string]ProviderModel, len(models)+len(s.staticProviderModels))
 	for _, m := range models {
-		pm[[2]string{m.ProviderID, m.UpstreamModel}] = cloneProviderModel(m)
+		key := [2]string{m.ProviderID, m.UpstreamModel}
+		if _, exists := pm[key]; exists {
+			return fmt.Errorf("duplicate stored ProviderModel %q/%q", key[0], key[1])
+		}
+		pm[key] = cloneProviderModel(m)
+	}
+	for key, m := range s.staticProviderModels {
+		if _, exists := pm[key]; exists {
+			return fmt.Errorf("static/dynamic ProviderModel conflict %q/%q", key[0], key[1])
+		}
+		pm[key] = cloneProviderModel(m)
+		models = append(models, cloneProviderModel(m))
 	}
 	lm := map[string]LogicalModel{}
 	for id, m := range s.staticLogicalModels {
@@ -175,11 +178,6 @@ func (s *service) refreshModels(ctx context.Context) error {
 			v.Normalize()
 			if err := v.Validate(); err != nil {
 				return err
-			}
-			for _, c := range v.Candidates {
-				if _, ok := pm[[2]string{c.ProviderID, c.UpstreamModel}]; !ok {
-					return fmt.Errorf("logical model %q references missing provider model %q/%q", v.ID, c.ProviderID, c.UpstreamModel)
-				}
 			}
 			if _, exists := lm[v.ID]; exists {
 				return fmt.Errorf("static/dynamic LogicalModel conflict %q", v.ID)

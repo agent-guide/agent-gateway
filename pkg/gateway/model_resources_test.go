@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/agent-guide/agent-gateway/pkg/configstore"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/agent-guide/agent-gateway/internal/configrepair"
+	"github.com/agent-guide/agent-gateway/pkg/configstore"
 	"github.com/agent-guide/agent-gateway/pkg/configstore/schema"
 	configsqlite "github.com/agent-guide/agent-gateway/pkg/configstore/sqlite"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/llmroute"
@@ -121,6 +124,50 @@ func TestModelReferencesAreRequiredAtWrite(t *testing.T) {
 	if err := g.ModelCatalog().CreateLogicalModel(t.Context(), modelcatalog.LogicalModel{ID: "m", Candidates: []modelcatalog.ModelCandidate{{ProviderID: "missing", UpstreamModel: "m"}}}); !errors.Is(err, ErrDependencyNotConfigured) {
 		t.Fatalf("logical create = %v", err)
 	}
+}
+
+func TestModelGenerationRejectsDuplicateStoredProviderModels(t *testing.T) {
+	g, backend, creator := controlPlaneGateway(t)
+	ctx := t.Context()
+	if err := g.ProviderManager().CreateConfig(ctx, provider.ProviderConfig{Id: "p", ProviderType: "openai"}); err != nil {
+		t.Fatal(err)
+	}
+	catalog := g.ModelCatalog()
+	if err := catalog.CreateProviderModel(ctx, modelcatalog.ProviderModel{ProviderID: "p", UpstreamModel: "m", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	// A damaged record can have a separate storage key and the same decoded
+	// identity. Publishing it would silently change the real model's settings.
+	if err := creator.Database().Exec(`INSERT INTO model_configs (provider_id, upstream_model, data) VALUES (?, ?, ?)`,
+		"p", "zz-damaged", `{"provider_id":"p","upstream_model":"m","enabled":false}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := catalog.RefreshModels(ctx); err == nil || !strings.Contains(err.Error(), "duplicate stored ProviderModel") {
+		t.Fatalf("refresh error = %v", err)
+	}
+	if models, err := catalog.ListProviderModels(ctx, modelcatalog.ProviderModelFilter{}); err != nil || len(models) != 1 || !models[0].Enabled {
+		t.Fatalf("failed refresh changed the published catalog: %+v, %v", models, err)
+	}
+	restarted := NewAgentGateway()
+	if err := restarted.Bootstrap(ctx, BootstrapOptions{ConfigStoreBackend: backend}); err == nil || !strings.Contains(err.Error(), "duplicate stored ProviderModel") {
+		restarted.Close()
+		t.Fatalf("restart error = %v", err)
+	}
+	g.Close()
+	db, err := creator.Database().DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := configrepair.RepairSQLite(ctx, db, filepath.Join(t.TempDir(), "backup.db"), nil, []configrepair.Operation{
+		{Family: "provider_models", ID: `["p","zz-damaged"]`, Action: "delete"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	repaired := NewAgentGateway()
+	if err := repaired.Bootstrap(ctx, BootstrapOptions{ConfigStoreBackend: backend}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(repaired.Close)
 }
 
 // The store spy fails any read after publication, including an implicit discovery

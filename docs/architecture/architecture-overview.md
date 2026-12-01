@@ -472,9 +472,10 @@ expose one Provider's models under their real upstream names (`name` defaults to
 aliases use LogicalModels. ProviderModel owns concrete
 capabilities/enablement/credential scope; independent LogicalModel owns candidate
 references, strategy and fallback. Routes never embed candidate definitions.
-Every target resolves a registered model; Provider-only routes and unexposed upstream names are rejected. All model resolution reads
-snapshots; discovery runs only through management operations. Failed model Refresh
-retains the last validated generation. Referenced model deletion is rejected under
+Every target resolves a registered model. Startup and model Refresh reject
+duplicate ProviderModel identities. Request resolution reads snapshots, and
+discovery runs through management operations. Failed model Refresh retains the
+last validated generation. Referenced model deletion is rejected under
 the shared control-plane coordinator, including disabled references.
 
 Routes do not define a general timeout, retry, quota, or rate-limit policy.
@@ -505,7 +506,8 @@ Provider resolution currently combines:
 - statically provisioned provider instances from the active runtime assembly
 - dynamically decoded provider configs from the config store
 
-This allows the request path to resolve a named target model gpt-4.1 without gpt-4.1 hard-coding the source of truth to either the Caddyfile or the database alone.
+The request path resolves a route-visible model name using the published catalog
+and Provider configurations from both sources.
 
 Provider config `options.compact` selects compatibility shaping. The parser
 recognizes `cc`, `codex`, and `none`; application and validation depend on the
