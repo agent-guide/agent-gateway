@@ -141,8 +141,9 @@ The route model uses `protocol` and `require_virtual_key`. Do not reintroduce th
 This package owns ProviderModel discovery/facts and independent LogicalModel scheduling.
 ProviderModels retain compound `(provider_id, upstream_model)` identities; LogicalModels
 have stable IDs and candidate ProviderModel references. Both publish defensive snapshots;
-request resolution never reads ConfigStore or invokes discovery. Failed Refresh retains
-the last validated generation. Composed mutations share the control-plane coordinator.
+request resolution never reads ConfigStore or invokes discovery. Startup and Refresh
+reject duplicate decoded ProviderModel identities. Failed Refresh retains the last
+validated generation. Composed mutations share the control-plane coordinator.
 Route references block model deletion; logical candidates also block ProviderModel and
 Provider deletion, including disabled definitions. Old inline route definitions must use
 the offline `extract-models` repair; do not add runtime compatibility aliases.
