@@ -314,8 +314,8 @@ It persists:
 - route definitions of all three kinds in one `routes` store
 - virtual keys
 - upstream provider credentials
-- provider model overlays
-- MCP connector definitions
+- ProviderModels and LogicalModels
+- MCP and HTTP API connector definitions
 - Agent definitions (including inline ACP runtime config)
 - custom ACP launcher definitions
 - linked-module extension envelopes
@@ -326,7 +326,14 @@ writes, queries and retention. Assembly borrows the backend's generic Database
 handle, so configuration and usage share one file/connection without ConfigStore
 importing observability. The host closes the connection after usage drains.
 
-The runtime storage API is schema-bound. `ConfigStoreBackend.Register(name, schema)` validates a schema, prepares storage, creates a schema-bound generic `ConfigStore`, and caches it. `ConfigStoreBackend.Get(name)` returns the cached store. Startup registers `providers`, `credentials`, `routes`, `virtual_keys`, `provider_models`, `logical_models`, `connectors`, `agents`, `acp_launchers`, and `extensions`. Generic store interfaces and schema primitives live under `pkg/configstore/`; built-in business schemas live under `pkg/configstore/schema/`. Logical store names need not equal physical tables: provider models use `model_configs`, and credentials retain the historical `cliauth_credentials` table to preserve existing data.
+`ConfigStoreBackend.Register(name, schema)` validates the schema, prepares
+storage and caches the schema-bound `ConfigStore` returned by `Get(name)`.
+Startup registers `providers`, `credentials`, `routes`, `virtual_keys`,
+`provider_models`, `logical_models`, `connectors`, `agents`, `acp_launchers`
+and `extensions`. Generic store interfaces and schema primitives live in
+`pkg/configstore/`. Built-in schemas live in `pkg/configstore/schema/`.
+ProviderModels use the `model_configs` table, and credentials use the
+historical `cliauth_credentials` table.
 
 The config store is important for one reason beyond persistence: it allows some route and provider updates to take effect dynamically without rewriting the entire Caddy config.
 

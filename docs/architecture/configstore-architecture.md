@@ -246,16 +246,16 @@ Store names are centralized in `pkg/configstore/schema/storenames.go`.
 
 ```go
 const (
-	StoreProviders     = "providers"
-	StoreCredentials   = "credentials"
-	StoreRoutes        = "routes"
-	StoreVirtualKeys   = "virtual_keys"
+	StoreProviders      = "providers"
+	StoreCredentials    = "credentials"
+	StoreRoutes         = "routes"
+	StoreVirtualKeys    = "virtual_keys"
 	StoreProviderModels = "provider_models"
- StoreLogicalModels = "logical_models"
-	StoreConnectors   = "connectors"
-	StoreAgents        = "agents"
+	StoreLogicalModels  = "logical_models"
+	StoreConnectors     = "connectors"
+	StoreAgents         = "agents"
 	StoreACPLaunchers   = "acp_launchers"
- StoreExtensions    = "extensions"
+	StoreExtensions     = "extensions"
 )
 ```
 
@@ -358,15 +358,16 @@ store.Get(ctx, providerID, upstreamModel)
 store.Delete(ctx, providerID, upstreamModel)
 ```
 
-### 6.6 MCP connectors
+### 6.6 Connectors
 
 - schema variable: `schema.ConnectorSchema`
 - store name and table: `connectors`
+- kind: `connector`
 - primary key: `id`
-- tag value: `ConnectorConfig.Transport`
+- tag value: `ConnectorConfig.Type` (`mcp` or `http_api`)
 - data column: `config`
 - timestamped: yes
-- decoded type: `*service.ConnectorConfig`
+- decoded type: `*connector.ConnectorConfig`
 
 ### 6.7 Agents
 
