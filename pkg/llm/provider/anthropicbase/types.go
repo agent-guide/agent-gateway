@@ -306,7 +306,9 @@ func (u MessagesUsage) TokenUsage() *schema.TokenUsage {
 }
 
 type ModelsResponse struct {
-	Data []ModelData `json:"data"`
+	Data    []ModelData `json:"data"`
+	HasMore bool        `json:"has_more"`
+	LastID  string      `json:"last_id"`
 }
 
 type ModelData struct {

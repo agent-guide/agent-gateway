@@ -89,7 +89,8 @@ bindings without an explicit capability baseline. Admin can refresh a Provider o
 outside request resolution, which reads in-memory snapshots. A successful
 discovery replaces the Provider snapshot. A failed refresh reports an error and
 retains the last successful model facts. Discovery distinguishes model metadata
-from adapter defaults using `capability_source`.
+from adapter defaults using `capability_source`. Anthropic and Claude Code
+fetch every model-list page before publishing a replacement snapshot.
 
 ## Integrity and persistence
 

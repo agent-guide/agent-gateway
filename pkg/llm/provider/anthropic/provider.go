@@ -554,39 +554,14 @@ func thinkingConfigParam(tc *anthropicbase.ThinkingConfig) *anthropic.ThinkingCo
 
 // ListModels fetches available Claude models from GET /v1/models.
 func (p *Provider) ListModels(ctx context.Context) ([]provider.ModelInfo, error) {
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		p.ProviderConfig.BaseURL+"/v1/models", nil)
+	models, err := anthropicbase.ListModels(ctx, p.client, p.ProviderConfig.BaseURL, func(req *http.Request) error {
+		p.setHeaders(req)
+		return nil
+	}, provider.ModelCapabilitiesFromProviderSummary(p.Capabilities()))
 	if err != nil {
-		return nil, fmt.Errorf("anthropic: build request: %w", err)
+		return nil, fmt.Errorf("anthropic: list models: %w", err)
 	}
-	p.setHeaders(httpReq)
-
-	resp, err := p.client.Do(httpReq)
-	if err != nil {
-		return nil, fmt.Errorf("anthropic: request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if err := provider.CheckResponse(resp); err != nil {
-		return nil, err
-	}
-
-	var modelsResp anthropicbase.ModelsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&modelsResp); err != nil {
-		return nil, fmt.Errorf("anthropic: decode models: %w", err)
-	}
-
-	out := make([]provider.ModelInfo, len(modelsResp.Data))
-	for i, m := range modelsResp.Data {
-		out[i] = provider.ModelInfo{
-			ID:               m.ID,
-			Name:             m.DisplayName,
-			DisplayName:      m.DisplayName,
-			Capabilities:     provider.ModelCapabilitiesFromProviderSummary(p.Capabilities()),
-			CapabilitySource: provider.ModelCapabilityDefault,
-		}
-	}
-	return out, nil
+	return models, nil
 }
 
 func (p *Provider) Capabilities() provider.ProviderCapabilities {

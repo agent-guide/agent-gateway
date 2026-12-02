@@ -256,45 +256,14 @@ func (p *Provider) StreamResponses(ctx context.Context, req *provider.ResponsesR
 }
 
 func (p *Provider) ListModels(ctx context.Context) ([]provider.ModelInfo, error) {
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, p.ProviderConfig.BaseURL+"/v1/models", nil)
+	session := newRequestSession()
+	models, err := anthropicbase.ListModels(ctx, p.client, p.ProviderConfig.BaseURL, func(req *http.Request) error {
+		return p.setHeaders(req.Context(), req, session)
+	}, provider.ModelCapabilitiesFromProviderSummary(p.Capabilities()))
 	if err != nil {
-		return nil, fmt.Errorf("claudecode: build request: %w", err)
+		return nil, fmt.Errorf("claudecode: list models: %w", err)
 	}
-	if err := p.setHeaders(ctx, httpReq, newRequestSession()); err != nil {
-		return nil, err
-	}
-
-	resp, err := p.client.Do(httpReq)
-	if err != nil {
-		return nil, fmt.Errorf("claudecode: request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if err := provider.CheckResponse(resp); err != nil {
-		return nil, err
-	}
-
-	var modelsResp struct {
-		Data []struct {
-			ID          string `json:"id"`
-			DisplayName string `json:"display_name"`
-		} `json:"data"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&modelsResp); err != nil {
-		return nil, fmt.Errorf("claudecode: decode models: %w", err)
-	}
-
-	out := make([]provider.ModelInfo, len(modelsResp.Data))
-	for i, m := range modelsResp.Data {
-		out[i] = provider.ModelInfo{
-			ID:               m.ID,
-			Name:             m.DisplayName,
-			DisplayName:      m.DisplayName,
-			Capabilities:     provider.ModelCapabilitiesFromProviderSummary(p.Capabilities()),
-			CapabilitySource: provider.ModelCapabilityDefault,
-		}
-	}
-	return out, nil
+	return models, nil
 }
 
 func (p *Provider) Capabilities() provider.ProviderCapabilities {
