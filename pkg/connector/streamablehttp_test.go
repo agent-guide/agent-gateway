@@ -538,3 +538,70 @@ func TestMCPMissingSessionOnFirstOperationReconnectsOnce(t *testing.T) {
 		t.Fatalf("next operation: starts=%d reads=%d err=%v", starts.Load(), reads.Load(), err)
 	}
 }
+
+func TestMCPToolPaginationOnSessionReplacement(t *testing.T) {
+	var starts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params struct {
+				Cursor string `json:"cursor"`
+			} `json:"params"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var result string
+		switch req.Method {
+		case "initialize":
+			w.Header().Set("Mcp-Session-Id", fmt.Sprint(starts.Add(1)))
+			result = `{"protocolVersion":"2025-11-25","capabilities":{"tools":{}}}`
+		case "tools/list":
+			switch session := r.Header.Get("Mcp-Session-Id"); {
+			case session == "1" && req.Params.Cursor == "":
+				result = `{"tools":[{"name":"old","inputSchema":{"type":"object"}}],"nextCursor":"old-next"}`
+			case session == "1" || session == "2" && req.Params.Cursor == "expired-next":
+				w.WriteHeader(http.StatusNotFound)
+				return
+			case req.Params.Cursor == "":
+				result = `{"tools":[{"name":"current","inputSchema":{"type":"object"}}],"nextCursor":"current-next"}`
+			case session == "2" && req.Params.Cursor == "current-next":
+				result = `{"tools":[{"name":"last","inputSchema":{"type":"object"}}]}`
+			default:
+				t.Errorf("unexpected session %q and cursor %q", session, req.Params.Cursor)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+		default:
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(testRPCMessage{JSONRPC: "2.0", ID: req.ID, Result: json.RawMessage(result)})
+	}))
+	defer server.Close()
+	cfg := connector.ConnectorConfig{ID: "catalog-retry", Name: "Catalog retry", Type: "mcp", MCP: &connectormcp.Config{
+		Transport: connectormcp.TransportStreamableHTTP, URL: server.URL,
+	}}
+	manager := newInMemoryManager(t, cfg)
+	defer manager.Close()
+	tools, err := manager.ListTools(t.Context(), cfg.ID)
+	if err != nil || starts.Load() != 2 || len(tools) != 2 || tools[0].Name != "current" || tools[1].Name != "last" {
+		t.Fatalf("catalog = %v, sessions = %d, error = %v", tools, starts.Load(), err)
+	}
+
+	if _, err := manager.ListToolsPage(t.Context(), cfg.ID, "expired-next"); err == nil || starts.Load() != 2 {
+		t.Fatalf("continuation should return the original failure without reconnecting: sessions = %d, error = %v", starts.Load(), err)
+	}
+	page, err := manager.ListToolsPage(t.Context(), cfg.ID, "")
+	if err != nil || starts.Load() != 3 || page.NextCursor != "current-next" {
+		t.Fatalf("restart from the first page: page = %v, sessions = %d, error = %v", page, starts.Load(), err)
+	}
+}

@@ -35,7 +35,7 @@ func (m *Engine) CallTool(ctx context.Context, target *Target, call execution.To
 		defer func() { close(ch); <-done }()
 		relay = progressRelay(ch)
 	}
-	return callUpstream(ctx, m, target, false, func(s *Session) (*sdk.CallToolResult, error) {
+	return callUpstream(ctx, m, target, retryRejectedTool, func(s *Session) (*sdk.CallToolResult, error) {
 		params := &sdk.CallToolParams{Name: call.Name, Arguments: call.Arguments}
 		defer s.progress.listen(params, relay)()
 		var rejected atomic.Bool
@@ -57,7 +57,7 @@ func (m *Engine) ReadResource(ctx context.Context, target *Target, uri string, p
 	if uri == "" {
 		return nil, fmt.Errorf("resource uri is required")
 	}
-	return callUpstream(ctx, m, target, true, func(s *Session) (*sdk.ReadResourceResult, error) {
+	return callUpstream(ctx, m, target, retryRead, func(s *Session) (*sdk.ReadResourceResult, error) {
 		params := &sdk.ReadResourceParams{URI: uri}
 		defer s.progress.listen(params, progressRelay(progress))()
 		return s.client.ReadResource(ctx, params)
@@ -69,7 +69,7 @@ func (m *Engine) GetPrompt(ctx context.Context, target *Target, name string, arg
 		return nil, fmt.Errorf("prompt name is required")
 	}
 	ctx = context.WithValue(ctx, requestArgumentsKey{}, args)
-	return callUpstream(ctx, m, target, true, func(s *Session) (*sdk.GetPromptResult, error) {
+	return callUpstream(ctx, m, target, retryRead, func(s *Session) (*sdk.GetPromptResult, error) {
 		params := &sdk.GetPromptParams{Name: name}
 		defer s.progress.listen(params, progressRelay(progress))()
 		return s.client.GetPrompt(ctx, params)
@@ -92,7 +92,7 @@ func (m *Engine) Complete(ctx context.Context, target *Target, ref sdk.CompleteR
 	if argument.Name == "" {
 		return nil, fmt.Errorf("completion argument name is required")
 	}
-	return callUpstream(ctx, m, target, true, func(s *Session) (*sdk.CompleteResult, error) {
+	return callUpstream(ctx, m, target, retryRead, func(s *Session) (*sdk.CompleteResult, error) {
 		params := &sdk.CompleteParams{
 			Ref:      &ref,
 			Argument: argument,
@@ -116,23 +116,32 @@ func progressRelay(progress chan<- UpstreamProgress) func(UpstreamProgress) {
 	}
 }
 
-// callUpstream can replace a failed cached session. It only replays writes
-// after a confirmed missing session.
-func callUpstream[S sdk.Result](ctx context.Context, m *Engine, target *Target, readOnly bool, call func(*Session) (S, error)) (S, error) {
+type sessionRetry uint8
+
+const (
+	noRetry sessionRetry = iota
+	retryRead
+	retryRejectedTool
+)
+
+// callUpstream can replace a failed cached session. A tool call is replayed
+// only after that attempt's own response confirms a missing session.
+func callUpstream[S sdk.Result](ctx context.Context, m *Engine, target *Target, mode sessionRetry, call func(*Session) (S, error)) (S, error) {
 	var zero S
 	session, reused, err := m.sessionClient(ctx, target)
 	if err != nil {
 		return zero, err
 	}
 	result, err := call(session)
-	if err != nil && ctx.Err() == nil && shouldRetireSession(err, readOnly) {
+	if err != nil && ctx.Err() == nil && shouldRetireSession(err, mode == retryRead) {
 		_, rejectedTool := errors.AsType[*toolSessionRejection](err)
-		retry := rejectedTool || readOnly && (reused || errors.Is(err, sdk.ErrSessionMissing))
+		retry := mode == retryRejectedTool && rejectedTool ||
+			mode == retryRead && (reused || errors.Is(err, sdk.ErrSessionMissing))
 		if m.retireSession(target.id) && retry {
 			session, _, err = m.sessionClient(ctx, target)
 			if err == nil {
 				result, err = call(session)
-				if err != nil && ctx.Err() == nil && shouldRetireSession(err, readOnly) {
+				if err != nil && ctx.Err() == nil && shouldRetireSession(err, mode == retryRead) {
 					m.retireSession(target.id)
 				}
 			}
@@ -168,7 +177,10 @@ func cloneResult[S sdk.Result](result S) (S, error) {
 	return copied, nil
 }
 
-func shouldRetireSession(err error, readOnly bool) bool {
+func shouldRetireSession(err error, canRetryRead bool) bool {
+	if _, ok := errors.AsType[catalogPaginationError](err); ok {
+		return false
+	}
 	var rpcErr *jsonrpc.Error
 	if !errors.As(err, &rpcErr) {
 		return true
@@ -179,5 +191,5 @@ func shouldRetireSession(err error, readOnly bool) bool {
 	case jsonrpc.CodeMethodNotFound, jsonrpc.CodeInvalidParams, -32002:
 		return false
 	}
-	return readOnly
+	return canRetryRead
 }
