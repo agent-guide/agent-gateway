@@ -20,7 +20,7 @@
 # Static and dynamic routes share one match space. Equal-score intersecting
 # matches are rejected, including disabled routes; use distinct paths/hosts or
 # non-overlapping methods. Inspect old conflicts with scripts/repair-architecture-config.
-# Each LLM route references either registered ProviderModels or LogicalModels.
+# Each LLM route exposes explicit upstream bindings or LogicalModels.
 # ProviderModel targets use one Provider and real model names; cross-provider
 # selection and aliases belong to LogicalModels.
 # Legacy Provider-only targets require offline conversion with an explicit model list.
@@ -61,29 +61,14 @@
 		# A launcher names the adapter's cwd_flag. Each Agent sets runtime.acp.cwd.
 		# In Agent Bundles, runtime.acp.args appends per-Agent arguments to the launcher.
 
-		# provider_model openai-main gpt-4.1 {
-		#     streaming true
-		#     tools true
-		# }
-		# provider_model deepseek-simulated-openai deepseek-chat {
-		#     streaming true
-		#     tools true
-		# }
-		# provider_model zhipu-anthropic-for-cc glm-5.2[1m] {
-		#     streaming true
-		#     tools true
-		# }
-		# provider_model zhipu-for-codex glm-5.2 {
-		#     streaming true
-		#     tools true
-		# }
-		# provider_model deepseek-for-codex deepseek-v4-pro {
-		#     streaming true
-		#     tools true
-		# }
-		# provider_model grok-main grok-4.6 {
-		#     streaming true
-		#     tools true
+		# An upstream binding only needs a Provider ID and a real model name.
+		# Optional logical candidates can adjust the discovered capabilities.
+		# logical_model shared-chat {
+		#     candidate openai-main gpt-4.1 {
+		#         capability_overrides {
+		#             vision true
+		#         }
+		#     }
 		# }
 		# Admin-managed connectors use immutable id and editable display name.
 		# Execution edits/deletion require no Agent/MCP route references or active work.

@@ -8,6 +8,7 @@ import (
 	configstoresqlite "github.com/agent-guide/agent-gateway/caddy/configstore/sqlite"
 	llmroutepkg "github.com/agent-guide/agent-gateway/pkg/gateway/llmroute"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
+	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 	"github.com/caddyserver/caddy/v2/caddyconfig/caddyfile"
 	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
 )
@@ -352,6 +353,11 @@ func TestParseIndependentModelResources(t *testing.T) {
   strategy priority
   candidate p upstream {
    priority 10
+   capability_overrides {
+    vision true
+    tools false
+    context_window 123
+   }
   }
   fallback {
    enabled true
@@ -378,6 +384,10 @@ func TestParseIndependentModelResources(t *testing.T) {
 	}
 	if !app.ProviderModels[0].Enabled || !app.ProviderModels[0].CapabilityOverrides.Tools || app.LogicalModels[0].Fallback.MaxNum != 1 {
 		t.Fatalf("model metadata lost: %+v", app)
+	}
+	caps := app.LogicalModels[0].Candidates[0].CapabilityOverrides.Apply(provider.ModelCapabilities{Streaming: true, Tools: true})
+	if !caps.Streaming || !caps.Vision || caps.Tools || caps.ContextWindow != 123 {
+		t.Fatalf("candidate capability overrides lost: %+v", caps)
 	}
 	route, err := llmroutepkg.NewLLMRouteFromConfig(app.LLMRoutes[0])
 	if err != nil {

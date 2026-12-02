@@ -721,6 +721,15 @@ func parseLogicalModel(d *caddyfile.Dispenser, app *App) error {
 			for seg.NextBlock(1) {
 				name := seg.Val()
 				args := seg.RemainingArgs()
+				if name == "capability_overrides" {
+					if len(args) != 0 {
+						return seg.ArgErr()
+					}
+					if err := parseCandidateCapabilityOverrides(seg, &c.CapabilityOverrides); err != nil {
+						return err
+					}
+					continue
+				}
 				if len(args) != 1 {
 					return seg.ArgErr()
 				}
@@ -774,5 +783,45 @@ func parseLogicalModel(d *caddyfile.Dispenser, app *App) error {
 		return err
 	}
 	app.LogicalModels = append(app.LogicalModels, m)
+	return nil
+}
+
+func parseCandidateCapabilityOverrides(seg *caddyfile.Dispenser, overrides *modelcatalog.ModelCapabilityOverrides) error {
+	for seg.NextBlock(2) {
+		name := seg.Val()
+		args := seg.RemainingArgs()
+		if len(args) != 1 {
+			return seg.ArgErr()
+		}
+		switch name {
+		case "context_window", "max_output_tokens":
+			value, err := strconv.Atoi(args[0])
+			if err != nil || value < 0 {
+				return seg.Err("model limits must be nonnegative integers")
+			}
+			if name == "context_window" {
+				overrides.ContextWindow = &value
+			} else {
+				overrides.MaxOutputTokens = &value
+			}
+		case "streaming", "tools", "vision", "embeddings":
+			value, err := strconv.ParseBool(args[0])
+			if err != nil {
+				return seg.Errf("%s requires a boolean", name)
+			}
+			switch name {
+			case "streaming":
+				overrides.Streaming = &value
+			case "tools":
+				overrides.Tools = &value
+			case "vision":
+				overrides.Vision = &value
+			case "embeddings":
+				overrides.Embeddings = &value
+			}
+		default:
+			return seg.Errf("unknown capability override %q", name)
+		}
+	}
 	return nil
 }
