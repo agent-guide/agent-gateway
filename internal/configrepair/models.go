@@ -1,10 +1,12 @@
 package configrepair
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 
+	"github.com/agent-guide/agent-gateway/internal/strictjson"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/modelcatalog"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 )
@@ -48,38 +50,35 @@ func ExtractModels(r Record) (Record, []Record, error) {
 	if err != nil {
 		return r, nil, err
 	}
-	var old struct {
-		Type     string                         `json:"type"`
-		Strategy modelcatalog.SelectionStrategy `json:"model_selector_strategy"`
-		Fallback modelcatalog.FallbackPolicy    `json:"fallback"`
-		Targets  []struct {
-			Name       string `json:"name"`
-			Candidates []struct {
-				ProviderID    string `json:"provider_id"`
-				UpstreamModel string `json:"upstream_model"`
-				Weight        int    `json:"weight"`
-				Priority      int    `json:"priority"`
-			} `json:"candidates"`
-		} `json:"model_targets"`
+	if !hasInlineModelTargets(policy) {
+		return r, nil, fmt.Errorf("route does not contain only legacy inline logical model targets; replace the route explicitly")
 	}
-	if err := json.Unmarshal(obj["target_policy"], &old); err != nil {
-		return r, nil, err
+	var strategy modelcatalog.SelectionStrategy
+	if raw := policy["model_selector_strategy"]; raw != nil {
+		if err := json.Unmarshal(raw, &strategy); err != nil {
+			return r, nil, fmt.Errorf("model_selector_strategy: %w", err)
+		}
 	}
-	if old.Type != "" && old.Type != "logical-model" {
-		return r, nil, fmt.Errorf("route is not a legacy logical-model policy")
+	var fallback modelcatalog.FallbackPolicy
+	if raw := policy["fallback"]; raw != nil {
+		if err := strictjson.Decode(raw, &fallback, len(raw), 64); err != nil {
+			return r, nil, fmt.Errorf("cannot extract fallback policy: %w; replace the route explicitly", err)
+		}
 	}
-	if len(old.Targets) == 0 {
-		return r, nil, fmt.Errorf("route has no inline logical models")
+	var oldTargets []struct {
+		Name       string                        `json:"name"`
+		Candidates []modelcatalog.ModelCandidate `json:"candidates"`
+	}
+	rawTargets := policy["model_targets"]
+	if err := strictjson.Decode(rawTargets, &oldTargets, len(rawTargets), 64); err != nil {
+		return r, nil, fmt.Errorf("cannot extract inline model targets: %w; replace the route explicitly", err)
 	}
 	var models []Record
 	var targets []map[string]string
-	for _, t := range old.Targets {
+	for _, t := range oldTargets {
 		digest := sha256.Sum256([]byte(r.ID + "\x00" + t.Name))
 		id := fmt.Sprintf("model-%x", digest[:16])
-		m := modelcatalog.LogicalModel{ID: id, Strategy: old.Strategy, Fallback: old.Fallback}
-		for _, c := range t.Candidates {
-			m.Candidates = append(m.Candidates, modelcatalog.ModelCandidate{ProviderID: c.ProviderID, UpstreamModel: c.UpstreamModel, Weight: c.Weight, Priority: c.Priority})
-		}
+		m := modelcatalog.LogicalModel{ID: id, Strategy: strategy, Fallback: fallback, Candidates: t.Candidates}
 		m.Normalize()
 		if err := m.Validate(); err != nil {
 			return r, nil, err
@@ -129,7 +128,15 @@ func ConvertProviderRoute(r Record, data json.RawMessage) (Record, []Record, err
 			CapabilityOverrides *provider.ModelCapabilities `json:"capability_overrides,omitempty"`
 		} `json:"models"`
 	}
-	if err := json.Unmarshal(data, &selection); err != nil || len(selection.Models) == 0 {
+	if _, err := object(data); err != nil {
+		return r, nil, fmt.Errorf("convert-target data: %w", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&selection); err != nil {
+		return r, nil, fmt.Errorf("convert-target data: %w", err)
+	}
+	if len(selection.Models) == 0 {
 		return r, nil, fmt.Errorf("convert-target requires data.models with explicit name and upstream_model allowlist")
 	}
 	var refs []map[string]string
@@ -140,12 +147,14 @@ func ConvertProviderRoute(r Record, data json.RawMessage) (Record, []Record, err
 			return r, nil, fmt.Errorf("explicit model name must equal upstream_model and be unique")
 		}
 		seen[m.Name] = true
-		model := modelcatalog.ProviderModel{ProviderID: target.ProviderID, UpstreamModel: m.UpstreamModel, Enabled: true, CapabilityOverrides: m.CapabilityOverrides}
-		encoded, err := json.Marshal(model)
-		if err != nil {
-			return r, nil, err
+		if m.CapabilityOverrides != nil {
+			model := modelcatalog.ProviderModel{ProviderID: target.ProviderID, UpstreamModel: m.UpstreamModel, Enabled: true, CapabilityOverrides: m.CapabilityOverrides}
+			encoded, err := json.Marshal(model)
+			if err != nil {
+				return r, nil, err
+			}
+			records = append(records, Record{Family: "provider_models", ID: recordKey([]string{target.ProviderID, m.UpstreamModel}), Data: encoded, StaticInput: r.StaticInput})
 		}
-		records = append(records, Record{Family: "provider_models", ID: recordKey([]string{target.ProviderID, m.UpstreamModel}), Data: encoded, StaticInput: r.StaticInput})
 		refs = append(refs, map[string]string{"name": m.Name, "kind": "provider-model", "provider_id": target.ProviderID, "upstream_model": m.UpstreamModel})
 	}
 	if selection.DefaultModel == "" && len(refs) == 1 {
@@ -162,4 +171,21 @@ func ConvertProviderRoute(r Record, data json.RawMessage) (Record, []Record, err
 	obj["target_policy"], _ = json.Marshal(policy)
 	r.Data, err = json.Marshal(obj)
 	return r, records, err
+}
+
+func checkConvertedPolicy(existing, requested Record) error {
+	current, err := modelcatalog.DecodeStoredProviderModel(existing.Data)
+	if err != nil {
+		return fmt.Errorf("existing ProviderModel %s: %w", existing.ID, err)
+	}
+	converted, err := modelcatalog.DecodeStoredProviderModel(requested.Data)
+	if err != nil {
+		return err
+	}
+	have := current.(*modelcatalog.ProviderModel).CapabilityOverrides
+	want := converted.(*modelcatalog.ProviderModel).CapabilityOverrides
+	if have == nil || *have != *want {
+		return fmt.Errorf("conflicting capability_overrides for ProviderModel %s; replace the policy explicitly", existing.ID)
+	}
+	return nil
 }

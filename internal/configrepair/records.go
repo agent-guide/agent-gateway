@@ -391,6 +391,9 @@ func applyOperations(records []Record, operations []Operation) ([]Record, error)
 				exists := false
 				for _, existing := range out {
 					if existing.Family == m.Family && existing.ID == m.ID {
+						if err := checkConvertedPolicy(existing, m); err != nil {
+							return nil, fmt.Errorf("%s: %w", key, err)
+						}
 						exists = true
 						break
 					}

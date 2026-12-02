@@ -83,6 +83,36 @@ func TestApplyDoesNotPartiallyConvertOrRemoveBudgets(t *testing.T) {
 	}
 }
 
+func TestConvertTargetChecksExplicitModelOverrides(t *testing.T) {
+	records := []Record{
+		{Family: "routes", ID: "a", Data: json.RawMessage(`{"id":"a","kind":"llm","protocol":"openai","target_policy":{"provider_id":"p"}}`)},
+		{Family: "provider_models", ID: recordKey([]string{"p", "m"}), Data: json.RawMessage(`{"provider_id":"p","upstream_model":"m","enabled":true,"capability_overrides":{"tools":true}}`)},
+	}
+	for _, tc := range []struct {
+		name      string
+		overrides string
+		wantError string
+	}{
+		{"same overrides", `,"capability_overrides":{"tools":true}`, ""},
+		{"conflicting overrides", `,"capability_overrides":{"tools":false}`, "conflicting capability_overrides"},
+		{"misspelled override", `,"capability_overrides":{"tool":true}`, "unknown field"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := json.RawMessage(`{"models":[{"name":"m","upstream_model":"m"` + tc.overrides + `}]}`)
+			out, err := Apply(records, []Operation{{Family: "routes", ID: "a", Action: "convert-target", Data: data}})
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("error = %v, want %q", err, tc.wantError)
+				}
+				return
+			}
+			if err != nil || len(out) != 2 || string(out[1].Data) != string(records[1].Data) {
+				t.Fatalf("existing policy changed: %v, %v", out, err)
+			}
+		})
+	}
+}
+
 func TestInspectionAndExplicitRepair(t *testing.T) {
 	for _, budget := range []string{`{}`, `{"max_turns_per_day":0}`, `false`} {
 		r := Record{Family: "agents", ID: "a", Data: json.RawMessage(`{"id":"a","policy":{"budget":` + budget + `}}`)}

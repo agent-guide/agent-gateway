@@ -34,8 +34,8 @@ For offline configuration inspection and explicit repairs without Admin, see
 Go callers can use the Admin HTTP client at `github.com/agent-guide/agent-gateway/pkg/admin/client`
 (`package client`, conventionally imported as `adminclient`).
 
-LLM routes expose registered ProviderModels and LogicalModels through explicit
-`model_targets`. Removed Provider-only targets require offline conversion with
+LLM routes expose upstream model bindings and LogicalModels through explicit
+`model_targets`. Upstream bindings require a Provider and a model name. Removed Provider-only targets require offline conversion with
 an explicit model allowlist.
 
 Agent budgets are not enforced. Non-null `policy.budget` values are rejected;
@@ -195,13 +195,14 @@ LLM routes explicitly expose ProviderModels (concrete upstream bindings) and
 independent LogicalModels (shared candidate selection and fallback) under
 route-visible names. Each route uses only one target kind. ProviderModel routes
 expose one Provider's real model names; LogicalModel routes support aliases and
-cross-provider selection. Every model access resolves an explicitly registered model.
+cross-provider selection and per-candidate capability overrides. Discovery supplies
+capabilities for upstream bindings, and each route controls which names clients can use.
 LLM route JSON uses `match_policy` and a `target_policy` of `type: models`;
 unknown route fields and unsupported policy types are rejected on writes.
 Chat streaming with `stream_options.include_usage: true` returns a final usage
 chunk when the upstream supplies usage.
-Manage models through `/admin/llm/models/provider` and `/admin/llm/models/logical`,
-or Bundle `providerModels` and `logicalModels`. See the
+Manage LogicalModels through `/admin/llm/models/logical` or Bundle `logicalModels`.
+Existing `providerModels` entries supply optional model-level policy. See the
 [model routing guide](docs/guides/logical-model-routing.md) and
 [complete example](examples/gateway.bundle.llm.logical-model.yaml).
 

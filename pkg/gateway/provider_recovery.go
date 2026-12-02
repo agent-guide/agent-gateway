@@ -118,6 +118,7 @@ func (c *controlPlane) writeProvider(ctx context.Context, action configmgr.Mutat
 		return m.pendingFailure(id, err)
 	}
 	m.clearPending(id)
+	modelcatalog.RediscoverProvider(c.models, id)
 	return nil
 }
 
@@ -210,6 +211,9 @@ func (c *controlPlane) recoverProvider(ctx context.Context, id string) (returnEr
 		}
 	}
 	c.providers.clearPending(id)
+	if !missing {
+		modelcatalog.RediscoverProvider(c.models, id)
+	}
 	return nil
 }
 

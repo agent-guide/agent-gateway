@@ -144,7 +144,7 @@ func (p *RouteModelPolicy) ResolveTarget(ctx context.Context, routeID string, ca
 		if err != nil {
 			return nil, err
 		}
-		if !ok || !view.Enabled {
+		if ok && !view.Enabled {
 			continue
 		}
 
@@ -154,14 +154,19 @@ func (p *RouteModelPolicy) ResolveTarget(ctx context.Context, routeID string, ca
 		}
 
 		resolved := resolvedCandidate{
-			ProviderID:      candidate.ProviderID,
-			ProviderType:    cfg.ProviderType,
-			UpstreamModel:   candidate.UpstreamModel,
-			CredentialScope: view.CredentialScope,
-			Capabilities:    view.Capabilities,
-			Weight:          candidate.Weight,
-			Priority:        candidate.Priority,
+			ProviderID:    candidate.ProviderID,
+			ProviderType:  cfg.ProviderType,
+			UpstreamModel: candidate.UpstreamModel,
+			Weight:        candidate.Weight,
+			Priority:      candidate.Priority,
 		}
+		if ok {
+			resolved.CredentialScope = view.CredentialScope
+			resolved.Capabilities = view.Capabilities
+		}
+		// Explicit bindings can be used before discovery. Unknown capabilities
+		// stay false unless the logical candidate explicitly declares them.
+		resolved.Capabilities = candidate.CapabilityOverrides.Apply(resolved.Capabilities)
 		if !resolved.meetsGenericRequirements(req) {
 			continue
 		}
@@ -259,7 +264,6 @@ type ResolvedTarget struct {
 
 type ModelCatalogResolver interface {
 	GetLogicalModel(context.Context, string) (*modelcatalog.LogicalModel, bool, error)
-	GetProviderModel(ctx context.Context, providerID string, upstreamModel string) (*modelcatalog.ProviderModel, bool, error)
 	GetResolvedProviderModel(ctx context.Context, providerID string, upstreamModel string) (*modelcatalog.ResolvedProviderModel, bool, error)
 }
 

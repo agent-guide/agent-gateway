@@ -227,6 +227,8 @@ func (g *AgentGateway) Bootstrap(ctx context.Context, opts BootstrapOptions) err
 		extensionManager = nil
 	}
 	g.configured = true
+	g.control.syncModelDiscovery(ctx)
+	modelcatalog.StartDiscovery(g.modelCatalog)
 	return nil
 }
 
@@ -272,6 +274,7 @@ func (g *AgentGateway) CloseContext(ctx context.Context) (result error) {
 	g.providerManager = nil
 	g.credentialManager = nil
 	g.credentialScheduler = nil
+	result = errors.Join(result, modelcatalog.StopDiscovery(shutdown, g.modelCatalog))
 	g.modelCatalog = nil
 	if g.connectorManager != nil {
 		result = errors.Join(result, g.connectorManager.CloseContext(shutdown))
@@ -784,7 +787,6 @@ func (g *AgentGateway) configureProviderResolver(ctx context.Context, configStor
 }
 
 func (g *AgentGateway) configureModelCatalog(ctx context.Context, configStoreBackend configstore.ConfigStoreBackend, logger *zap.Logger, static modelcatalog.StaticModels) error {
-	_ = ctx
 	if g.modelCatalog != nil {
 		return fmt.Errorf("model catalog is not nil")
 	}
@@ -811,14 +813,7 @@ func (g *AgentGateway) configureModelCatalog(ctx context.Context, configStoreBac
 	if err := modelcatalog.ConfigureLogicalModels(g.modelCatalog, logicalStore, g.control.logicalModelMutation, g.control.validateModelGeneration, static); err != nil {
 		return fmt.Errorf("load model catalog: %w; inspect with scripts/repair-architecture-config", err)
 	}
-	if err := g.routeConfigManager.SetReferenceValidator(func(routes []routecore.RouteConfig) error {
-		for _, cfg := range routes {
-			if err := g.control.validateRouteModelReferences(context.Background(), cfg); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
+	if err := g.routeConfigManager.SetReferenceValidator(ctx, g.control.validateRouteModelReferences); err != nil {
 		return fmt.Errorf("validate model references: %w; inspect with scripts/repair-architecture-config", err)
 	}
 	return nil

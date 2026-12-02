@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 	"github.com/cloudwego/eino/schema"
@@ -118,6 +119,66 @@ func TestListProviderSnapshotsRefreshesOnFirstRead(t *testing.T) {
 	}
 	if items[0].Status != SnapshotStatusOK {
 		t.Fatalf("snapshot status = %q, want %q", items[0].Status, SnapshotStatusOK)
+	}
+}
+
+func TestDiscoveryDropsQueuedProvidersWithoutBindings(t *testing.T) {
+	svc := NewService(nil, nil, nil)
+	SetDiscoveryBindings(svc, []ModelBinding{{ProviderID: "removed", UpstreamModel: "a"}, {ProviderID: "retained", UpstreamModel: "b"}})
+	SetDiscoveryBindings(svc, []ModelBinding{{ProviderID: "retained", UpstreamModel: "b"}})
+	RediscoverProvider(svc, "removed")
+	queue := svc.(*service).discovery
+	if len(queue.pending) != 1 || !queue.pending["retained"] {
+		t.Fatalf("queued providers = %v, want retained only", queue.pending)
+	}
+}
+
+func TestDiscoveryWarmsNewBindingsMissingFromSnapshot(t *testing.T) {
+	p := &testProvider{
+		cfg:    provider.ProviderConfig{Id: "p", ProviderType: "openai"},
+		models: []provider.ModelInfo{{ID: "existing"}},
+	}
+	svc := NewService(nil, testProviderResolver{provider: p}, nil)
+	catalog := svc.(*service)
+	if err := catalog.RefreshProvider(t.Context(), "p"); err != nil {
+		t.Fatal(err)
+	}
+	bindings := []ModelBinding{{ProviderID: "p", UpstreamModel: "existing"}}
+	SetDiscoveryBindings(svc, bindings)
+	if catalog.discovery.pending["p"] {
+		t.Fatal("cached binding queued another discovery")
+	}
+	SetDiscoveryBindings(svc, append(bindings, ModelBinding{ProviderID: "p", UpstreamModel: "new"}))
+	if !catalog.discovery.pending["p"] {
+		t.Fatal("new uncached binding did not queue discovery")
+	}
+	p.models = append(p.models, provider.ModelInfo{ID: "new"})
+	StartDiscovery(svc)
+	catalog.mu.RLock()
+	done := catalog.discovery.done
+	catalog.mu.RUnlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("discovery did not finish")
+		}
+	}
+	view, found, err := catalog.GetResolvedProviderModel(t.Context(), "p", "new")
+	if err != nil || !found || view.Snapshot == nil {
+		t.Fatalf("new binding was not discovered: view=%+v, found=%t, err=%v", view, found, err)
+	}
+}
+
+func TestDiscoveredDefaultsUseConfiguredProviderCapabilities(t *testing.T) {
+	model := provider.ModelInfo{
+		Capabilities:     provider.ModelCapabilities{Vision: true, Embeddings: true},
+		CapabilitySource: provider.ModelCapabilityDefault,
+	}
+	got, source := effectiveDiscoveredCaps(model, provider.ProviderCapabilities{Streaming: true, ContextWindow: 128000})
+	want := provider.ModelCapabilities{Streaming: true, ContextWindow: 128000}
+	if got != want || source != provider.ModelCapabilityDefault {
+		t.Fatalf("capabilities = %+v (%s), want %+v (provider_defaults)", got, source, want)
 	}
 }
 

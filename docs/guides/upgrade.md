@@ -28,6 +28,16 @@ connectors. Use `agent_id` for ACP interaction history with confirmed Agent
 attribution. The old summary URLs and the Memory placeholders return `404`.
 The OpenAI dispatcher accepts Chat Completions, Responses, and Models paths.
 
+## Upgrading model routes
+
+Existing upstream route bindings and LogicalModel candidates can keep their IDs
+and names. The gateway still honors configured ProviderModel policies, including
+enablement and custom credential scopes. New bindings can use discovery without
+a policy. For a new LogicalModel, put capability overrides on the candidate.
+After publishing a binding that depends on discovered capabilities, use the
+Provider discovery endpoint to confirm its capabilities before sending requests
+that require streaming, tools or vision.
+
 ## Upgrading the SQLite usage schema
 
 Stop every process using the database and take a consistent SQLite backup before
@@ -174,7 +184,7 @@ of relying on permissive decoding.
 v0.7.3 requires explicit repair of configurations that use any of these shapes:
 
 - Provider-only LLM targets (`direct-provider`, `provider_target` or outer
-  `target_policy.provider_id`). Register explicit ProviderModels and expose
+  `target_policy.provider_id`). Configure Providers and expose
   their route-visible names; conversion requires a chosen model allowlist.
 - Agent `policy.budget` objects, including empty or all-zero objects. Budgets
   are not enforced; the field must be absent or null.

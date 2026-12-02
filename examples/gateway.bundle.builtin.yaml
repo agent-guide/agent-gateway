@@ -34,13 +34,14 @@ providers:
     api_key: ${DEEPSEEK_API_KEY}
     default_model: deepseek-chat
 
-providerModels:
-  - provider_id: deepseek-main
-    upstream_model: deepseek-chat
-    enabled: true
-    capability_overrides:
-      streaming: true
-      tools: true
+logicalModels:
+  - id: builtin-chat
+    candidates:
+      - provider_id: deepseek-main
+        upstream_model: deepseek-chat
+        capability_overrides:
+          streaming: true
+          tools: true
 
 llmRoutes:
 
@@ -60,9 +61,8 @@ llmRoutes:
       default_model: deepseek-chat
       model_targets:
         - name: deepseek-chat
-          kind: provider-model
-          provider_id: deepseek-main
-          upstream_model: deepseek-chat
+          kind: logical-model
+          logical_model_id: builtin-chat
       credential_type_order:
         - api_key
 
@@ -82,9 +82,8 @@ llmRoutes:
   #     default_model: deepseek-chat
   #     model_targets:
   #       - name: deepseek-chat
-  #         kind: provider-model
-  #         provider_id: deepseek-main
-  #         upstream_model: deepseek-chat
+  #         kind: logical-model
+  #         logical_model_id: builtin-chat
   #     credential_type_order:
   #       - api_key
 

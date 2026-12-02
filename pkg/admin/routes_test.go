@@ -618,6 +618,14 @@ func (p *stubAdminProvider) Config() provider.ProviderConfig {
 	return p.cfg
 }
 
+func disabledAdminProviders(ids ...string) map[string]provider.Provider {
+	providers := make(map[string]provider.Provider, len(ids))
+	for _, id := range ids {
+		providers[id] = &stubAdminProvider{cfg: provider.ProviderConfig{Id: id, ProviderType: id, Disabled: true}}
+	}
+	return providers
+}
+
 func (s *testVirtualKeyStore) ListByTag(_ context.Context, tag string) ([]any, error) {
 	out := make([]any, 0, len(s.items))
 	for _, item := range s.items {
@@ -1131,6 +1139,7 @@ func TestListMCPRoutes(t *testing.T) {
 
 func TestListRoutesExcludesMCPRoutesFromSharedStore(t *testing.T) {
 	handler := NewHandler(newTestAgentGateway(&testConfigStore{
+		providerStore: providerFixtures("openai-main"),
 		routeStore: &testRouteStore{items: map[string]*routecore.RouteConfig{
 			"chat-prod": mustRouteConfig(t, llmroutepkg.LLMRoute{
 				RouteMetadata: llmroutepkg.RouteMetadata{
@@ -1174,6 +1183,7 @@ func TestListRoutesExcludesMCPRoutesFromSharedStore(t *testing.T) {
 
 func TestListMCPRoutesExcludesLLMRoutesFromSharedStore(t *testing.T) {
 	handler := NewHandler(newTestAgentGateway(&testConfigStore{
+		providerStore: providerFixtures("openai-main"),
 		routeStore: &testRouteStore{items: map[string]*routecore.RouteConfig{
 			"chat-prod": mustRouteConfig(t, llmroutepkg.LLMRoute{
 				RouteMetadata: llmroutepkg.RouteMetadata{
@@ -2238,7 +2248,7 @@ func TestLLMRouteGetReadsStaticRouteConfigManager(t *testing.T) {
 		TargetPolicy: &llmroutepkg.RouteModelPolicy{
 			DefaultModel: "gpt-4.1", ModelTargets: []llmroutepkg.RouteModelTarget{{Name: "gpt-4.1", Kind: "provider-model", ProviderID: "anthropic", UpstreamModel: "gpt-4.1"}},
 		},
-	}}, nil), nil)
+	}}, nil, disabledAdminProviders("openai", "anthropic")), nil)
 	token := loginForTest(t, handler, "admin", "secret-pass")
 
 	req := httptest.NewRequest(http.MethodGet, "/admin/llm/routes/chat-prod", nil)
@@ -2278,7 +2288,7 @@ func TestLLMRouteListMarksStaticRoutesAsReadOnly(t *testing.T) {
 		TargetPolicy: &llmroutepkg.RouteModelPolicy{
 			DefaultModel: "gpt-4.1", ModelTargets: []llmroutepkg.RouteModelTarget{{Name: "gpt-4.1", Kind: "provider-model", ProviderID: "anthropic", UpstreamModel: "gpt-4.1"}},
 		},
-	}}, nil), nil)
+	}}, nil, disabledAdminProviders("openai", "anthropic")), nil)
 	token := loginForTest(t, handler, "admin", "secret-pass")
 
 	req := httptest.NewRequest(http.MethodGet, "/admin/llm/routes", nil)
@@ -2527,10 +2537,10 @@ func TestDeleteSharedLLMRouteChecksAllAgentReferences(t *testing.T) {
 
 func TestAgentResourceRouteValidationAndDeletedReferences(t *testing.T) {
 	store := &testRouteStore{items: map[string]*routecore.RouteConfig{
-		"chat":  {ID: "chat", Kind: routecore.RouteKindLLM, Protocol: "openai", MatchPolicy: routecore.RouteMatchPolicy{PathPrefix: "/chat"}},
+		"chat":  storedChatRouteFixture(),
 		"tools": {ID: "tools", Kind: routecore.RouteKindMCP, Protocol: "mcp", MatchPolicy: routecore.RouteMatchPolicy{PathPrefix: "/tools"}},
 	}}
-	gw := newTestAgentGateway(&testConfigStore{routeStore: store, agentStore: newAgentConfigStore()}, nil, nil, nil, nil)
+	gw := newTestAgentGateway(&testConfigStore{routeStore: store, agentStore: newAgentConfigStore()}, nil, nil, nil, nil, disabledAdminProviders("openai"))
 	h := NewHandler(gw, nil)
 	a := agentpkg.Agent{
 		ID: "a", Name: "a", Disabled: true,

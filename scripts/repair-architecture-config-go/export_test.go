@@ -91,6 +91,22 @@ func TestExportAndApplySQLiteRepairs(t *testing.T) {
 	}
 }
 
+func TestExportRejectsUnrecognizedInlineModelCandidateFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gateway.db")
+	openExportFixture(t, path, []string{
+		`CREATE TABLE routes(id TEXT PRIMARY KEY, config TEXT)`,
+		`INSERT INTO routes VALUES ('chat', '{"id":"chat","kind":"llm","protocol":"openai","target_policy":{"type":"logical-model","model_targets":[{"name":"chat","candidates":[{"provider_id":"p","upstream_model":"m","selection_mode":"secondary"}]}]}}')`,
+	})
+	plan := path + ".json"
+	err := run(t.Context(), []string{"--db", path, "--export-repairs", plan}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "selection_mode") {
+		t.Fatalf("export discarded an unrecognized candidate field: %v", err)
+	}
+	if _, err := os.Stat(plan); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected repair export after validation failure: %v", err)
+	}
+}
+
 func TestConnectorConversionWithStaticRouteContext(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gateway.db")
@@ -236,7 +252,7 @@ func TestExportAllowsEqualsInRouteAndModel(t *testing.T) {
 	}
 }
 
-func TestExportAppliesModelRecreatedByRouteConversion(t *testing.T) {
+func TestExportConvertsRouteWithDeletedModelPolicy(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gateway.db")
 	db := openExportFixture(t, path, []string{
@@ -257,10 +273,15 @@ func TestExportAppliesModelRecreatedByRouteConversion(t *testing.T) {
 	if err := run(t.Context(), []string{"--db", path, "--repair", plan, "--backup", path + ".bak"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	var enabled bool
-	err := db.QueryRow(`SELECT json_extract(data, '$.enabled') FROM model_configs WHERE provider_id='p' AND upstream_model='m'`).Scan(&enabled)
-	if err != nil || !enabled {
-		t.Fatalf("recreated model enabled=%t, err=%v", enabled, err)
+	var stored int
+	err := db.QueryRow(`SELECT count(*) FROM model_configs WHERE provider_id='p' AND upstream_model='m'`).Scan(&stored)
+	if err != nil || stored != 0 {
+		t.Fatalf("route conversion recreated model policy: rows=%d, err=%v", stored, err)
+	}
+	var model string
+	err = db.QueryRow(`SELECT json_extract(config, '$.target_policy.model_targets[0].upstream_model') FROM routes WHERE id='chat'`).Scan(&model)
+	if err != nil || model != "m" {
+		t.Fatalf("converted upstream model = %q, err = %v", model, err)
 	}
 }
 

@@ -193,20 +193,9 @@ func Validate(records []Record) error {
 				return err
 			}
 		}
-	}
-	for _, cfg := range b.LLMRoutes {
-		r, err := llmroute.NewLLMRouteFromConfig(cfg)
-		if err != nil {
-			return err
-		}
-		if p := r.TargetPolicy; p != nil {
-			for _, t := range p.ModelTargets {
-				family, id := "logical_models", t.LogicalModelID
-				if t.Kind == "provider-model" {
-					family = "provider_models"
-					id = recordKey([]string{t.ProviderID, t.UpstreamModel})
-				}
-				if err := check("route "+r.ID, family, id); err != nil {
+		for _, t := range r.TargetPolicy.ModelTargets {
+			if t.Kind == "logical-model" {
+				if err := check("route "+r.ID, "logical_models", t.LogicalModelID); err != nil {
 					return err
 				}
 			}
@@ -214,7 +203,7 @@ func Validate(records []Record) error {
 	}
 	for _, m := range b.LogicalModels {
 		for _, v := range m.Candidates {
-			if err := check("logical model "+m.ID, "provider_models", recordKey([]string{v.ProviderID, v.UpstreamModel})); err != nil {
+			if err := check("logical model "+m.ID, "providers", v.ProviderID); err != nil {
 				return err
 			}
 		}

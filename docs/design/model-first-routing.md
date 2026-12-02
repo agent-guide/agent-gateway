@@ -7,20 +7,21 @@ Capability status: **Implemented**.
 LLM ingress and model scheduling have independent lifecycles:
 
 ```text
-LLM Route -> ProviderModel -> Provider
-          -> LogicalModel -> candidate ProviderModels -> Providers
+LLM Route -> (Provider, upstream model)
+          -> LogicalModel -> candidate (Provider, upstream model) bindings
 ```
 
-A Provider owns connection and upstream network configuration. A ProviderModel
-identifies one concrete `(provider_id, upstream_model)` and owns its enabled
-state, capability overrides and optional credential scope. Discovery snapshots
-supply observed model facts; they are not automatically exposed to clients.
-ProviderModel is the concrete model resource, not a logical alias.
+A Provider owns connection and upstream network configuration. An upstream
+binding is identified by `(provider_id, upstream_model)`. Discovery supplies
+model capabilities with provenance. An optional ProviderModel policy sets
+model-level enablement, a capability baseline and a credential scope. Routes
+explicitly expose model names.
 
 A LogicalModel owns its stable `id`, description, disabled state, candidate
-ProviderModel references, selection strategy and bounded candidate fallback.
-Candidates reference the ProviderModel compound identity and carry `weight` and
-`priority`. LogicalModels cannot contain other LogicalModels. The same definition
+bindings, selection strategy and bounded candidate fallback. Each candidate
+carries `weight`, `priority` and optional `capability_overrides`. Overrides
+replace only the fields the candidate supplies, including explicit `false` or
+zero. Unset fields inherit the binding capability baseline. LogicalModels cannot contain other LogicalModels. The same definition
 can serve OpenAI, Anthropic and CC ingress without copying scheduling policy.
 
 An LLM Route owns matching, protocol, VirtualKey requirements, credential
@@ -46,7 +47,7 @@ Request `model` selects a target's name. If omitted, `default_model` selects tha
 name. Adding a catalog model never broadens the route's explicit allowlist.
 Cross-provider selection, fallback and stable aliases belong to LogicalModels.
 
-All LLM routes resolve explicit models. ProviderModel fixes both the Provider
+All LLM routes resolve explicit models. A concrete target fixes both the Provider
 and upstream model; request `model` cannot override that binding or select an
 unexposed upstream model. An omitted model uses the route's `default_model`;
 Provider defaults never select a gateway route target.
@@ -60,9 +61,13 @@ feed the same model catalog snapshots used by dynamic management.
 ## Execution
 
 Protocol parsing derives generic capability and atomic protocol requirements.
-A concrete target resolves one enabled ProviderModel and Provider. A logical
-target reads its independent definition and filters its candidate ProviderModels
-by enabled state, Provider availability and those same requirements. Resolution
+A concrete target resolves one upstream binding on its configured Provider.
+Where a ProviderModel policy exists, its enablement and credential scope apply.
+A logical target filters its candidate bindings using Provider availability,
+model-level enablement and capabilities after applying candidate overrides.
+An explicit binding with no discovered or configured capability facts starts
+with unknown capabilities. Requests that require a specific capability need
+that capability to be enabled in discovery or configuration. Resolution
 rewrites an attempt-local request, preserving the caller's route-visible model.
 Usage distinguishes the route, client model, logical model ID when applicable,
 Provider and upstream model.
@@ -79,9 +84,12 @@ binding first. Only retryable failures advance candidates. A returned stream
 reader ends this retry boundary; later stream failures never restart generation.
 Provider network retries remain Provider-owned.
 
-Discovery refresh is explicit through Admin. Request-time model resolution reads
-in-memory snapshots, never ConfigStore or discovery APIs. Model changes publish
-defensive copies; failed refresh retains the last validated generation.
+The gateway schedules discovery at startup and after publication for active
+bindings without an explicit capability baseline. Admin can refresh a Provider on demand. Upstream calls run
+outside request resolution, which reads in-memory snapshots. A successful
+discovery replaces the Provider snapshot. A failed refresh reports an error and
+retains the last successful model facts. Discovery distinguishes model metadata
+from adapter defaults using `capability_source`.
 
 ## Integrity and persistence
 
@@ -91,8 +99,8 @@ The physical concrete model table is unchanged. The current API and Bundle names
 are ProviderModel, `/admin/llm/models/provider`, and `providerModels`.
 
 Composed manager mutations share the control-plane coordinator. Route writes
-require referenced models, and LogicalModel writes require their candidate
-ProviderModels and Providers. Disabled references still prevent deletion.
+require the referenced Provider or LogicalModel. LogicalModel writes require
+the candidate Providers. Disabled references still prevent deletion.
 ProviderModel deletion is blocked by concrete route targets and logical
 candidates. LogicalModel deletion is blocked by route references. Provider
 deletion is blocked by exposed concrete models, logical

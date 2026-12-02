@@ -1,20 +1,19 @@
 # Configure concrete and logical models
 
-Use a ProviderModel to expose a registered concrete model. Use a LogicalModel
-when clients need a stable model backed by selectable concrete candidates.
-Both are exposed through the same `models` route policy.
+A concrete route can expose a model by Provider ID and upstream model name.
+Use a LogicalModel for a stable alias, candidate selection, capability
+overrides or fallback. Both use the `models` route policy.
 
 1. Create Providers with their connection settings.
-2. Register ProviderModels by `(provider_id, upstream_model)`, with `enabled: true`.
-3. Refresh discovery through `POST /admin/llm/models/providers/{provider_id}/refresh`,
-   or supply `capability_overrides` for known model capabilities.
-4. Create a LogicalModel when candidate selection or fallback is needed.
-5. Create a route with explicit model references and route-visible names.
-6. Grant the route to a VirtualKey.
+2. Use `GET /admin/llm/models/providers/{provider_id}/discovered` to check
+   model names and capabilities. To refresh immediately, use
+   `POST /admin/llm/models/providers/{provider_id}/refresh`.
+3. Create a route with explicit model bindings or references to LogicalModels.
+4. Grant the route to a VirtualKey.
 
 The complete [model Bundle example](../../examples/gateway.bundle.llm.logical-model.yaml)
-includes Providers, ProviderModels, a shared LogicalModel, a logical route and
-a VirtualKey. Apply it with:
+includes Providers, a shared LogicalModel, a logical route and a VirtualKey.
+Validate and apply it with the following commands.
 
 ```sh
 agwctl validate -f examples/gateway.bundle.llm.logical-model.yaml
@@ -52,8 +51,10 @@ and a differing name is rejected. These routes have no candidate fallback.
 A route cannot mix ProviderModel and LogicalModel targets or directly expose
 multiple Providers. Use a LogicalModel for cross-provider selection or aliases.
 
-Configure `strategy`, candidate weights and
-priorities, and `fallback` on the independent LogicalModel.
+Configure `strategy`, candidate weights and priorities, and `fallback` on the
+LogicalModel. Set `capability_overrides` on a candidate when the discovered
+capabilities need adjustment. An explicit `false` disables a capability and
+omitted fields inherit the binding capabilities.
 
 Reuse the same LogicalModel from additional `openai`, `anthropic` or `cc` routes.
 An update to the LogicalModel affects every reference without rewriting routes;
@@ -74,11 +75,15 @@ Use `agwctl model provider list|get|delete` and
 `agwctl model logical list|get|delete` to inspect or remove models. Create and
 update them through Admin or Bundle apply; `agwctl export` includes both families.
 
-Credential selection settings remain route-owned. Model targets can select the
-ProviderModel's custom credential scope before Provider-scoped credentials.
-All route targets resolve registered models; there is no Provider passthrough.
-Static Bundles support the same `providerModels`, `logicalModels` and route
-references. In Caddyfile, use `provider_model <provider-id> <upstream-model>` and
-`target model <provider-id> <upstream-model>`. Logical resources use
+Optional ProviderModel policies provide model-level enablement, capabilities
+and custom credential scopes. The gateway warms discovery for active bindings
+that need a capability baseline from the Provider. Features such as streaming, tools and vision use the cached
+capabilities or explicit configuration. Plain requests can use the route
+binding while discovery is pending. Discovery uses the Provider's own
+connection settings. When the model list is unavailable, set the capabilities
+your clients need in a ProviderModel policy or on the LogicalModel candidate.
+
+In Caddyfile, use `target model <provider-id> <upstream-model>`. Static Bundles
+accept the same bindings and optional policies. Logical resources use
 `logical_model <id>` with candidates, and routes use
 `target logical <name> <logical-model-id>`. Static models are read-only via Admin.

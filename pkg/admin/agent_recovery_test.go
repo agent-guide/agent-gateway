@@ -14,12 +14,20 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 )
 
+func storedChatRouteFixture() *routecore.RouteConfig {
+	return &routecore.RouteConfig{
+		ID: "chat", Kind: routecore.RouteKindLLM, Protocol: "openai",
+		MatchPolicy:  routecore.RouteMatchPolicy{PathPrefix: "/chat"},
+		TargetPolicy: json.RawMessage(`{"model_targets":[{"kind":"provider-model","provider_id":"openai","upstream_model":"gpt-4.1"}]}`),
+	}
+}
+
 func TestRouteDeletionConflictDuringPendingAgentDeletion(t *testing.T) {
 	store := &testRouteStore{items: map[string]*routecore.RouteConfig{
-		"chat":  {ID: "chat", Kind: routecore.RouteKindLLM, Protocol: "openai", MatchPolicy: routecore.RouteMatchPolicy{PathPrefix: "/chat"}},
+		"chat":  storedChatRouteFixture(),
 		"tools": {ID: "tools", Kind: routecore.RouteKindMCP, Protocol: "mcp", MatchPolicy: routecore.RouteMatchPolicy{PathPrefix: "/tools"}},
 	}}
-	g := newTestAgentGateway(&testConfigStore{routeStore: store, agentStore: newAgentConfigStore()}, nil, nil, nil, nil)
+	g := newTestAgentGateway(&testConfigStore{routeStore: store, agentStore: newAgentConfigStore()}, nil, nil, nil, nil, disabledAdminProviders("openai"))
 	t.Cleanup(g.Close)
 	a := agent.Agent{
 		ID: "a", Name: "a", Disabled: true,

@@ -73,15 +73,14 @@
           <span class="kicker">routing</span>
           <h3>逻辑模型路由</h3>
           <p>
-            先注册具体的 ProviderModel，再通过独立的 LogicalModel 复用这些绑定，
-            实现跨提供商选择与回退。路由显式暴露其中一种模型引用；
-            注册模型不会自动开放客户端访问，必须由路由发布。
+            可直接引用上游模型，也可通过可复用的 LogicalModel 实现跨提供商选择与回退。
+            每条路由决定客户端可以调用哪些模型名称。
           </p>
         </div>
         <ul class="feature-list">
           <li><b>LogicalModel</b> 可暴露 <code>chat-default</code> 等别名，候选选择、调度和回退由逻辑模型管理。</li>
           <li><b>ProviderModel</b> 显式发布同一 Provider 下的具体上游绑定，使用真实模型名。</li>
-          <li><b>模型目录</b> 发现上游模型，独立管理 ProviderModel 和 LogicalModel；客户端模型列表只返回路由已暴露的名称。</li>
+          <li><b>模型目录</b> 发现上游模型能力，并按逻辑模型候选调整能力。客户端模型列表只返回路由已暴露的名称。</li>
           <li><b>协议适配</b> 支持 OpenAI Chat/Responses、Anthropic Messages 与 Claude Code 入口，按能力筛选候选；受支持的 Responses 转换保留工具命名空间内的独立身份。</li>
         </ul>
       </div>

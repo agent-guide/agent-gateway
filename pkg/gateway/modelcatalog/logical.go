@@ -9,6 +9,7 @@ import (
 
 	"github.com/agent-guide/agent-gateway/pkg/configmgr"
 	"github.com/agent-guide/agent-gateway/pkg/configstore"
+	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 )
 
 type SelectionStrategy string
@@ -25,10 +26,67 @@ type FallbackPolicy struct {
 }
 
 type ModelCandidate struct {
-	ProviderID    string `json:"provider_id"`
-	UpstreamModel string `json:"upstream_model"`
-	Weight        int    `json:"weight,omitempty"`
-	Priority      int    `json:"priority,omitempty"`
+	ProviderID          string                   `json:"provider_id"`
+	UpstreamModel       string                   `json:"upstream_model"`
+	Weight              int                      `json:"weight,omitempty"`
+	Priority            int                      `json:"priority,omitempty"`
+	CapabilityOverrides ModelCapabilityOverrides `json:"capability_overrides,omitzero"`
+}
+
+// ModelCapabilityOverrides changes individual capabilities on one logical
+// candidate. A nil field inherits the provider model's capability.
+type ModelCapabilityOverrides struct {
+	Streaming       *bool `json:"streaming,omitempty"`
+	Tools           *bool `json:"tools,omitempty"`
+	Vision          *bool `json:"vision,omitempty"`
+	Embeddings      *bool `json:"embeddings,omitempty"`
+	ContextWindow   *int  `json:"context_window,omitempty"`
+	MaxOutputTokens *int  `json:"max_output_tokens,omitempty"`
+}
+
+func (o *ModelCapabilityOverrides) UnmarshalJSON(data []byte) error {
+	type overrides ModelCapabilityOverrides
+	var decoded overrides
+	if err := decodeModelJSON(data, &decoded); err != nil {
+		return err
+	}
+	*o = ModelCapabilityOverrides(decoded)
+	return nil
+}
+
+func (o ModelCapabilityOverrides) Apply(caps provider.ModelCapabilities) provider.ModelCapabilities {
+	caps.Streaming = withOverride(caps.Streaming, o.Streaming)
+	caps.Tools = withOverride(caps.Tools, o.Tools)
+	caps.Vision = withOverride(caps.Vision, o.Vision)
+	caps.Embeddings = withOverride(caps.Embeddings, o.Embeddings)
+	caps.ContextWindow = withOverride(caps.ContextWindow, o.ContextWindow)
+	caps.MaxOutputTokens = withOverride(caps.MaxOutputTokens, o.MaxOutputTokens)
+	return caps
+}
+
+func withOverride[T any](value T, override *T) T {
+	if override != nil {
+		return *override
+	}
+	return value
+}
+
+func copyOverride[T any](value *T) *T {
+	if value == nil {
+		return nil
+	}
+	return new(*value)
+}
+
+func (o ModelCapabilityOverrides) clone() ModelCapabilityOverrides {
+	return ModelCapabilityOverrides{
+		Streaming:       copyOverride(o.Streaming),
+		Tools:           copyOverride(o.Tools),
+		Vision:          copyOverride(o.Vision),
+		Embeddings:      copyOverride(o.Embeddings),
+		ContextWindow:   copyOverride(o.ContextWindow),
+		MaxOutputTokens: copyOverride(o.MaxOutputTokens),
+	}
 }
 
 // LogicalModel owns model scheduling independently of any HTTP ingress.
@@ -73,12 +131,18 @@ func (m LogicalModel) Validate() error {
 		if c.ProviderID == "" || c.UpstreamModel == "" || seen[key] || c.Weight < 0 || c.Weight > 1000000 {
 			return fmt.Errorf("logical model %q has an invalid or duplicate candidate", m.ID)
 		}
+		if withOverride(0, c.CapabilityOverrides.ContextWindow) < 0 || withOverride(0, c.CapabilityOverrides.MaxOutputTokens) < 0 {
+			return fmt.Errorf("logical model %q candidate %q/%q has negative capability limits", m.ID, c.ProviderID, c.UpstreamModel)
+		}
 		seen[key] = true
 	}
 	return nil
 }
 func (m LogicalModel) Clone() LogicalModel {
 	m.Candidates = append([]ModelCandidate(nil), m.Candidates...)
+	for i := range m.Candidates {
+		m.Candidates[i].CapabilityOverrides = m.Candidates[i].CapabilityOverrides.clone()
+	}
 	return m
 }
 func DecodeStoredLogicalModel(data []byte) (any, error) {
@@ -185,13 +249,6 @@ func (s *service) refreshModels(ctx context.Context) error {
 			lm[v.ID] = v
 		}
 	}
-	for _, m := range lm {
-		for _, c := range m.Candidates {
-			if _, ok := pm[[2]string{c.ProviderID, c.UpstreamModel}]; !ok {
-				return fmt.Errorf("logical model %q references missing ProviderModel %q/%q", m.ID, c.ProviderID, c.UpstreamModel)
-			}
-		}
-	}
 	if s.validateGeneration != nil {
 		logical := make([]LogicalModel, 0, len(lm))
 		for _, m := range lm {
@@ -264,17 +321,6 @@ func (s *service) mutateLogical(ctx context.Context, action configmgr.MutationAc
 		if s.logicalStore == nil {
 			return fmt.Errorf("logical model store is not configured")
 		}
-		if m != nil {
-			for _, c := range m.Candidates {
-				_, ok, err := s.GetProviderModel(ctx, c.ProviderID, c.UpstreamModel)
-				if err != nil {
-					return err
-				}
-				if !ok {
-					return fmt.Errorf("provider model %q/%q is not configured", c.ProviderID, c.UpstreamModel)
-				}
-			}
-		}
 		var err error
 		switch action {
 		case configmgr.MutationCreate:
@@ -303,6 +349,8 @@ func RetireProviderModels(svc Service, id string) {
 	if s, ok := svc.(*service); ok {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		delete(s.discovery.watched, id)
+		delete(s.discovery.pending, id)
 		for key := range s.models {
 			if key[0] == id {
 				delete(s.models, key)

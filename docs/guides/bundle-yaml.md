@@ -97,7 +97,7 @@ See:
 
 ## Model Bundle Example
 
-Use `providerModels` for concrete model facts, `logicalModels` for shared candidate
+Use optional `providerModels` for model-level policies and `logicalModels` for shared candidate
 selection and fallback, and `llmRoutes` with `target_policy.type: models` to expose
 explicit references under route-visible names. Apply creates Providers first,
 then ProviderModels, LogicalModels and LLM Routes. Each write is independent.

@@ -31,7 +31,7 @@ type RouteConfigManager struct {
 	// Serializes full-generation validation, persistence and publication.
 	writeMu            sync.Mutex
 	guard              configmgr.MutationGuard[RouteConfig]
-	validateReferences func([]RouteConfig) error
+	validateReferences func(context.Context, []RouteConfig) error
 
 	mu            sync.RWMutex
 	table         *routeTable
@@ -43,7 +43,7 @@ func NewRouteConfigManager(store configstore.ConfigStore, guards ...configmgr.Mu
 	m := &RouteConfigManager{guard: configmgr.SelectMutationGuard(guards)}
 	m.base = configmgr.NewBaseConfigManager(store, configmgr.Definition[RouteConfig]{
 		DisableListCache: true,
-		ValidateSnapshot: func(routes []RouteConfig) error { return m.validateSnapshot(routes) },
+		ValidateSnapshot: m.validateSnapshot,
 		GetID:            routeConfigID,
 		Decode:           decodeRouteConfigItem,
 		Clone:            cloneRouteConfig,
@@ -96,7 +96,7 @@ func (m *RouteConfigManager) InitStaticRoutes(routes []RouteConfig) error {
 			candidate = append(candidate, r)
 		}
 	}
-	if err := m.validateSnapshot(candidate); err != nil {
+	if err := m.validateSnapshot(context.Background(), candidate); err != nil {
 		return err
 	}
 	m.base.InitStatic(staticRoutes)
@@ -193,7 +193,7 @@ func (m *RouteConfigManager) create(ctx context.Context, route RouteConfig, tag 
 		return fmt.Errorf("route id is required")
 	}
 	route = normalizeRouteConfigTimestamps(route, time.Now().UTC(), true)
-	if err := m.validateSnapshot(append(m.base.Snapshot(configmgr.ListQuery{}), route)); err != nil {
+	if err := m.validateRouteWrite(ctx, route, append(m.base.Snapshot(configmgr.ListQuery{}), route)); err != nil {
 		return err
 	}
 	if err := m.base.CreatePrepared(ctx, route.ID, storedRouteConfig{route: route, tag: tag}, route); err != nil {
@@ -230,7 +230,7 @@ func (m *RouteConfigManager) update(ctx context.Context, routeID string, route R
 	if !found {
 		return fmt.Errorf("%w: %q", ErrRouteNotConfigured, routeID)
 	}
-	if err := m.validateSnapshot(candidate); err != nil {
+	if err := m.validateRouteWrite(ctx, route, candidate); err != nil {
 		return err
 	}
 	if err := m.base.Update(ctx, routeID, route); err != nil {
@@ -416,24 +416,35 @@ func requestHost(r *http.Request) string {
 }
 
 // SetReferenceValidator installs domain validation before a candidate route generation is published.
-// The callback runs under writeMu and must only read in-memory dependency snapshots.
-func (m *RouteConfigManager) SetReferenceValidator(validate func([]RouteConfig) error) error {
+// The callback runs under writeMu and must not reenter the route manager.
+func (m *RouteConfigManager) SetReferenceValidator(ctx context.Context, validate func(context.Context, []RouteConfig) error) error {
 	m.writeMu.Lock()
 	defer m.writeMu.Unlock()
 	if validate != nil {
-		if err := validate(m.base.Snapshot(configmgr.ListQuery{})); err != nil {
+		if err := validate(ctx, m.base.Snapshot(configmgr.ListQuery{})); err != nil {
 			return err
 		}
 	}
 	m.validateReferences = validate
 	return nil
 }
-func (m *RouteConfigManager) validateSnapshot(routes []RouteConfig) error {
+func (m *RouteConfigManager) validateSnapshot(ctx context.Context, routes []RouteConfig) error {
 	if err := ValidateRouteConfigs(routes); err != nil {
 		return err
 	}
+	return m.validateRouteReferences(ctx, routes)
+}
+
+func (m *RouteConfigManager) validateRouteWrite(ctx context.Context, route RouteConfig, candidate []RouteConfig) error {
+	if err := ValidateRouteConfigs(candidate); err != nil {
+		return err
+	}
+	return m.validateRouteReferences(ctx, []RouteConfig{route})
+}
+
+func (m *RouteConfigManager) validateRouteReferences(ctx context.Context, routes []RouteConfig) error {
 	if m.validateReferences != nil {
-		return m.validateReferences(routes)
+		return m.validateReferences(ctx, routes)
 	}
 	return nil
 }

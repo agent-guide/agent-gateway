@@ -4,8 +4,8 @@ This guide covers how provider objects are used in `agent-gateway`, how to defin
 
 ## What A Provider Does
 
-A provider defines one upstream LLM backend configuration. Routes expose registered
-ProviderModels that bind to one Provider and upstream model, or LogicalModels
+A provider defines one upstream LLM backend configuration. Routes expose upstream
+model bindings from one Provider, or LogicalModels
 that select among those concrete bindings. Every LLM route uses explicit model
 references; Provider-only targets are not supported.
 

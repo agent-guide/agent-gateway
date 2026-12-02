@@ -20,15 +20,16 @@ const (
 )
 
 type ProviderModelSnapshot struct {
-	ProviderID    string                     `json:"provider_id"`
-	ProviderType  string                     `json:"provider_type"`
-	UpstreamModel string                     `json:"upstream_model"`
-	DisplayName   string                     `json:"display_name,omitempty"`
-	Description   string                     `json:"description,omitempty"`
-	Capabilities  provider.ModelCapabilities `json:"capabilities,omitempty"`
-	Status        SnapshotStatus             `json:"status"`
-	FetchedAt     time.Time                  `json:"fetched_at"`
-	LastError     string                     `json:"last_error,omitempty"`
+	ProviderID       string                         `json:"provider_id"`
+	ProviderType     string                         `json:"provider_type"`
+	UpstreamModel    string                         `json:"upstream_model"`
+	DisplayName      string                         `json:"display_name,omitempty"`
+	Description      string                         `json:"description,omitempty"`
+	Capabilities     provider.ModelCapabilities     `json:"capabilities,omitempty"`
+	CapabilitySource provider.ModelCapabilitySource `json:"capability_source,omitempty"`
+	Status           SnapshotStatus                 `json:"status"`
+	FetchedAt        time.Time                      `json:"fetched_at"`
+	LastError        string                         `json:"last_error,omitempty"`
 }
 
 type ProviderModel struct {

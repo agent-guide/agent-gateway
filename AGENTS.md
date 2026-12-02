@@ -9,7 +9,7 @@ The current primary LLM path is:
 2. `agent_route_dispatcher` matches an incoming HTTP request to a route
 3. the route's `protocol` selects the protocol adapter (`openai` or `anthropic`)
 4. the gateway validates the VirtualKey
-5. model exposure routes resolve an explicit ProviderModel or independent LogicalModel reference to one concrete `(provider_id, upstream_model)` binding
+5. model exposure routes resolve an explicit upstream model binding or independent LogicalModel reference to one concrete `(provider_id, upstream_model)` binding
 6. the credential manager invokes the configured external refresh command for an expiring `oauth_token` credential when required
 7. the selected provider executes `Generate` or `Stream`
 
@@ -275,7 +275,7 @@ HTTP request
   -> if execution is local: serve without provider/candidate/credential resolution
   -> otherwise: filter candidates by generic capabilities and AST-derived atomic protocol features
   -> if route uses model targets: resolve the requested route model name to one concrete binding and rewrite request model
-  -> concrete targets resolve their registered ProviderModel binding
+  -> concrete targets resolve their explicit upstream binding with cached discovery and optional model policy
   -> select a credential and invoke the external refresher when close to expiry
   -> resolve provider instance
   -> provider.Chat(...) or provider.StreamChat(...)
@@ -294,7 +294,7 @@ The main config lives in the global `agent_gateway` block.
 Important current directives:
 
 - internal extensions are independent of Caddyfile and use ConfigStore as their sole configuration source; manage them through Admin API or Bundle apply. Caddyfile/Caddy JSON and standalone static Bundles reject extension configuration
-- Standalone static Bundles load Providers, ProviderModels, LogicalModels and
+- Standalone static Bundles load Providers, optional ProviderModel policies, LogicalModels and
   LLM routes. Manage Agents and Agent/MCP routes through Admin or Bundle apply.
 - `online.agentguide.community.limiter` schema 1 selects a linked backend using
   `backend_module_id`, `backend_type`, `timeout_ms` (1–1000, default 100) and
@@ -307,7 +307,7 @@ Important current directives:
   refresh; request admission always uses the current prepared handle
 - `provider_types` is startup-only provider type availability; when omitted all registered provider types are enabled
 - providers use `provider_type <name>`
-- LLM `type: models` routes expose named `provider-model` references (Provider ID + upstream model) or `logical-model` references (`logical_model_id`). ProviderModels and LogicalModels are independent catalog resources; scheduling and fallback belong to LogicalModel. Model registration never implicitly expands route exposure. Caddyfile/Caddy JSON and standalone static Bundles support model declarations and references. Static models are read-only through Admin; static/dynamic identity conflicts fail loading. Old inline logical definitions require offline `extract-models` repair.
+- LLM `type: models` routes expose named `provider-model` bindings (Provider ID + upstream model) or `logical-model` references (`logical_model_id`). Concrete targets and logical candidates can use upstream discovery without a ProviderModel record. Explicit route exposure controls client access. LogicalModel owns scheduling, fallback and per-candidate capability overrides. Caddyfile/Caddy JSON and standalone static Bundles accept optional ProviderModel policies and LogicalModel declarations. Static models are read-only through Admin; static/dynamic identity conflicts fail loading. Old inline logical definitions require offline `extract-models` repair.
 - LLM routes use `protocol <openai|anthropic|cc>` and MCP routes use `protocol mcp`. Agent ingress routes use Agent Turn Protocol (`protocol: at`, the default) or native A2A (`protocol: a2a`, HTTP Agent Path A). SQLite store registration upgrades legacy AgentRoute protocol values before loading the routes. See `docs/design/http-agent-runtime.md`.
 - `runtime.acp.launcher` names a deployment-owned ACP v1 stdio adapter. A launcher
   defines its executable, fixed startup arguments, and optional `cwd_flag`
@@ -328,7 +328,7 @@ Important current directives:
   This transport setting includes `count_tokens` and is independent of other
   protocol/Admin limits, Provider network settings and VirtualKey admission.
 - auth uses `virtualkey`, not `local_api_key`
-- Provider-only targets (`direct-provider`, `provider_target`, outer `provider_id`) are rejected. Offline `convert-target` requires an explicit `data.models` allowlist and transactionally creates ProviderModels plus route references; no model is inferred from Provider defaults. Static model input reaches both hosts via `StaticProviderModels` and `StaticLogicalModels`.
+- Provider-only targets (`direct-provider`, `provider_target`, outer `provider_id`) are rejected. Offline `convert-target` requires an explicit `data.models` allowlist and transactionally writes route bindings and any explicitly requested ProviderModel policies; no model is inferred from Provider defaults. Static model input reaches both hosts via `StaticProviderModels` and `StaticLogicalModels`.
 - Agent `policy.budget` must be absent or null: non-null budgets are unsupported
   and rejected on writes and stored loading/Refresh. Agent depth remains a
   builtin-host check, independent of the process-level dispatcher depth limit.

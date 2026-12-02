@@ -52,15 +52,13 @@ providers:
   - id: p
     provider_type: openai
     base_url: %s/v1
-providerModels:
-  - provider_id: p
-    upstream_model: m
-    enabled: true
 logicalModels:
   - id: shared
     candidates:
       - provider_id: p
         upstream_model: m
+        capability_overrides:
+          tools: false
 llmRoutes:
   - id: r
     protocol: openai
@@ -98,11 +96,10 @@ llmRoutes:
 		return out
 	}
 	first := run("apply", "-f", path)
-	if !strings.Contains(first, `"logical_model"`) {
+	if !strings.Contains(first, `"logical_model"`) || strings.Contains(first, `"provider_model"`) {
 		t.Fatalf("logical resource missing from apply: %s", first)
 	}
 	run("model", "logical", "get", "shared")
-	run("model", "provider", "get", "p", "m")
 	exported := filepath.Join(t.TempDir(), "export.yaml")
 	run("export", "-f", exported)
 	b, err := bundlepkg.LoadFile(exported)
@@ -112,8 +109,12 @@ llmRoutes:
 	if err := b.ValidateForConfigStore(); err != nil {
 		t.Fatal(err)
 	}
-	if len(b.ProviderModels) != 1 || len(b.LogicalModels) != 1 || len(b.LLMRoutes) != 2 {
-		t.Fatalf("export lost model resources: %+v", b)
+	if len(b.ProviderModels) != 0 || len(b.LogicalModels) != 1 || len(b.LLMRoutes) != 2 {
+		t.Fatalf("export changed model resources: %+v", b)
+	}
+	tools := b.LogicalModels[0].Candidates[0].CapabilityOverrides.Tools
+	if tools == nil || *tools {
+		t.Fatalf("export lost explicit tools=false: %+v", b.LogicalModels[0])
 	}
 	second := run("apply", "-f", exported)
 	var summary gatewayApplySummary
@@ -125,5 +126,4 @@ llmRoutes:
 			t.Fatalf("model/route round trip drift: %s", second)
 		}
 	}
-
 }

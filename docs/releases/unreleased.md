@@ -1,5 +1,10 @@
 # Unreleased
 
+- LLM routes and LogicalModel candidates can reference upstream models directly.
+  The gateway discovers capabilities off the request path for active bindings
+  without an explicit capability baseline. LogicalModel candidates can
+  override individual capabilities. Existing model policies continue to apply.
+
 - The default AgentRoute ingress is now named **Agent Turn Protocol**, with
   `at` as its configuration value. SQLite store registration migrates stored
   AgentRoutes from `protocol: agent` to `at`. Use `at` in Admin writes and Bundles.

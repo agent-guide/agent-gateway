@@ -28,7 +28,11 @@ func TestModelResourceAdminLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(g.Close)
-	if err := g.ProviderManager().CreateConfig(t.Context(), provider.ProviderConfig{Id: "p", ProviderType: "openai"}); err != nil {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"m"}]}`))
+	}))
+	t.Cleanup(upstream.Close)
+	if err := g.ProviderManager().CreateConfig(t.Context(), provider.ProviderConfig{Id: "p", ProviderType: "openai", BaseURL: upstream.URL}); err != nil {
 		t.Fatal(err)
 	}
 	h := NewHandler(g, nil)
@@ -42,8 +46,9 @@ func TestModelResourceAdminLifecycle(t *testing.T) {
 			t.Fatalf("%s %s = %d want %d: %s", method, path, rec.Code, want, rec.Body.String())
 		}
 	}
+	request(http.MethodPost, "/admin/llm/models/logical", `{"id":"chat","candidates":[{"provider_id":"p","upstream_model":"m","capability_overrides":{"vison":false}}]}`, 400)
+	request(http.MethodPost, "/admin/llm/models/logical", `{"id":"chat","candidates":[{"provider_id":"p","upstream_model":"m","capability_overrides":{"vision":true}}]}`, 201)
 	request(http.MethodPost, "/admin/llm/models/provider", `{"provider_id":"p","upstream_model":"m","enabled":true}`, 201)
-	request(http.MethodPost, "/admin/llm/models/logical", `{"id":"chat","candidates":[{"provider_id":"p","upstream_model":"m"}]}`, 201)
 	request(http.MethodGet, "/admin/llm/models/logical", "", 200)
 	request(http.MethodGet, "/admin/llm/models/logical/chat", "", 200)
 	request(http.MethodPut, "/admin/llm/models/logical/chat", `{"id":"other","candidates":[{"provider_id":"p","upstream_model":"m"}]}`, 400)
@@ -55,6 +60,6 @@ func TestModelResourceAdminLifecycle(t *testing.T) {
 	request(http.MethodDelete, "/admin/llm/models/logical/chat", "", 200)
 	request(http.MethodDelete, "/admin/llm/models/provider/p/m", "", 200)
 	request(http.MethodGet, "/admin/llm/models/logical/chat", "", 404)
-	request(http.MethodPut, "/admin/llm/models/logical/chat", `{"candidates":[{"provider_id":"p","upstream_model":"missing"}]}`, 400)
+	request(http.MethodPut, "/admin/llm/models/logical/chat", `{"candidates":[{"provider_id":"p","upstream_model":"missing"}]}`, 404)
 	request(http.MethodPost, "/admin/llm/routes", `{"id":"legacy","protocol":"openai","target_policy":{"type":"logical-model","model_targets":[]}}`, 400)
 }

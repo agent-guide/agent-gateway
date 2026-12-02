@@ -10,16 +10,18 @@ import (
 
 	"github.com/agent-guide/agent-gateway/pkg/gateway"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
+	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
+	openaiprovider "github.com/agent-guide/agent-gateway/pkg/llm/provider/openai"
 	"go.uber.org/zap"
 )
 
 func TestStandaloneLLMRequestBodyLimit(t *testing.T) {
 	g := gateway.NewAgentGateway()
-	if err := g.Bootstrap(t.Context(), gateway.BootstrapOptions{StaticProviderModels: fixtureProviderModels([]routecore.RouteConfig{{
-		ID: "cc", Kind: routecore.RouteKindLLM, Protocol: routecore.RouteProtocolCC,
-		MatchPolicy:  routecore.RouteMatchPolicy{PathPrefix: "/probe"},
-		TargetPolicy: []byte(`{"default_model":"gpt-4.1","model_targets":[{"name":"gpt-4.1","kind":"provider-model","provider_id":"unused","upstream_model":"gpt-4.1"}]}`),
-	}}, nil), StaticLLMRoutes: []routecore.RouteConfig{{
+	upstream, err := openaiprovider.New(provider.ProviderConfig{Id: "unused", ProviderType: "openai", Disabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Bootstrap(t.Context(), gateway.BootstrapOptions{StaticProviders: map[string]provider.Provider{"unused": upstream}, StaticLLMRoutes: []routecore.RouteConfig{{
 		ID: "cc", Kind: routecore.RouteKindLLM, Protocol: routecore.RouteProtocolCC,
 		MatchPolicy:  routecore.RouteMatchPolicy{PathPrefix: "/probe"},
 		TargetPolicy: []byte(`{"default_model":"gpt-4.1","model_targets":[{"name":"gpt-4.1","kind":"provider-model","provider_id":"unused","upstream_model":"gpt-4.1"}]}`),

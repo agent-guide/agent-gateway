@@ -55,6 +55,7 @@ HTTP credential revocation remains allowed and fails closed at live lookup.
 
 Provider unconfirmed commits/cache publication failures record a pending
 operation. GetConfig, ResolveProvider and conflicting mutations fail closed;
+individual route writes validate dependencies of the route being written.
 Recover rereads authoritative Provider/model facts and verifies the stored
 Provider ID matches the requested key before clearing it. Shipping
 Agent backends receive `RuntimeControls.CheckExecution`; preserve this gate when
@@ -79,7 +80,7 @@ environment expansion and local validation. CLI apply/export execution belongs
 in `pkg/distribution/ctlcmd`; standalone startup consumes the shared schema.
 Keep Bundle loading outside the request path and the gateway runtime core
 independent of this configuration entry package.
-Static Bundles accept Providers, ProviderModels, LogicalModels and LLM routes.
+Static Bundles accept Providers, optional ProviderModel policies, LogicalModels and LLM routes.
 Reject Agent definitions and Agent/MCP routes in startup-only Bundles.
 
 ## Route id convention (`llmroute`, `mcproute`, `agentroute`)
@@ -116,7 +117,7 @@ timeouts/retries; independent LogicalModels own candidate fallback.
 
 Current route modes:
 
-- `type: models`: `model_targets` explicitly references ProviderModels or LogicalModels under unique route-visible names, with optional `default_model`; no inline candidates or scheduling
+- `type: models`: `model_targets` explicitly references upstream bindings or LogicalModels under unique route-visible names, with optional `default_model`; no inline candidates or scheduling
 
 Expanded LLM routes use a concrete `*RouteModelPolicy` target, never an interface.
 Policy JSON decoding owns discriminator and strict-field validation; only the
@@ -125,7 +126,7 @@ shared `routecore.RouteConfig` envelope retains raw target JSON.
 All LLM routes expose explicit model references; no Provider-only target or
 request-time upstream-name bypass remains. Reject removed fields at raw,
 typed, static and dynamic boundaries. The offline converter requires an explicit
-model allowlist and creates concrete model records in the same transaction.
+model allowlist and publishes concrete bindings and any explicit model policies in the same transaction.
 
 Caddyfile/Caddy JSON and startup Bundles support both model resource families.
 Static definitions are read-only through Admin and remain snapshot-owned;
@@ -138,10 +139,15 @@ The route model uses `protocol` and `require_virtual_key`. Do not reintroduce th
 
 ## `modelcatalog/`
 
-This package owns ProviderModel discovery/facts and independent LogicalModel scheduling.
-ProviderModels retain compound `(provider_id, upstream_model)` identities; LogicalModels
-have stable IDs and candidate ProviderModel references. Both publish defensive snapshots;
-request resolution never reads ConfigStore or invokes discovery. Startup and Refresh
+This package owns upstream model discovery, optional ProviderModel policies,
+and independent LogicalModel scheduling. Concrete routes and logical candidates
+reference `(provider_id, upstream_model)` directly and require a Provider at
+startup, on Refresh and on writes. ProviderModel policies also require a Provider.
+LogicalModels have stable IDs and support field-level capability overrides
+per candidate. The gateway warms discovery for active bindings without a capability baseline off the request
+path and retains the last successful model facts on refresh failure. Request
+resolution reads snapshots, with explicit binding and unknown capabilities before
+discovery. Startup and Refresh
 reject duplicate decoded ProviderModel identities. Failed Refresh retains the last
 validated generation. Composed mutations share the control-plane coordinator.
 Route references block model deletion; logical candidates also block ProviderModel and

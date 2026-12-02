@@ -336,19 +336,10 @@ func (b *GatewayBundle) validate(_ bool) error {
 		}
 		logicalIDs[m.ID] = true
 	}
-	pmKeys := map[[2]string]bool{}
 	for _, m := range b.ProviderModels {
-		pmKeys[[2]string{m.ProviderID, m.UpstreamModel}] = true
 		if len(b.Providers) > 0 {
 			if _, ok := providerIDs[m.ProviderID]; !ok {
 				errs.Append(fmt.Errorf("providerModels: missing provider %q", m.ProviderID))
-			}
-		}
-	}
-	for _, m := range b.LogicalModels {
-		for _, c := range m.Candidates {
-			if len(b.ProviderModels) > 0 && !pmKeys[[2]string{c.ProviderID, c.UpstreamModel}] {
-				errs.Append(fmt.Errorf("logicalModels[%q]: missing provider model %q/%q", m.ID, c.ProviderID, c.UpstreamModel))
 			}
 		}
 	}
@@ -373,9 +364,6 @@ func (b *GatewayBundle) validate(_ bool) error {
 		}
 		if p := route.TargetPolicy; p != nil {
 			for _, t := range p.ModelTargets {
-				if t.Kind == "provider-model" && len(b.ProviderModels) > 0 && !pmKeys[[2]string{t.ProviderID, t.UpstreamModel}] {
-					errs.Append(fmt.Errorf("llmRoutes[%q]: missing provider model %q", routeID, t.Name))
-				}
 				if t.Kind == "logical-model" && len(b.LogicalModels) > 0 && !logicalIDs[t.LogicalModelID] {
 					errs.Append(fmt.Errorf("llmRoutes[%q]: missing logical model %q", routeID, t.LogicalModelID))
 				}

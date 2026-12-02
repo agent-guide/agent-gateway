@@ -2,6 +2,7 @@ package dispatcher
 
 import (
 	"context"
+
 	"github.com/agent-guide/agent-gateway/pkg/configstore"
 	"github.com/agent-guide/agent-gateway/pkg/configstore/schema"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/llmroute"
@@ -9,6 +10,19 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 )
+
+type disabledTestProvider struct {
+	provider.Provider
+	id string
+}
+
+func (p disabledTestProvider) Config() provider.ProviderConfig {
+	return provider.ProviderConfig{Id: p.id, ProviderType: "openai", Disabled: true}
+}
+
+func disabledProviderFixture(id string) map[string]provider.Provider {
+	return map[string]provider.Provider{id: disabledTestProvider{id: id}}
+}
 
 // fixtureProviderModels declares concrete dependencies for route test fixtures.
 func fixtureProviderModels(routes []routecore.RouteConfig, backend configstore.ConfigStoreBackend) []modelcatalog.ProviderModel {

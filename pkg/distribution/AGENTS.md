@@ -49,7 +49,7 @@ Run `make test-extension-consumer` when changing this boundary; root `go test
 
 All LLM targets export `type: models` with explicit concrete/logical model
 references. Reject Provider-only targets; offline conversion requires an explicit
-allowlist. Both hosts inject static model resources into the same catalog.
+allowlist. Both hosts inject optional static model policies and LogicalModels into the same catalog.
 
 `AttributeKeys`, `AttributionProducer` and `EventSinks` are explicit code-owned
 runtime inputs, excluded from manifests. Clone owns mutable slices; callbacks
@@ -64,7 +64,7 @@ LLM ingress profiles, SSE cancellation and persisted usage. Keep its provider
 stub on loopback and its event checks content-free. External distributions own
 fixture configuration, probe routes, sinks and backends.
 
-Model Bundle apply order is Providers, ProviderModels, LogicalModels, LLM Routes.
+Model Bundle apply order is Providers, optional ProviderModel policies, LogicalModels, LLM Routes.
 Export includes `providerModels` and `logicalModels`. CLI inventory commands live
 under `model provider` and `model logical`; create/update uses Bundle apply.
 

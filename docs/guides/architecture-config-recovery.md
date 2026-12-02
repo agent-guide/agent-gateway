@@ -21,7 +21,7 @@ families. Route and Agent IDs must be explicit. Use concrete values for fields
 containing environment substitutions when preparing inspection inputs.
 Static input is also checked against startup restrictions. Standalone startup
 Bundles accept only `providers`, `providerModels`, `logicalModels` and
-`llmRoutes`. LLM routes must expose registered concrete or logical model references.
+`llmRoutes`. LLM routes must expose explicit upstream bindings or LogicalModel references.
 
 Agent `resources` declarations may retain deleted Provider or VirtualKey IDs.
 HTTP Agent `auth_ref` may retain a revoked credential. Runtime readiness and
@@ -147,11 +147,12 @@ route names and upstream model names. It never infers access from a Provider's
 default or catalog discovery. Optional `data.default_model` names an exposed
 entry; a single entry becomes the default automatically.
 
-The converter creates missing ProviderModels and replaces the route with explicit
-references in the same SQLite repair transaction. Existing concrete records are
-reused without overwriting their facts. Supply `capability_overrides` in new model
-entries or refresh discovery through Admin before requests needing those features.
-Static repair likewise writes model declarations into the chosen static file.
+The converter replaces the route with explicit bindings in the SQLite repair
+transaction or the chosen static file. Existing model policies still apply. If an
+entry supplies `capability_overrides`, the converter creates a missing policy for
+that binding in the same repair. If the existing policy has different overrides,
+use a `provider_models` `replace` operation before converting the route.
+Discovery supplies capabilities for direct bindings.
 
 Empty values, non-string IDs, and invalid target shapes fail conversion.
 Conversions never pick a winner between conflicting providers or routes.
@@ -245,12 +246,13 @@ Use the following operation to select one manually.
 Run the normal stopped-service repair command with this operation file, an unused
 backup path, and all applicable static configuration. Extraction creates a stable
 route-scoped LogicalModel ID for each old target, preserves route-visible names,
-ProviderModel bindings, effective strategy and fallback, and replaces the route
+upstream model bindings, effective strategy and fallback, and replaces the route
 policy with `type: models` references. The operation inserts independent models
 and updates routes in one SQLite transaction, checks the complete graph, and
-reads it back before commit. For each missing concrete model, include an explicit
-`create` operation in the same repair batch or in the choices supplied to the
-exporter. Conflicting generated IDs require explicit route repair. Inspection
+reads it back before commit. Each binding needs an existing Provider. Add a
+ProviderModel with an explicit `create` operation when the binding needs a
+model policy. Unknown inline target or fallback fields and conflicting generated
+IDs require an explicit route replacement. Inspection
 reports old inline fields without requiring normal startup decoding. After
 extraction, restart and use Admin or Bundle to manage shared definitions.
 

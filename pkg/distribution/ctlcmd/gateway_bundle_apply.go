@@ -244,6 +244,9 @@ func applyProviders(ctx context.Context, client *adminclient.Client, bundle *bun
 }
 
 func applyProviderModels(ctx context.Context, client *adminclient.Client, bundle *bundlepkg.GatewayBundle, record func(kind, id, action string, err error)) error {
+	if len(bundle.ProviderModels) == 0 {
+		return nil
+	}
 	items, err := client.ListProviderModels(ctx, adminclient.ProviderModelListOptions{})
 	if err != nil {
 		return err

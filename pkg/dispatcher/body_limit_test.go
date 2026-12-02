@@ -17,6 +17,7 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/gateway/llmroute"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
+	openaiprovider "github.com/agent-guide/agent-gateway/pkg/llm/provider/openai"
 )
 
 // Exercise the real protocol parsers while stopping before upstream execution.
@@ -56,11 +57,11 @@ func (b *countedBody) Read(p []byte) (int, error) {
 func bodyLimitGateway(t *testing.T, protocol string) *gateway.AgentGateway {
 	t.Helper()
 	g := gateway.NewAgentGateway()
-	if err := g.Bootstrap(t.Context(), gateway.BootstrapOptions{StaticProviderModels: fixtureProviderModels([]routecore.RouteConfig{{
-		ID: "body-limit", Kind: routecore.RouteKindLLM, Protocol: routecore.RouteProtocol(protocol),
-		MatchPolicy:  routecore.RouteMatchPolicy{PathPrefix: "/probe"},
-		TargetPolicy: []byte(`{"default_model":"gpt-4.1","model_targets":[{"name":"gpt-4.1","kind":"provider-model","provider_id":"must-not-resolve","upstream_model":"gpt-4.1"}]}`),
-	}}, nil), StaticLLMRoutes: []routecore.RouteConfig{{
+	upstream, err := openaiprovider.New(provider.ProviderConfig{Id: "must-not-resolve", ProviderType: "openai", Disabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Bootstrap(t.Context(), gateway.BootstrapOptions{StaticProviders: map[string]provider.Provider{"must-not-resolve": upstream}, StaticLLMRoutes: []routecore.RouteConfig{{
 		ID: "body-limit", Kind: routecore.RouteKindLLM, Protocol: routecore.RouteProtocol(protocol),
 		MatchPolicy:  routecore.RouteMatchPolicy{PathPrefix: "/probe"},
 		TargetPolicy: []byte(`{"default_model":"gpt-4.1","model_targets":[{"name":"gpt-4.1","kind":"provider-model","provider_id":"must-not-resolve","upstream_model":"gpt-4.1"}]}`),

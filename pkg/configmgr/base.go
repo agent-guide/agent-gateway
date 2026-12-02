@@ -29,7 +29,7 @@ type Definition[T any] struct {
 	DisableListCache bool
 	// ValidateSnapshot runs before Refresh publishes a complete static/dynamic
 	// generation. Failure retains the previously published dynamic snapshot.
-	ValidateSnapshot func([]T) error
+	ValidateSnapshot func(context.Context, []T) error
 
 	NotConfiguredErr func(id string) error
 	ReadOnlyErr      func(id string) error
@@ -301,7 +301,7 @@ func (m *BaseConfigManager[T]) Refresh(ctx context.Context, query ListQuery) err
 		for _, item := range cached {
 			candidate = append(candidate, item)
 		}
-		if err := m.def.ValidateSnapshot(candidate); err != nil {
+		if err := m.def.ValidateSnapshot(ctx, candidate); err != nil {
 			return err
 		}
 	}

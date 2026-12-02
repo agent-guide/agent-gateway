@@ -20,7 +20,7 @@ func ValidateLLMTargetFields(routeID string, data json.RawMessage) error {
 	}
 	for key := range fields {
 		if strings.EqualFold(key, "provider_id") {
-			return fmt.Errorf("route %q target_policy.provider_id was removed; use an explicit ProviderModel reference in target_policy.model_targets; inspect and explicitly convert existing data with scripts/repair-architecture-config (docs/guides/architecture-config-recovery.md)", routeID)
+			return fmt.Errorf("route %q target_policy.provider_id was removed; use an explicit upstream binding in target_policy.model_targets; inspect and explicitly convert existing data with scripts/repair-architecture-config (docs/guides/architecture-config-recovery.md)", routeID)
 		}
 	}
 	var kind string
@@ -29,7 +29,7 @@ func ValidateLLMTargetFields(routeID string, data json.RawMessage) error {
 		return fmt.Errorf("route %q inline logical-model policy was removed; use models with explicit model references; run scripts/repair-architecture-config", routeID)
 	}
 	if _, ok := fields["provider_target"]; ok || kind == "direct-provider" {
-		return fmt.Errorf("route %q direct-provider was removed; register ProviderModels and expose explicit model_targets; use scripts/repair-architecture-config", routeID)
+		return fmt.Errorf("route %q direct-provider was removed; expose explicit upstream bindings in model_targets; use scripts/repair-architecture-config", routeID)
 	}
 	allowed := map[string]bool{"type": true, "model_targets": true, "default_model": true, "credential_selector": true, "credential_scope_order": true, "credential_type_order": true}
 	for k := range fields {

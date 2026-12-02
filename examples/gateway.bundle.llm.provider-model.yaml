@@ -1,13 +1,13 @@
 apiVersion: gateway.agw/v1alpha1
 kind: GatewayBundle
 
-# Concrete ProviderModels fix the upstream binding. Clients select an explicitly
+# Concrete targets fix the upstream binding. Clients select an explicitly
 # exposed route name; an omitted model uses the route default. Provider defaults
 # never select or expand route model access.
 #
 # This file enables the DeepSeek API-key example. To use another profile,
-# update its ProviderModel declaration and route model reference, along with
-# the route protocol and credential_type_order.
+# change the route's Provider ID, upstream model, default_model, protocol and
+# credential_type_order to match the selected profile.
 providers:
   - id: deepseek-main
     provider_type: deepseek
@@ -95,13 +95,17 @@ providers:
   #   options:
   #     compact: cc
 
-providerModels:
-  - provider_id: deepseek-main
-    upstream_model: deepseek-v4-pro
-    enabled: true
-    capability_overrides:
-      streaming: true
-      tools: true
+# For an endpoint whose model list is unavailable, configure the capabilities
+# required by your clients. Discovery uses the Provider's connection settings.
+# For the claudecode-cli profile above, add:
+# providerModels:
+#   - provider_id: claudecode-cli
+#     upstream_model: claude-sonnet-4-6
+#     enabled: true
+#     capability_overrides:
+#       streaming: true
+#       tools: true
+#       vision: true
 
 llmRoutes:
   - id: chat

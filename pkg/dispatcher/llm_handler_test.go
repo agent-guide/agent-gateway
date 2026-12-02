@@ -29,10 +29,7 @@ func (h *localLLMApiHandler) ServeLLMApi(w http.ResponseWriter, _ *http.Request,
 
 func TestHandlerLocalExecutionSkipsRoutedProvider(t *testing.T) {
 	gw := gateway.NewAgentGateway()
-	if err := gw.Bootstrap(context.Background(), gateway.BootstrapOptions{StaticProviderModels: fixtureProviderModels(mustRouteConfigs(t, []llmroutepkg.LLMRoute{{
-		RouteMetadata: llmroutepkg.RouteMetadata{ID: "local-route", Protocol: llmroutepkg.RouteProtocol("local-stub"), MatchPolicy: llmroutepkg.RouteMatchPolicy{PathPrefix: "/"}},
-		TargetPolicy:  &llmroutepkg.RouteModelPolicy{DefaultModel: "gpt-4.1", ModelTargets: []llmroutepkg.RouteModelTarget{{Name: "gpt-4.1", Kind: "provider-model", ProviderID: "must-not-resolve", UpstreamModel: "gpt-4.1"}}},
-	}}), nil),
+	if err := gw.Bootstrap(context.Background(), gateway.BootstrapOptions{StaticProviders: disabledProviderFixture("must-not-resolve"),
 		StaticLLMRoutes: mustRouteConfigs(t, []llmroutepkg.LLMRoute{{
 			RouteMetadata: llmroutepkg.RouteMetadata{ID: "local-route", Protocol: llmroutepkg.RouteProtocol("local-stub"), MatchPolicy: llmroutepkg.RouteMatchPolicy{PathPrefix: "/"}},
 			TargetPolicy:  &llmroutepkg.RouteModelPolicy{DefaultModel: "gpt-4.1", ModelTargets: []llmroutepkg.RouteModelTarget{{Name: "gpt-4.1", Kind: "provider-model", ProviderID: "must-not-resolve", UpstreamModel: "gpt-4.1"}}},

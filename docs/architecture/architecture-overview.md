@@ -465,7 +465,7 @@ object remains. Each typed value embeds target-free `RouteMetadata`, so raw JSON
 and writable decoded targets cannot coexist. The manager publishes an immutable
 matching table, and kind resolvers privately cache compiled targets by full content
 fingerprint and return defensive copies. See [route generations](../design/route-generations.md). LLM targets select
-explicit ProviderModel or LogicalModel references. MCP targets select a connector; Agent targets select
+explicit upstream bindings or LogicalModel references. MCP targets select a connector; Agent targets select
 an Agent whose runtime definition chooses ACP, builtin, or HTTP execution.
 
 LLM `LLMRoute.TargetPolicy` is a concrete `*RouteModelPolicy` that owns credential
@@ -476,14 +476,16 @@ directly, including the `type: models` discriminator, without interface dispatch
 with `logical_model_id`. Routes cannot mix target kinds. ProviderModel routes
 expose one Provider's models under their real upstream names (`name` defaults to
 `upstream_model`; different aliases are rejected). Cross-provider selection and
-aliases use LogicalModels. ProviderModel owns concrete
-capabilities/enablement/credential scope; independent LogicalModel owns candidate
-references, strategy and fallback. Routes never embed candidate definitions.
-Every target resolves a registered model. Startup and model Refresh reject
-duplicate ProviderModel identities. Request resolution reads snapshots, and
-discovery runs through management operations. Failed model Refresh retains the
-last validated generation. Referenced model deletion is rejected under
-the shared control-plane coordinator, including disabled references.
+aliases use LogicalModels, which own candidate references, strategy and fallback.
+Concrete targets and logical candidates reference the upstream binding directly.
+The gateway warms discovery for active bindings that lack configured capability
+overrides at startup and after publication. Request resolution uses cached model capabilities.
+Optional ProviderModel policies supply model-level enablement, capability
+overrides and credential scope. Capability overrides on a logical candidate
+apply field by field before candidate filtering. Failed configuration refresh
+retains the last validated generation, and failed discovery retains the last
+successful model facts. Referenced model deletion is rejected under the shared
+control-plane coordinator, including disabled references.
 
 Routes do not define a general timeout, retry, quota, or rate-limit policy.
 Provider network configuration owns upstream timeouts and retry settings;

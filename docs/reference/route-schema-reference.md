@@ -58,8 +58,8 @@ If enabled, the gateway accepts a VirtualKey from:
 
 ## `target_policy`
 
-All LLM routes use `type: models`. Targets reference registered ProviderModels
-or independent LogicalModels. Provider-only targets are rejected.
+All LLM routes use `type: models`. Targets reference an upstream binding
+(`provider_id` and `upstream_model`) or an independent LogicalModel. Provider-only targets are rejected.
 
 ### Models Mode
 
@@ -139,7 +139,7 @@ Current static restrictions:
 
 - Caddyfile and startup Bundle model definitions are read-only through Admin
 - static/dynamic model identity conflicts fail startup
-- static and dynamic routes both require explicitly registered model references
+- static and dynamic routes both require explicit upstream bindings or LogicalModel references
 - Caddyfile and standalone startup Bundles accept LLM routes. Configure Agent
   and MCP routes through the Admin API or apply a GatewayBundle to a running gateway.
 

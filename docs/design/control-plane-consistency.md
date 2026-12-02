@@ -7,8 +7,8 @@ Provider/ProviderModel deletion and pending generation recovery described here.
 
 | Relationship | Strength and mutation policy |
 | --- | --- |
-| LLM Route → ProviderModel / LogicalModel | Strong. A write requires every referenced Provider; any static, dynamic or disabled reference blocks Provider deletion. References do not imply exclusive ownership. |
-| ProviderModel → Provider | Owned configuration. Creation/update requires the Provider. Provider deletion atomically removes its overlays in the same SQLite transaction. Discovery cache retirement follows commit. |
+| LLM Route → upstream binding / LogicalModel | Strong. Each route requires an existing Provider for each concrete binding or an existing LogicalModel. LogicalModel candidates also require an existing Provider. Static, dynamic and disabled references participate in deletion checks. |
+| ProviderModel → Provider | Owned configuration. Loading and writing a policy require its Provider. Provider deletion atomically removes its policies in the same SQLite transaction. Discovery cache retirement follows commit. |
 | Provider credential → Provider | Strong ownership metadata. Credentials are never cascade-deleted. Provider deletion is blocked until they are explicitly removed/rebound. Provider type changes cannot strand mismatched credential ownership. Credential writes and Provider mutation share coordination. |
 | Agent.Resources → Provider / MCP service / VirtualKey | Management declarations, not cross-runtime authorization. Retain declarations when those resources are removed; Admin inventory reports `exists=false`. Recreating the same ID reconnects that declaration, without granting access. Builtin definition checks remain in force. |
 | Agent.Routes → LLM/MCP Route | Strong existence/kind dependency. Deletion is blocked while any Agent references the route. LLM dependencies remain shared; MCP exclusivity is unchanged by this contract. |

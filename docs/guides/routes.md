@@ -50,11 +50,11 @@ MCP uses `protocol mcp`, but MCP route behavior is documented separately.
 
 ## Model Targets
 
-All routes use `type: models` and explicitly expose ProviderModel or LogicalModel
-references. A ProviderModel route exposes models from one Provider, using their
+All LLM routes use `type: models` and explicitly expose upstream bindings or
+LogicalModel references. A concrete route exposes models from one Provider, using their
 real upstream model names without aliases. A LogicalModel route exposes logical
 references and owns no candidate selection itself; the LogicalModel selects
-among registered ProviderModels and owns fallback. A route cannot mix kinds or
+among explicitly configured upstream bindings and owns fallback. A route cannot mix kinds or
 use multiple Providers directly. Use separate routes or a LogicalModel instead.
 
 Request `model` selects a route-visible name. An omitted model uses the route's
@@ -64,10 +64,6 @@ route's allowlist. See the [configuration guide](logical-model-routing.md).
 Static Caddyfile example:
 
 ```caddy
-provider_model openai-main gpt-4.1 {
-    streaming true
-    tools true
-}
 route openai-chat {
     protocol openai
     path_prefix /

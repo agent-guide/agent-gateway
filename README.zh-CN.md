@@ -32,7 +32,7 @@ Code 和 MCP 的入口。
 Go 调用方可使用 Admin HTTP 客户端 `github.com/agent-guide/agent-gateway/pkg/admin/client`
 （包名为 `client`，通常使用导入别名 `adminclient`）。
 
-LLM Route 使用 `model_targets` 显式暴露已登记的 ProviderModel 和 LogicalModel。
+LLM Route 使用 `model_targets` 显式暴露上游模型绑定和 LogicalModel。配置 Provider 后，可以直接引用上游模型。
 已移除的 Provider 直连目标需要通过离线工具，指定允许的模型列表后转换。
 
 Agent 尚未执行预算限制，因此拒绝非 null 的 `policy.budget`；加载配置前必须
@@ -178,9 +178,9 @@ MCP 协议类型与上游连接使用官方 Go SDK。Streamable HTTP 和 stdio �
 LLM Route 通过对外模型名称，显式暴露 ProviderModel（具体上游绑定）和独立的
 LogicalModel（共享候选选择与 fallback）。同一路由不能混用两类目标；ProviderModel
 路由只允许一个 Provider，并使用真实模型名。别名与跨 Provider 选择由 LogicalModel
-承担。所有模型访问均解析到显式登记的模型。
-通过 `/admin/llm/models/provider`、`/admin/llm/models/logical`，或 Bundle 的
-`providerModels`、`logicalModels` 管理模型。参见
+承担。上游模型能力来自发现，LogicalModel 可按候选覆盖能力。
+通过 `/admin/llm/models/logical` 或 Bundle 的 `logicalModels` 管理逻辑模型。
+现有的 `providerModels` 配置仍可提供模型级策略。参见
 [模型路由指南](docs/guides/logical-model-routing.md)与
 [完整示例](examples/gateway.bundle.llm.logical-model.yaml)。
 

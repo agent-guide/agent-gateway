@@ -131,7 +131,7 @@ Provider-specific notes:
 - `deepseek` defaults to `https://api.deepseek.com`
 - `deepseek` accepts `option path <path>`, `option response_format_type <text|json_object>`, `option thinking_type <disabled|enabled|none>`, and tuning options such as `max_tokens`, `temperature`, `top_p`, `presence_penalty`, `frequency_penalty`, `log_probs`, and `top_log_probs`
 - `zhipu` defaults to `https://open.bigmodel.cn/api/paas/v4`
-- `zhipu` accepts `option api_profile <auto|standard|coding_plan>`, provider-level capability overrides (`context_window`, `max_output_tokens`, `vision`, `embeddings`), and `option thinking_type <disabled|enabled|none>`; explicitly select `coding_plan` for custom proxy URLs, and use provider-model `capability_overrides` for per-model differences
+- `zhipu` accepts `option api_profile <auto|standard|coding_plan>`, provider-level capability overrides (`context_window`, `max_output_tokens`, `vision`, `embeddings`), and `option thinking_type <disabled|enabled|none>`; explicitly select `coding_plan` for custom proxy URLs, and use logical candidate `capability_overrides` for per-model differences
 - `grok` defaults to `https://api.x.ai/v1`
 - `grok` accepts `option reasoning_effort <none|low|medium|high|xhigh>` and provider-level capability overrides (`context_window`, `max_output_tokens`, `vision`); it forwards `none` on grok-4.3, omits `none` on models that reject it, strips `stop` / `presence_penalty` / `frequency_penalty` on reasoning models, and uses native `/v1/responses`
 - `ollama` can be used without an API key
@@ -142,11 +142,6 @@ Provider-specific notes:
 Static LLM route syntax:
 
 ```caddy
-provider_model openai-main gpt-4.1 {
-	streaming true
-	tools true
-}
-
 route openai-chat {
 	protocol openai
 	host api.example.com
@@ -169,7 +164,7 @@ Supported subdirectives:
 - `default_model <route-visible-name>`
 - `target_policy models { ... }` (targets, default and credential selection)
 
-Model declarations belong to the global `agent_gateway` block:
+Declare optional model policies and LogicalModels in the global `agent_gateway` block.
 
 ```caddy
 provider_model openai-main gpt-4.1 {
@@ -183,6 +178,10 @@ logical_model shared-chat {
     candidate openai-main gpt-4.1 {
         priority 100
         weight 1
+        capability_overrides {
+            vision true
+            tools false
+        }
     }
     fallback {
         enabled true
@@ -194,7 +193,10 @@ logical_model shared-chat {
 ProviderModel options are `enabled`, `credential_scope`, `streaming`, `tools`,
 `vision`, `embeddings`, `context_window` and `max_output_tokens`. Declared models
 are enabled by default in Caddyfile. LogicalModel supports `strategy`, `disabled`,
-`candidate` blocks and `fallback`. Static models are read-only through Admin.
+`candidate` blocks and `fallback`. Each candidate can set a
+`capability_overrides` block with the four capability flags and the two limits.
+Fields omitted from that block inherit the binding capabilities. Static models
+are read-only through Admin.
 Request `model` selects a route-visible target name; an absent model uses the
 route default (the first Caddyfile target unless explicitly overridden).
 It cannot select an unexposed upstream model or use the Provider default.

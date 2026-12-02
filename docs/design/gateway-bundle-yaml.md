@@ -21,7 +21,7 @@ and static/dynamic ties. A partial Bundle must also pass the manager's complete
 generation checks when applied against existing configuration; validating the
 file alone cannot prove that it has no conflicts with stored or static routes.
 
-All LLM routes use explicit `model_targets` references to ProviderModels or LogicalModels.
+All LLM routes use explicit `model_targets` entries for upstream bindings or LogicalModel references.
 Validation rejects the removed outer `target_policy.provider_id`, including an
 empty or null field; import/export retains no runtime alias. Convert old records
 or static files explicitly through the offline configuration recovery tool.
@@ -534,8 +534,9 @@ The current implementation reduces that risk by centering parsing and validation
 
 ## Model resource ownership
 
-`providerModels` registers concrete `(provider_id, upstream_model)` resources.
+`providerModels` sets optional policies for `(provider_id, upstream_model)`.
 `logicalModels` defines independent IDs with candidates, strategy and fallback.
+A candidate references an upstream binding and can override individual capabilities.
 A `type: models` route explicitly exposes either kind under a route-visible name;
 ProviderModel routes restrict all targets to one Provider and require real model
 names (`name` can be omitted to derive `upstream_model`). LogicalModel routes may

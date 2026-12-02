@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/agent-guide/agent-gateway/internal/configrepair"
 	"github.com/agent-guide/agent-gateway/pkg/configstore"
@@ -18,6 +22,7 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/gateway/modelcatalog"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
+	einoschema "github.com/cloudwego/eino/schema"
 )
 
 func TestIndependentModelsAcrossRoutes(t *testing.T) {
@@ -222,6 +227,18 @@ func TestModelResolutionUsesPublishedSnapshots(t *testing.T) {
 	}
 }
 
+func TestBootstrapRejectsProviderModelWithoutProvider(t *testing.T) {
+	g := NewAgentGateway()
+	defer g.Close()
+	err := g.Bootstrap(t.Context(), BootstrapOptions{
+		StaticProviderModels: []modelcatalog.ProviderModel{{ProviderID: "missing", UpstreamModel: "gpt-4.1", Enabled: true}},
+		StaticLLMRoutes:      []routecore.RouteConfig{providerRoute("chat", "missing")},
+	})
+	if !errors.Is(err, ErrDependencyNotConfigured) || !errors.Is(err, ErrProviderNotConfigured) {
+		t.Fatalf("bootstrap = %v, want missing Provider dependency", err)
+	}
+}
+
 func TestFailedRouteRefreshRetainsModelReferences(t *testing.T) {
 	g, backend, _ := controlPlaneGateway(t)
 	ctx := t.Context()
@@ -239,10 +256,19 @@ func TestFailedRouteRefreshRetainsModelReferences(t *testing.T) {
 	must(g.RouteConfigManager().Create(ctx, cfg, ""))
 	store, _ := backend.Get(schema.StoreRoutes)
 	changed := cfg.Clone()
-	changed.TargetPolicy = json.RawMessage(`{"type":"models","model_targets":[{"name":"missing","kind":"logical-model","logical_model_id":"absent"}]}`)
-	must(store.Update(ctx, &changed))
-	if err := g.RouteConfigManager().Refresh(ctx); err == nil {
-		t.Fatal("refresh published a dangling model reference")
+	for _, input := range []struct {
+		policy string
+		want   error
+	}{
+		{`{"type":"models","model_targets":[{"name":"missing","kind":"logical-model","logical_model_id":"absent"}]}`, ErrDependencyNotConfigured},
+		{`{"type":"models","model_targets":[{"kind":"provider-model","provider_id":"absent","upstream_model":"m"}]}`, ErrProviderNotConfigured},
+		{"null", nil},
+	} {
+		changed.TargetPolicy = json.RawMessage(input.policy)
+		must(store.Update(ctx, &changed))
+		if err := g.RouteConfigManager().Refresh(ctx); err == nil || input.want != nil && !errors.Is(err, input.want) {
+			t.Fatalf("refresh with policy %s = %v, want rejection", input.policy, err)
+		}
 	}
 	serving, err := g.RouteConfigManager().Get(ctx, "r")
 	must(err)
@@ -260,7 +286,7 @@ func TestFailedRouteRefreshRetainsModelReferences(t *testing.T) {
 func TestLogicalCreateAndConcreteDeleteAreSerializable(t *testing.T) {
 	g, _, _ := controlPlaneGateway(t)
 	ctx := t.Context()
-	if err := g.ProviderManager().CreateConfig(ctx, provider.ProviderConfig{Id: "p", ProviderType: "openai"}); err != nil {
+	if err := g.ProviderManager().CreateConfig(ctx, provider.ProviderConfig{Id: "p", ProviderType: "openai", BaseURL: "http://127.0.0.1:1/v1"}); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 12 {
@@ -281,14 +307,204 @@ func TestLogicalCreateAndConcreteDeleteAreSerializable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if createErr == nil {
-			if !errors.Is(deleteErr, ErrResourceReferenced) || !exists {
-				t.Fatalf("created dangling logical model: create=%v delete=%v exists=%v", createErr, deleteErr, exists)
-			}
-		} else if deleteErr != nil || exists || !errors.Is(createErr, ErrDependencyNotConfigured) {
-			t.Fatalf("unexpected race result: create=%v delete=%v exists=%v", createErr, deleteErr, exists)
+		if createErr != nil {
+			t.Fatalf("creating a logical candidate requires only the provider: %v", createErr)
+		}
+		if deleteErr == nil && exists || deleteErr != nil && (!errors.Is(deleteErr, ErrResourceReferenced) || !exists) {
+			t.Fatalf("unexpected policy deletion: delete=%v exists=%v", deleteErr, exists)
 		}
 	}
+}
+
+func TestDiscoveredBindingsAndCandidateOverridesWithoutRegistration(t *testing.T) {
+	var discoverCalls atomic.Int32
+	var malformedDiscovery atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/models":
+			discoverCalls.Add(1)
+			if malformedDiscovery.Load() {
+				_, _ = w.Write([]byte(`{"error":{"message":"discovery unavailable"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":[
+				{"id":"gpt-4.1","capabilities":{"streaming":true,"tools":true,"vision":false}},
+				{"id":"other","capabilities":{}},
+				{"id":"vendor-extension","capabilities":["streaming"]}
+			]}`))
+		case "/v1/chat/completions":
+			var request struct {
+				Model string `json:"model"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Model != "gpt-4.1" {
+				t.Errorf("upstream model=%q, err=%v", request.Model, err)
+				http.Error(w, "unexpected model", http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"test","object":"chat.completion","model":"gpt-4.1","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+		default:
+			t.Errorf("unexpected upstream request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	g, backend, _ := controlPlaneGateway(t)
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(g.ProviderManager().CreateConfig(ctx, provider.ProviderConfig{Id: "discovered", ProviderType: "openai", BaseURL: upstream.URL + "/v1"}))
+	concrete := providerRoute("direct", "discovered")
+	must(g.RouteConfigManager().Create(ctx, concrete, ""))
+	tools := false
+	vision := true
+	catalog := g.ModelCatalog()
+	must(catalog.CreateLogicalModel(ctx, modelcatalog.LogicalModel{
+		ID: "shared", Candidates: []modelcatalog.ModelCandidate{{
+			ProviderID: "discovered", UpstreamModel: "gpt-4.1",
+			CapabilityOverrides: modelcatalog.ModelCapabilityOverrides{Tools: &tools, Vision: &vision},
+		}},
+	}))
+	tools = true
+	vision = false
+	logical := routecore.RouteConfig{
+		ID: "logical", Kind: routecore.RouteKindLLM, Protocol: routecore.RouteProtocolOpenAI,
+		MatchPolicy:  routecore.RouteMatchPolicy{PathPrefix: "/logical"},
+		TargetPolicy: []byte(`{"type":"models","default_model":"chat","model_targets":[{"name":"chat","kind":"logical-model","logical_model_id":"shared"}]}`),
+	}
+	must(g.RouteConfigManager().Create(ctx, logical, ""))
+
+	verify := func(g *AgentGateway) {
+		t.Helper()
+		catalog := g.ModelCatalog()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			view, ok, err := catalog.GetResolvedProviderModel(ctx, "discovered", "gpt-4.1")
+			must(err)
+			if ok && view.Snapshot != nil {
+				if view.Snapshot.CapabilitySource != provider.ModelCapabilityReported {
+					t.Fatalf("wrong discovery source: %+v", view)
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the published binding did not warm its discovery snapshot")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		other, ok, err := catalog.GetResolvedProviderModel(ctx, "discovered", "other")
+		must(err)
+		if !ok || other.Capabilities != (provider.ModelCapabilities{}) {
+			t.Fatalf("explicit empty capabilities gained defaults: %+v", other)
+		}
+		vendorExtension, ok, err := catalog.GetResolvedProviderModel(ctx, "discovered", "vendor-extension")
+		must(err)
+		if !ok || vendorExtension.Snapshot == nil || vendorExtension.Snapshot.CapabilitySource != provider.ModelCapabilityDefault {
+			t.Fatalf("vendor extension did not retain adapter defaults: %+v", vendorExtension)
+		}
+		if got := vendorExtension.Capabilities.ContextWindow; got != 128000 {
+			t.Fatalf("default context window = %d, want OpenAI's 128000", got)
+		}
+		directConfig, err := g.RouteConfigManager().Get(ctx, "direct")
+		must(err)
+		directRoute, err := llmroute.NewLLMRouteFromConfig(directConfig)
+		must(err)
+		logicalConfig, err := g.RouteConfigManager().Get(ctx, "logical")
+		must(err)
+		candidateRoute, err := llmroute.NewLLMRouteFromConfig(logicalConfig)
+		must(err)
+		before := discoverCalls.Load()
+		_, err = directRoute.ResolveTarget(ctx, catalog, g.ProviderManager(), llmroute.RequestRequirements{RequireStreaming: true, RequireTools: true})
+		must(err)
+		if _, err := directRoute.ResolveTarget(ctx, catalog, g.ProviderManager(), llmroute.RequestRequirements{Model: "other"}); err == nil {
+			t.Fatal("discovery exposed a model absent from the route")
+		}
+		_, err = candidateRoute.ResolveTarget(ctx, catalog, g.ProviderManager(), llmroute.RequestRequirements{RequireStreaming: true, RequireVision: true})
+		must(err)
+		if _, err := candidateRoute.ResolveTarget(ctx, catalog, g.ProviderManager(), llmroute.RequestRequirements{RequireTools: true}); err == nil {
+			t.Fatal("explicit false did not override the reported tools capability")
+		}
+		routed, err := g.NewRoutedProvider(&candidateRoute, llmroute.RequestRequirements{})
+		must(err)
+		response, err := routed.Chat(ctx, &provider.ChatRequest{Model: "chat", Messages: []*einoschema.Message{einoschema.UserMessage("test")}})
+		must(err)
+		if response == nil || response.Message == nil || response.Message.Content != "ok" {
+			t.Fatalf("logical binding did not execute: %+v", response)
+		}
+		if after := discoverCalls.Load(); after != before {
+			t.Fatalf("request resolution ran discovery: %d -> %d", before, after)
+		}
+		configured, err := catalog.ListProviderModels(ctx, modelcatalog.ProviderModelFilter{})
+		must(err)
+		if len(configured) != 0 {
+			t.Fatalf("found a registered model policy: %+v", configured)
+		}
+	}
+
+	verify(g)
+	malformedDiscovery.Store(true)
+	if err := catalog.RefreshProvider(ctx, "discovered"); err == nil {
+		t.Fatal("HTTP 200 without a model list replaced the discovery snapshot")
+	}
+	verify(g)
+	malformedDiscovery.Store(false)
+	g.Close()
+	restarted := NewAgentGateway()
+	must(restarted.Bootstrap(ctx, BootstrapOptions{ConfigStoreBackend: backend}))
+	defer restarted.Close()
+	verify(restarted)
+}
+
+func TestRefreshModelsWarmsBindingsWithAnEnabledPolicyWithoutOverrides(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			t.Errorf("unexpected upstream request %s", r.URL.Path)
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-4.1","capabilities":{"streaming":true}}]}`))
+	}))
+	t.Cleanup(upstream.Close)
+	g, backend, _ := controlPlaneGateway(t)
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	config := provider.ProviderConfig{Id: "p", ProviderType: "openai", BaseURL: upstream.URL + "/v1"}
+	must(g.ProviderManager().CreateConfig(ctx, config))
+	policy := modelcatalog.ProviderModel{ProviderID: "p", UpstreamModel: "gpt-4.1", Enabled: true, CapabilityOverrides: &provider.ModelCapabilities{}}
+	catalog := g.ModelCatalog()
+	must(catalog.CreateProviderModel(ctx, policy))
+	must(g.RouteConfigManager().Create(ctx, providerRoute("direct", "p"), ""))
+	store, err := backend.Get(schema.StoreProviderModels)
+	must(err)
+	policy.CapabilityOverrides = nil
+	must(store.Update(ctx, &policy))
+	must(catalog.RefreshModels(ctx))
+
+	waitForDiscovery := func() {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			view, ok, err := catalog.GetResolvedProviderModel(ctx, "p", "gpt-4.1")
+			must(err)
+			if ok && view.Capabilities.Streaming {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("published model policy did not inherit discovered streaming capability")
+	}
+	waitForDiscovery()
+	must(g.ProviderManager().UpdateConfig(ctx, "p", config))
+	waitForDiscovery()
 }
 
 func TestStaticModelsUseTheSameExplicitRouteContract(t *testing.T) {

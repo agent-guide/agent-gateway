@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -52,8 +53,9 @@ type service struct {
 
 	store       configstore.ConfigStore
 	providerMgr providerResolver
-	snapshots   map[string][]ProviderModelSnapshot
+	snapshots   map[string]providerDiscovery
 	epochs      map[string]uint64
+	discovery   discoveryQueue
 	logger      *zap.Logger
 	guard       configmgr.MutationGuard[ProviderModel]
 }
@@ -67,18 +69,21 @@ func NewService(store configstore.ConfigStore, providerMgr providerResolver, log
 		models: map[[2]string]ProviderModel{}, logicalModels: map[string]LogicalModel{},
 		store:       store,
 		providerMgr: providerMgr,
-		snapshots:   map[string][]ProviderModelSnapshot{},
+		snapshots:   map[string]providerDiscovery{},
 		epochs:      map[string]uint64{},
 		logger:      logger,
 	}
+	s.discovery.ctx, s.discovery.cancel = context.WithCancel(context.Background())
 	s.initialError = s.RefreshModels(context.Background())
 	return s
 }
 
 func (s *service) RefreshProvider(ctx context.Context, providerID string) error {
-	s.mu.RLock()
+	s.mu.Lock()
 	epoch := s.epochs[providerID]
-	s.mu.RUnlock()
+	s.discovery.sequence++
+	sequence := s.discovery.sequence
+	s.mu.Unlock()
 	if s.providerMgr == nil {
 		s.logger.Error("provider model discovery cannot run without provider manager",
 			zap.String("provider_id", providerID))
@@ -95,8 +100,12 @@ func (s *service) RefreshProvider(ctx context.Context, providerID string) error 
 	}
 	cfg := prov.Config()
 	models, err := prov.ListModels(ctx)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	now := time.Now().UTC()
 	snapshots := make([]ProviderModelSnapshot, 0, len(models))
+	var byModel map[string]ProviderModelSnapshot
 	if err != nil {
 		snapshots = append(snapshots, ProviderModelSnapshot{
 			ProviderID:   providerID,
@@ -110,21 +119,29 @@ func (s *service) RefreshProvider(ctx context.Context, providerID string) error 
 			zap.String("provider_type", cfg.ProviderType),
 			zap.Error(err))
 	} else {
+		byModel = make(map[string]ProviderModelSnapshot, len(models))
+		defaults := prov.Capabilities()
 		for _, model := range models {
-			upstream := model.ID
+			upstream := firstNonEmpty(strings.TrimSpace(model.ID), strings.TrimSpace(model.Name))
 			if upstream == "" {
-				upstream = model.Name
+				continue
 			}
-			snapshots = append(snapshots, ProviderModelSnapshot{
-				ProviderID:    providerID,
-				ProviderType:  cfg.ProviderType,
-				UpstreamModel: upstream,
-				DisplayName:   firstNonEmpty(model.DisplayName, model.Name, model.ID),
-				Description:   model.Description,
-				Capabilities:  effectiveDiscoveredCaps(model, prov.Capabilities()),
-				Status:        SnapshotStatusOK,
-				FetchedAt:     now,
-			})
+			caps, source := effectiveDiscoveredCaps(model, defaults)
+			snapshot := ProviderModelSnapshot{
+				ProviderID:       providerID,
+				ProviderType:     cfg.ProviderType,
+				UpstreamModel:    upstream,
+				DisplayName:      firstNonEmpty(model.DisplayName, model.Name, model.ID),
+				Description:      model.Description,
+				Capabilities:     caps,
+				CapabilitySource: source,
+				Status:           SnapshotStatusOK,
+				FetchedAt:        now,
+			}
+			snapshots = append(snapshots, snapshot)
+			if _, exists := byModel[upstream]; !exists {
+				byModel[upstream] = snapshot
+			}
 		}
 		s.logger.Info("provider model discovery finished",
 			zap.String("provider_id", providerID),
@@ -136,7 +153,16 @@ func (s *service) RefreshProvider(ctx context.Context, providerID string) error 
 		s.mu.Unlock()
 		return fmt.Errorf("provider %q discovery generation was retired", providerID)
 	}
-	s.snapshots[providerID] = snapshots
+	current := s.snapshots[providerID]
+	if sequence > current.reportSequence {
+		current.report = snapshots
+		current.reportSequence = sequence
+	}
+	if err == nil && sequence > current.modelsSequence {
+		current.models = byModel
+		current.modelsSequence = sequence
+	}
+	s.snapshots[providerID] = current
 	s.mu.Unlock()
 	return err
 }
@@ -156,31 +182,22 @@ func InvalidateProvider(svc Service, id string) {
 }
 
 func (s *service) ListProviderSnapshots(ctx context.Context, providerID string) ([]ProviderModelSnapshot, error) {
-	if providerID != "" {
-		s.mu.RLock()
-		out := append([]ProviderModelSnapshot(nil), s.snapshots[providerID]...)
-		s.mu.RUnlock()
-		if len(out) == 0 {
-			s.logger.Info("provider model snapshots cache miss; refreshing",
-				zap.String("provider_id", providerID))
-			err := s.RefreshProvider(ctx, providerID)
-			s.mu.RLock()
-			out = append([]ProviderModelSnapshot(nil), s.snapshots[providerID]...)
-			s.mu.RUnlock()
-			if err != nil {
-				if len(out) > 0 {
-					s.logger.Warn("provider model snapshots refresh failed; returning error snapshot",
-						zap.String("provider_id", providerID),
-						zap.Int("snapshot_count", len(out)),
-						zap.Error(err))
-					return append([]ProviderModelSnapshot(nil), out...), nil
-				}
-				return nil, err
-			}
-		}
-		return append([]ProviderModelSnapshot(nil), out...), nil
+	if providerID == "" {
+		return nil, nil
 	}
-	return nil, nil
+	s.mu.RLock()
+	current, found := s.snapshots[providerID]
+	s.mu.RUnlock()
+	if !found {
+		err := s.RefreshProvider(ctx, providerID)
+		s.mu.RLock()
+		current, found = s.snapshots[providerID]
+		s.mu.RUnlock()
+		if !found {
+			return nil, err
+		}
+	}
+	return append([]ProviderModelSnapshot(nil), current.report...), nil
 }
 
 func (s *service) ListProviderModels(ctx context.Context, filter ProviderModelFilter) ([]ProviderModel, error) {
@@ -219,14 +236,28 @@ func (s *service) GetProviderModel(ctx context.Context, providerID string, upstr
 	return &managed, true, nil
 }
 
-func (s *service) GetResolvedProviderModel(ctx context.Context, providerID string, upstreamModel string) (*ResolvedProviderModel, bool, error) {
-	managed, ok, err := s.getProviderModel(ctx, providerID, upstreamModel)
-	if err != nil || !ok {
-		return nil, ok, err
-	}
-	resolved, err := s.resolvedProviderModel(ctx, managed)
+func (s *service) GetResolvedProviderModel(_ context.Context, providerID string, upstreamModel string) (*ResolvedProviderModel, bool, error) {
+	s.mu.RLock()
+	managed, ok := s.models[[2]string{providerID, upstreamModel}]
+	snapshot, discovered := s.snapshots[providerID].models[upstreamModel]
+	err := s.initialError
+	s.mu.RUnlock()
 	if err != nil {
 		return nil, false, err
+	}
+	if !ok && !discovered {
+		return nil, false, nil
+	}
+	if !ok {
+		managed = ProviderModel{ProviderID: providerID, UpstreamModel: upstreamModel, Enabled: true, ReadOnly: true}
+	}
+	resolved := ResolvedProviderModel{ProviderModel: cloneProviderModel(managed)}
+	if discovered {
+		resolved.Snapshot = &snapshot
+		resolved.Capabilities = snapshot.Capabilities
+	}
+	if managed.CapabilityOverrides != nil {
+		resolved.Capabilities = *managed.CapabilityOverrides
 	}
 	return &resolved, true, nil
 }
@@ -348,30 +379,6 @@ func (s *service) getProviderModel(ctx context.Context, providerID string, upstr
 	return cloneProviderModel(model), ok, nil
 }
 
-func (s *service) resolvedProviderModel(ctx context.Context, item ProviderModel) (ResolvedProviderModel, error) {
-	view := ResolvedProviderModel{ProviderModel: item}
-	snapshot, ok := s.findSnapshot(item.ProviderID, item.UpstreamModel)
-	if ok {
-		view.Snapshot = &snapshot
-		view.Capabilities = snapshot.Capabilities
-	}
-	if item.CapabilityOverrides != nil {
-		view.Capabilities = *item.CapabilityOverrides
-	}
-	return view, nil
-}
-
-func (s *service) findSnapshot(providerID string, upstreamModel string) (ProviderModelSnapshot, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, snapshot := range s.snapshots[providerID] {
-		if snapshot.UpstreamModel == upstreamModel {
-			return snapshot, true
-		}
-	}
-	return ProviderModelSnapshot{}, false
-}
-
 func firstNonEmpty(items ...string) string {
 	for _, item := range items {
 		if item != "" {
@@ -381,9 +388,10 @@ func firstNonEmpty(items ...string) string {
 	return ""
 }
 
-func effectiveDiscoveredCaps(model provider.ModelInfo, summary provider.ProviderCapabilities) provider.ModelCapabilities {
-	if model.Capabilities != (provider.ModelCapabilities{}) {
-		return model.Capabilities
+func effectiveDiscoveredCaps(model provider.ModelInfo, summary provider.ProviderCapabilities) (provider.ModelCapabilities, provider.ModelCapabilitySource) {
+	if model.CapabilitySource == provider.ModelCapabilityReported ||
+		(model.CapabilitySource == "" && model.Capabilities != (provider.ModelCapabilities{})) {
+		return model.Capabilities, provider.ModelCapabilityReported
 	}
-	return provider.ModelCapabilitiesFromProviderSummary(summary)
+	return provider.ModelCapabilitiesFromProviderSummary(summary), provider.ModelCapabilityDefault
 }

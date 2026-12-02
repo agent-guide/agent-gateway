@@ -28,7 +28,8 @@ through controlplane.go with safe identities and bounded Retry-After metadata.
 
 Model APIs use `/admin/llm/models/provider` for concrete compound identities and
 `/admin/llm/models/logical` for independent logical IDs. Route model targets are
-references only. Keep graph validation and deletion protection in composed managers,
+direct upstream bindings or logical references. Concrete targets and logical
+candidates can use discovery without a managed ProviderModel. Keep graph validation and deletion protection in composed managers,
 including disabled references. ProviderModel and LogicalModel PUT identities must
 match the path; no managed-model endpoint aliases remain.
 

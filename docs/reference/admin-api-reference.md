@@ -127,7 +127,7 @@ Route notes:
 
 - `protocol` and `target_policy` are required
 - `created_at` and `updated_at` are server-managed fields
-- register each referenced ProviderModel or LogicalModel before creating the route
+- configure each referenced Provider or LogicalModel before creating the route
 - all LLM routes use explicit `model_targets`; Provider-only targets are rejected
 - static configuration supports the same reference shapes, with static model definitions read-only through Admin
 
@@ -233,8 +233,13 @@ Credential notes:
 - `GET|POST /admin/llm/models/logical`
 - `GET|PUT|DELETE /admin/llm/models/logical/{id}`
 
-ProviderModels are concrete model bindings. LogicalModels independently own
-candidates, strategy and fallback. Routes expose explicit references using
+Discovery returns upstream model bindings and `capability_source` values
+(`model` or `provider_defaults`). The `/provider` collection manages optional
+ProviderModel policies. Concrete route targets and LogicalModel candidates can
+reference a Provider and upstream model directly. LogicalModels independently own
+candidates, strategy and fallback. Each candidate may set `capability_overrides`
+for individual fields. Unknown fields in the override object are rejected.
+Routes expose explicit references using
 `type: models`; no scheduling policy is embedded in routes. Body/path identities
 must agree. Referenced models cannot be deleted (409), including disabled references.
 See [model configuration](../guides/logical-model-routing.md).

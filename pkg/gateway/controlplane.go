@@ -277,22 +277,6 @@ func (c *controlPlane) routeMutation(ctx context.Context, action configmgr.Mutat
 	}
 	if next != nil {
 		switch next.Kind {
-		case routecore.RouteKindLLM:
-			r, err := llmroute.NewLLMRouteFromConfig(*next)
-			if err != nil {
-				return err
-			}
-			if err := r.ValidateDefinition(); err != nil {
-				return err
-			}
-			for _, providerID := range r.TargetPolicy.ProviderIDs() {
-				if _, err := c.providers.GetConfig(ctx, providerID); err != nil {
-					return fmt.Errorf("%w: %w", ErrDependencyNotConfigured, err)
-				}
-			}
-			if err := c.validateRouteModelReferences(ctx, *next); err != nil {
-				return err
-			}
 		case routecore.RouteKindMCP:
 			r, err := mcproute.NewMCPRouteFromConfig(*next)
 			if err != nil {
@@ -319,17 +303,20 @@ func (c *controlPlane) routeMutation(ctx context.Context, action configmgr.Mutat
 			}
 		}
 	}
-	return apply(ctx)
+	if err := apply(ctx); err != nil {
+		return err
+	}
+	c.syncModelDiscovery(ctx)
+	return nil
 }
 
 func (c *controlPlane) modelMutation(ctx context.Context, action configmgr.MutationAction, id string, next *modelcatalog.ProviderModel, apply func(context.Context) error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if action == configmgr.MutationRefresh {
-		return apply(ctx)
-	}
-	if err := c.providers.checkPending(id); err != nil {
-		return err
+	if action != configmgr.MutationRefresh {
+		if err := c.providers.checkPending(id); err != nil {
+			return err
+		}
 	}
 	if action == configmgr.MutationDelete && next != nil {
 		if err := c.checkModelReferences(ctx, "provider-model", next.ProviderID, next.UpstreamModel, ""); err != nil {
@@ -341,7 +328,11 @@ func (c *controlPlane) modelMutation(ctx context.Context, action configmgr.Mutat
 			return fmt.Errorf("%w: %w", ErrDependencyNotConfigured, err)
 		}
 	}
-	return apply(ctx)
+	if err := apply(ctx); err != nil {
+		return err
+	}
+	c.syncModelDiscovery(ctx)
+	return nil
 }
 
 func (c *controlPlane) agentMutation(ctx context.Context, action configmgr.MutationAction, id string, next *agent.Agent, apply func(context.Context) error) error {
@@ -564,20 +555,15 @@ func (c *controlPlane) logicalModelMutation(ctx context.Context, action configmg
 		}
 	}
 	if next != nil {
-		for _, candidate := range next.Candidates {
-			if _, err := c.providers.GetConfig(ctx, candidate.ProviderID); err != nil {
-				return fmt.Errorf("%w: %w", ErrDependencyNotConfigured, err)
-			}
-			_, ok, err := c.models.GetProviderModel(ctx, candidate.ProviderID, candidate.UpstreamModel)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return fmt.Errorf("%w: provider model %q/%q", ErrDependencyNotConfigured, candidate.ProviderID, candidate.UpstreamModel)
-			}
+		if err := c.validateCandidateProviders(ctx, *next); err != nil {
+			return err
 		}
 	}
-	return apply(ctx)
+	if err := apply(ctx); err != nil {
+		return err
+	}
+	c.syncModelDiscovery(ctx)
+	return nil
 }
 func (c *controlPlane) checkModelReferences(ctx context.Context, kind, providerID, upstreamModel, logicalID string) error {
 	var refs []string
@@ -624,13 +610,26 @@ func (c *controlPlane) checkModelReferences(ctx context.Context, kind, providerI
 	return nil
 }
 
-func (c *controlPlane) validateModelGeneration(ctx context.Context, models []modelcatalog.ProviderModel, logicals []modelcatalog.LogicalModel) error {
-	pm := map[[2]string]bool{}
-	lm := map[string]bool{}
-	for _, m := range models {
-		pm[[2]string{m.ProviderID, m.UpstreamModel}] = true
+func (c *controlPlane) validateCandidateProviders(ctx context.Context, model modelcatalog.LogicalModel) error {
+	for _, candidate := range model.Candidates {
+		if _, err := c.providers.GetConfig(ctx, candidate.ProviderID); err != nil {
+			return fmt.Errorf("%w: logical model %q: %w", ErrDependencyNotConfigured, model.ID, err)
+		}
 	}
+	return nil
+}
+
+func (c *controlPlane) validateModelGeneration(ctx context.Context, models []modelcatalog.ProviderModel, logicals []modelcatalog.LogicalModel) error {
+	for _, m := range models {
+		if _, err := c.providers.GetConfig(ctx, m.ProviderID); err != nil {
+			return fmt.Errorf("%w: provider model %q/%q: %w", ErrDependencyNotConfigured, m.ProviderID, m.UpstreamModel, err)
+		}
+	}
+	lm := map[string]bool{}
 	for _, m := range logicals {
+		if err := c.validateCandidateProviders(ctx, m); err != nil {
+			return err
+		}
 		lm[m.ID] = true
 	}
 	if c.routes == nil {
@@ -640,6 +639,17 @@ func (c *controlPlane) validateModelGeneration(ctx context.Context, models []mod
 	if err != nil {
 		return err
 	}
+	return c.validateLLMRouteReferences(ctx, routes, func(id string) (bool, error) { return lm[id], nil })
+}
+
+func (c *controlPlane) validateRouteModelReferences(ctx context.Context, routes []routecore.RouteConfig) error {
+	return c.validateLLMRouteReferences(ctx, routes, func(id string) (bool, error) {
+		_, exists, err := c.models.GetLogicalModel(ctx, id)
+		return exists, err
+	})
+}
+
+func (c *controlPlane) validateLLMRouteReferences(ctx context.Context, routes []routecore.RouteConfig, hasLogicalModel func(string) (bool, error)) error {
 	for _, cfg := range routes {
 		if cfg.Kind != routecore.RouteKindLLM {
 			continue
@@ -648,52 +658,24 @@ func (c *controlPlane) validateModelGeneration(ctx context.Context, models []mod
 		if err != nil {
 			return err
 		}
-		if p := r.TargetPolicy; p != nil {
-			if err := r.ValidateDefinition(); err != nil {
-				return err
-			}
-			for _, t := range p.ModelTargets {
-				exists := lm[t.LogicalModelID]
-				if t.Kind == "provider-model" {
-					exists = pm[[2]string{t.ProviderID, t.UpstreamModel}]
-				}
-				if !exists {
-					return fmt.Errorf("%w: route %q model %q; inspect with scripts/repair-architecture-config", ErrDependencyNotConfigured, r.ID, t.Name)
-				}
-			}
-		}
-	}
-	return nil
-}
-
-func (c *controlPlane) validateRouteModelReferences(ctx context.Context, cfg routecore.RouteConfig) error {
-	if cfg.Kind != routecore.RouteKindLLM {
-		return nil
-	}
-	r, err := llmroute.NewLLMRouteFromConfig(cfg)
-	if err != nil {
-		return err
-	}
-	if p := r.TargetPolicy; p != nil {
 		if err := r.ValidateDefinition(); err != nil {
 			return err
 		}
-		for _, t := range p.ModelTargets {
-			if c.models == nil {
-				return fmt.Errorf("%w: model catalog", ErrDependencyNotConfigured)
+		for _, providerID := range r.TargetPolicy.ProviderIDs() {
+			if _, err := c.providers.GetConfig(ctx, providerID); err != nil {
+				return fmt.Errorf("%w: route %q: %w", ErrDependencyNotConfigured, r.ID, err)
 			}
-			var exists bool
-			var err error
-			if t.Kind == "logical-model" {
-				_, exists, err = c.models.GetLogicalModel(ctx, t.LogicalModelID)
-			} else {
-				_, exists, err = c.models.GetProviderModel(ctx, t.ProviderID, t.UpstreamModel)
+		}
+		for _, target := range r.TargetPolicy.ModelTargets {
+			if target.Kind != "logical-model" {
+				continue
 			}
+			exists, err := hasLogicalModel(target.LogicalModelID)
 			if err != nil {
 				return err
 			}
 			if !exists {
-				return fmt.Errorf("%w: route %q model %q", ErrDependencyNotConfigured, r.ID, t.Name)
+				return fmt.Errorf("%w: route %q logical model %q", ErrDependencyNotConfigured, r.ID, target.LogicalModelID)
 			}
 		}
 	}

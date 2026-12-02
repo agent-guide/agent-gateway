@@ -8,15 +8,15 @@ policy stays nil and fails definition validation. The shared
 `routecore.RouteConfig` retains raw target JSON for all route kinds.
 Concrete policy decoding validates the discriminator and rejects unknown, removed
 and duplicate fields without interface dispatch. `modelcatalog` owns
-ProviderModel facts, independent LogicalModel definitions and in-memory snapshots.
+discovered model facts, optional ProviderModel policies, and independent LogicalModels.
 `pkg/gateway.RoutedProvider` owns execution, credential selection and bounded
 request-time fallback. Protocol handlers own parsing and response serialization.
 
 All policies use `type: models` for explicit concrete/logical model exposure.
 A policy owns only `model_targets`, `default_model` and common credential settings.
-Each target stores its route-visible name and either a ProviderModel compound
-reference or LogicalModel ID. Candidate selection and fallback belong to
-LogicalModel. There is no Provider-only route target.
+Each target stores its route-visible name and either a compound upstream binding
+or LogicalModel ID. A Provider ID and upstream model name are sufficient for a
+concrete binding. Candidate selection and fallback belong to LogicalModel.
 See [model routing](model-first-routing.md) for the resource contracts and
 [the guide](../guides/logical-model-routing.md) for configuration.
 

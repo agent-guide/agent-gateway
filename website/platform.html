@@ -75,16 +75,15 @@
           <span class="kicker">routing</span>
           <h3>Logical model routing</h3>
           <p>
-            Register concrete ProviderModels, then reuse them in independent
-            LogicalModels for cross-provider selection and fallback. Routes explicitly
-            expose one kind of model reference; registering a model does not make it
-            accessible to clients until a route publishes it.
+            Reference upstream models directly or group them in reusable
+            LogicalModels for cross-provider selection and fallback. Each route
+            controls which model names clients can call.
           </p>
         </div>
         <ul class="feature-list">
           <li><b>LogicalModels</b> Expose aliases such as <code>chat-default</code>; candidate selection, scheduling, and fallback belong to the logical model.</li>
           <li><b>ProviderModels</b> Publish explicit upstream model bindings from one Provider, using their real model names.</li>
-          <li><b>Model catalog</b> Discover upstream models and manage ProviderModels and LogicalModels separately. Client model lists show only route-visible names.</li>
+          <li><b>Model catalog</b> Discover upstream model capabilities and adjust them per logical candidate. Client model lists show only route-visible names.</li>
           <li><b>Protocol adapters</b> OpenAI Chat/Responses, Anthropic Messages, and Claude Code ingress; capability checks select compatible candidates. Responses tool namespaces retain distinct identities across supported conversions.</li>
         </ul>
       </div>

@@ -9,23 +9,6 @@ providers:
     provider_type: anthropic
     api_key: ${ANTHROPIC_API_KEY}
 
-# Concrete model facts. Discovery is explicit; overrides also work offline.
-providerModels:
-  - provider_id: openai-main
-    upstream_model: gpt-4.1
-    enabled: true
-    capability_overrides:
-      streaming: true
-      tools: true
-      vision: true
-  - provider_id: anthropic-main
-    upstream_model: claude-sonnet-4-5
-    enabled: true
-    capability_overrides:
-      streaming: true
-      tools: true
-      vision: true
-
 # Shared independently of route protocol, path, and authentication.
 logicalModels:
   - id: chat-default
@@ -37,9 +20,17 @@ logicalModels:
       - provider_id: openai-main
         upstream_model: gpt-4.1
         priority: 100
+        capability_overrides:
+          streaming: true
+          tools: true
+          vision: true
       - provider_id: anthropic-main
         upstream_model: claude-sonnet-4-5
         priority: 50
+        capability_overrides:
+          streaming: true
+          tools: true
+          vision: true
 
 llmRoutes:
   - id: chat-prod

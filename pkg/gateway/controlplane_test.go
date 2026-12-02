@@ -360,6 +360,11 @@ func TestProviderCreateAndUpdateUncertainOutcomesRequireRecovery(t *testing.T) {
 					if err := manager.CreateConfig(t.Context(), provider.ProviderConfig{Id: "p", ProviderType: "openai", DefaultModel: "before"}); err != nil {
 						t.Fatal(err)
 					}
+					route := providerRoute("existing", "p")
+					route.Disabled = true
+					if err := g.RouteConfigManager().Create(t.Context(), route, ""); err != nil {
+						t.Fatal(err)
+					}
 				}
 				fault := &uncertainProviderTransaction{ConfigStoreBackend: backend, uncertain: !rollback, rollback: rollback}
 				g.control.backend = fault
@@ -389,6 +394,20 @@ func TestProviderCreateAndUpdateUncertainOutcomesRequireRecovery(t *testing.T) {
 				fault.uncertain, fault.rollback = false, false
 				if err := manager.CreateConfig(t.Context(), provider.ProviderConfig{Id: "q", ProviderType: "openai"}); err != nil {
 					t.Fatalf("unrelated write blocked: %v", err)
+				}
+				routes := g.RouteConfigManager()
+				unrelated := providerRoute("unrelated", "q")
+				unrelated.Disabled = true
+				if err := routes.Create(t.Context(), unrelated, ""); err != nil {
+					t.Fatalf("unrelated route create blocked: %v", err)
+				}
+				unrelated.MatchPolicy.PathPrefix = "/edited/"
+				if err := routes.Update(t.Context(), unrelated.ID, unrelated); err != nil {
+					t.Fatalf("unrelated route update blocked: %v", err)
+				}
+				conflicting := providerRoute(unrelated.ID, "p")
+				if err := routes.Update(t.Context(), unrelated.ID, conflicting); !errors.Is(err, configmgr.ErrMutationPending) {
+					t.Fatalf("route update introduced a reference to the pending provider: %v", err)
 				}
 				if err := manager.Recover(t.Context(), "p"); err != nil {
 					t.Fatal(err)
