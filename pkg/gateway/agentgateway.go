@@ -227,7 +227,7 @@ func (g *AgentGateway) Bootstrap(ctx context.Context, opts BootstrapOptions) err
 		extensionManager = nil
 	}
 	g.configured = true
-	g.control.syncModelDiscovery(ctx)
+	g.control.syncModelDiscovery()
 	g.modelCatalog.StartDiscovery()
 	return nil
 }

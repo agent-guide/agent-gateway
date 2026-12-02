@@ -306,7 +306,7 @@ func (c *controlPlane) routeMutation(ctx context.Context, action configmgr.Mutat
 	if err := apply(ctx); err != nil {
 		return err
 	}
-	c.syncModelDiscovery(ctx)
+	c.syncModelDiscovery()
 	return nil
 }
 
@@ -331,7 +331,7 @@ func (c *controlPlane) modelMutation(ctx context.Context, action configmgr.Mutat
 	if err := apply(ctx); err != nil {
 		return err
 	}
-	c.syncModelDiscovery(ctx)
+	c.syncModelDiscovery()
 	return nil
 }
 
@@ -562,7 +562,7 @@ func (c *controlPlane) logicalModelMutation(ctx context.Context, action configmg
 	if err := apply(ctx); err != nil {
 		return err
 	}
-	c.syncModelDiscovery(ctx)
+	c.syncModelDiscovery()
 	return nil
 }
 func (c *controlPlane) checkModelReferences(ctx context.Context, kind, providerID, upstreamModel, logicalID string) error {

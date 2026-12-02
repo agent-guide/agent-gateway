@@ -42,9 +42,9 @@ func (c *Catalog) StartDiscovery() {
 	c.startDiscoveryWorkerLocked()
 }
 
-// SetDiscoveryBindings tracks published bindings that need discovered
-// capabilities. It schedules work without waiting for the upstream.
-func (c *Catalog) SetDiscoveryBindings(bindings []ModelBinding) {
+// SetDiscoveryBindings tracks bindings from published routes and logical models
+// that need discovered capabilities. It schedules work without waiting for the upstream.
+func (c *Catalog) SetDiscoveryBindings(routeBindings []ModelBinding) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	needed := make(map[string]map[string]bool)
@@ -58,8 +58,16 @@ func (c *Catalog) SetDiscoveryBindings(bindings []ModelBinding) {
 		}
 		needed[providerID][upstreamModel] = true
 	}
-	for _, binding := range bindings {
+	for _, binding := range routeBindings {
 		track(binding.ProviderID, binding.UpstreamModel)
+	}
+	for _, model := range c.logicalModels {
+		if model.Disabled {
+			continue
+		}
+		for _, candidate := range model.Candidates {
+			track(candidate.ProviderID, candidate.UpstreamModel)
+		}
 	}
 	for providerID := range c.discovery.pending {
 		if needed[providerID] == nil {

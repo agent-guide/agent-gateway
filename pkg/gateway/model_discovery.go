@@ -1,14 +1,12 @@
 package gateway
 
 import (
-	"context"
-
 	"github.com/agent-guide/agent-gateway/pkg/gateway/llmroute"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/modelcatalog"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 )
 
-func (c *controlPlane) syncModelDiscovery(ctx context.Context) {
+func (c *controlPlane) syncModelDiscovery() {
 	if c.models == nil {
 		return
 	}
@@ -25,18 +23,6 @@ func (c *controlPlane) syncModelDiscovery(ctx context.Context) {
 			if target.Kind == "provider-model" {
 				bindings = append(bindings, modelcatalog.ModelBinding{ProviderID: target.ProviderID, UpstreamModel: target.UpstreamModel})
 			}
-		}
-	}
-	models, err := c.models.ListLogicalModels(ctx)
-	if err != nil {
-		return
-	}
-	for _, model := range models {
-		if model.Disabled {
-			continue
-		}
-		for _, candidate := range model.Candidates {
-			bindings = append(bindings, modelcatalog.ModelBinding{ProviderID: candidate.ProviderID, UpstreamModel: candidate.UpstreamModel})
 		}
 	}
 	c.models.SetDiscoveryBindings(bindings)
