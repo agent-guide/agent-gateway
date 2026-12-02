@@ -3,9 +3,10 @@ package gemini
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 
 	einogemini "github.com/cloudwego/eino-ext/components/model/gemini"
@@ -96,46 +97,91 @@ func (p *Provider) StreamResponses(ctx context.Context, req *provider.ResponsesR
 
 // ListModels fetches available Gemini models from GET /v1beta/models.
 func (p *Provider) ListModels(ctx context.Context) ([]provider.ModelInfo, error) {
-	apiKey := provider.APIKeyFromContextOrConfig(ctx, p.ProviderConfig.APIKey)
-	url := fmt.Sprintf("%s/v1beta/models?key=%s", p.ProviderConfig.BaseURL, apiKey)
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	endpoint, err := url.JoinPath(p.ProviderConfig.BaseURL, "v1beta", "models")
+	if err != nil {
+		return nil, fmt.Errorf("gemini: build model list endpoint: %w", err)
+	}
+	httpClient := httpclient.BuildHTTPClient(p.ProviderConfig.Network)
+	defer httpClient.CloseIdleConnections()
+	if httpClient.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, httpClient.Timeout)
+		defer cancel()
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("gemini: build request: %w", err)
 	}
 	p.setHeaders(httpReq)
-
-	httpClient := httpclient.BuildHTTPClient(p.ProviderConfig.Network)
-	resp, err := httpClient.Do(httpReq)
-	if err != nil {
-		return nil, fmt.Errorf("gemini: request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if err := provider.CheckResponse(resp); err != nil {
-		return nil, err
+	if key := provider.APIKeyFromContextOrConfig(ctx, p.ProviderConfig.APIKey); key != "" {
+		httpReq.Header.Set("x-goog-api-key", key)
 	}
 
-	var modelsResp ModelsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&modelsResp); err != nil {
-		return nil, fmt.Errorf("gemini: decode models: %w", err)
-	}
-
-	out := make([]provider.ModelInfo, len(modelsResp.Models))
-	for i, m := range modelsResp.Models {
-		// Name is "models/gemini-1.5-pro" — strip the prefix for the ID.
-		id := strings.TrimPrefix(m.Name, "models/")
-		out[i] = provider.ModelInfo{
-			ID:          id,
-			Name:        m.DisplayName,
-			DisplayName: m.DisplayName,
-			Description: m.Description,
-			Capabilities: provider.ModelCapabilities{
-				ContextWindow:   m.InputTokenLimit,
-				MaxOutputTokens: m.OutputTokenLimit,
-			},
+	var models []provider.ModelInfo
+	var pageToken string
+	seen := map[string]bool{}
+	defaults := provider.ModelCapabilitiesFromProviderSummary(p.Capabilities())
+	const maxPages = 100
+	for range maxPages {
+		req := httpReq.Clone(ctx)
+		if pageToken != "" {
+			query := req.URL.Query()
+			query.Set("pageToken", pageToken)
+			req.URL.RawQuery = query.Encode()
 		}
+		var page ModelsResponse
+		if err := provider.FetchModelListPage(httpClient, req, &page); err != nil {
+			return nil, fmt.Errorf("gemini: list models: %w", err)
+		}
+		if page.Models == nil {
+			return nil, fmt.Errorf("gemini: model list response is missing a models array")
+		}
+		for _, model := range page.Models {
+			id := strings.TrimPrefix(strings.TrimSpace(model.Name), "models/")
+			if strings.TrimSpace(id) == "" {
+				return nil, fmt.Errorf("gemini: model list entry is missing a model name")
+			}
+			caps, source := model.capabilities(defaults)
+			models = append(models, provider.ModelInfo{
+				ID:               id,
+				Name:             model.DisplayName,
+				DisplayName:      model.DisplayName,
+				Description:      model.Description,
+				CapabilitySource: source,
+				Capabilities:     caps,
+			})
+		}
+		if page.NextPageToken == "" {
+			return models, nil
+		}
+		if seen[page.NextPageToken] {
+			return nil, fmt.Errorf("gemini: repeated model page token")
+		}
+		pageToken = page.NextPageToken
+		seen[pageToken] = true
 	}
-	return out, nil
+	return nil, fmt.Errorf("gemini: model list exceeds %d pages", maxPages)
+}
+
+func (m ModelData) capabilities(defaults provider.ModelCapabilities) (provider.ModelCapabilities, provider.ModelCapabilitySource) {
+	if m.SupportedGenerationMethods == nil && m.InputTokenLimit == 0 && m.OutputTokenLimit == 0 {
+		return defaults, provider.ModelCapabilityDefault
+	}
+	caps := defaults
+	if methods := m.SupportedGenerationMethods; methods != nil {
+		// Gemini lists generateContent for both unary and streamed generation.
+		caps.Streaming = slices.Contains(methods, "generateContent") || slices.Contains(methods, "streamGenerateContent")
+		caps.Tools = caps.Streaming && defaults.Tools
+		caps.Vision = caps.Streaming && defaults.Vision
+		caps.Embeddings = slices.Contains(methods, "embedContent")
+	}
+	if m.InputTokenLimit > 0 {
+		caps.ContextWindow = m.InputTokenLimit
+	}
+	if m.OutputTokenLimit > 0 {
+		caps.MaxOutputTokens = m.OutputTokenLimit
+	}
+	return caps, provider.ModelCapabilityReported
 }
 
 func (p *Provider) Capabilities() provider.ProviderCapabilities {

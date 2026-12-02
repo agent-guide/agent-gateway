@@ -85,12 +85,13 @@ reader ends this retry boundary; later stream failures never restart generation.
 Provider network retries remain Provider-owned.
 
 The gateway schedules discovery at startup and after publication for active
-bindings without an explicit capability baseline. Admin can refresh a Provider on demand. Upstream calls run
-outside request resolution, which reads in-memory snapshots. A successful
-discovery replaces the Provider snapshot. A failed refresh reports an error and
-retains the last successful model facts. Discovery distinguishes model metadata
-from adapter defaults using `capability_source`. Anthropic and Claude Code
-fetch every model-list page before publishing a replacement snapshot.
+bindings without an explicit capability baseline. Admin can refresh a Provider on
+demand. Upstream calls run outside request resolution, which reads in-memory
+snapshots. Discovery requests use the configured endpoint, reject redirects, and
+limit each model-list response to 4 MiB. Anthropic, Claude Code and Gemini fetch
+every model-list page before publishing a replacement snapshot. Failed refreshes
+report an error and retain the last successful model facts. Discovery records the
+capability source as model metadata or adapter defaults in `capability_source`.
 
 ## Integrity and persistence
 

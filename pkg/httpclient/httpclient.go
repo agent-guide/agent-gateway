@@ -77,6 +77,12 @@ func (h *headerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	return h.base.RoundTrip(cloned)
 }
 
+func (h *headerRoundTripper) CloseIdleConnections() {
+	if transport, ok := h.base.(interface{ CloseIdleConnections() }); ok {
+		transport.CloseIdleConnections()
+	}
+}
+
 // BuildHTTPClient constructs a shared HTTP client from the network config.
 func BuildHTTPClient(config NetworkConfig) *http.Client {
 	config.Defaults()

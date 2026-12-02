@@ -16,6 +16,10 @@ Important files:
 Provider config `api_key` values are provider-local fallback configuration.
 They do not register as managed credentials and do not participate in credential scheduling.
 
+HTTP model discovery connects directly to the configured endpoint. It rejects
+redirects, limits each response page to 4 MiB, and reports upstream HTTP statuses
+without exposing response bodies or redirect URLs in diagnostics.
+
 Built-in provider runtime packages:
 
 - `openai`
@@ -28,7 +32,10 @@ Built-in provider runtime packages:
   the eino-backed `anthropic` provider does not currently preserve web-search
   response blocks and is therefore ineligible for that state.
 - `codex`
-- `gemini`
+- `gemini`: model discovery sends its API key in `x-goog-api-key`, uses the
+  configured endpoint directly, and reports upstream HTTP error status.
+  Discovery maps the supported generation methods to streaming capability and
+  preserves model token limits.
 - `ollama`
 - `openrouter`
 - `deepseek`: delegates chat/streaming to the eino-ext `deepseek` component
