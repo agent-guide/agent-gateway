@@ -1,12 +1,22 @@
 package provider
 
+type ModelCapabilitySource string
+
+const (
+	// ModelCapabilityReported marks an upstream model's capability values, including an all-zero result.
+	ModelCapabilityReported ModelCapabilitySource = "model"
+	// ModelCapabilityDefault tells the catalog to use the configured Provider's capability summary.
+	ModelCapabilityDefault ModelCapabilitySource = "provider_defaults"
+)
+
 // ModelInfo describes a model available from a provider.
 type ModelInfo struct {
-	ID           string
-	Name         string
-	DisplayName  string
-	Description  string
-	Capabilities ModelCapabilities
+	ID               string
+	Name             string
+	DisplayName      string
+	Description      string
+	Capabilities     ModelCapabilities
+	CapabilitySource ModelCapabilitySource
 }
 
 // Usage contains token consumption information. TotalTokens is the

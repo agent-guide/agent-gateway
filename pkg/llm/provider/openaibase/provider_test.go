@@ -49,6 +49,31 @@ func TestBaseUsesEmbeddedProviderConfig(t *testing.T) {
 	}
 }
 
+func TestListModelsRejectsOversizedResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"data":[{"id":"model"}]}`)
+		_, _ = io.WriteString(w, strings.Repeat(" ", 4<<20))
+	}))
+	t.Cleanup(server.Close)
+	base := NewBase(provider.ProviderConfig{BaseURL: server.URL})
+	models, err := base.ListModels(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "exceeds") || models != nil {
+		t.Fatalf("oversized response returned %v, %v", models, err)
+	}
+}
+
+func TestListModelsRejectsEntriesWithoutID(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"data":[{"id":"valid"},{"id":" "}]}`)
+	}))
+	t.Cleanup(server.Close)
+	base := NewBase(provider.ProviderConfig{BaseURL: server.URL})
+	models, err := base.ListModels(t.Context())
+	if err == nil || models != nil {
+		t.Fatalf("malformed list returned partial results %v, %v", models, err)
+	}
+}
+
 func TestBaseEmbeddingUsesCredentialOverrideForAPIKey(t *testing.T) {
 	var authHeader string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

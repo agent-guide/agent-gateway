@@ -107,10 +107,11 @@ func (p *Provider) ListModels(_ context.Context) ([]provider.ModelInfo, error) {
 		return nil, nil
 	}
 	return []provider.ModelInfo{{
-		ID:           model,
-		Name:         model,
-		DisplayName:  model,
-		Capabilities: provider.ModelCapabilitiesFromProviderSummary(p.Capabilities()),
+		ID:               model,
+		Name:             model,
+		DisplayName:      model,
+		Capabilities:     provider.ModelCapabilitiesFromProviderSummary(p.Capabilities()),
+		CapabilitySource: provider.ModelCapabilityDefault,
 	}}, nil
 }
 

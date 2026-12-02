@@ -109,7 +109,9 @@ func (p *Provider) ListModels(ctx context.Context) ([]provider.ModelInfo, error)
 	}
 	capabilities := provider.ModelCapabilitiesFromProviderSummary(p.Capabilities())
 	for i := range models {
-		models[i].Capabilities = capabilities
+		if models[i].CapabilitySource == provider.ModelCapabilityDefault {
+			models[i].Capabilities = capabilities
+		}
 	}
 	return models, nil
 }

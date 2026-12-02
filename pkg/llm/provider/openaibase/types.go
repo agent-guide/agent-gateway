@@ -2,6 +2,8 @@
 // still used for model listing and embeddings.
 package openaibase
 
+import "encoding/json"
+
 type responseStreamEventEnvelope struct {
 	Type         string `json:"type"`
 	Delta        string `json:"delta,omitempty"`
@@ -28,10 +30,11 @@ type ModelsResponse struct {
 
 // ModelData describes a single model entry.
 type ModelData struct {
-	ID      string `json:"id"`
-	Object  string `json:"object"`
-	Created int64  `json:"created"`
-	OwnedBy string `json:"owned_by"`
+	ID           string          `json:"id"`
+	Object       string          `json:"object"`
+	Created      int64           `json:"created"`
+	OwnedBy      string          `json:"owned_by"`
+	Capabilities json.RawMessage `json:"capabilities,omitempty"`
 }
 
 // --- Embeddings ---

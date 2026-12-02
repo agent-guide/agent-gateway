@@ -51,28 +51,35 @@ func (b *Base) ListModels(ctx context.Context) ([]provider.ModelInfo, error) {
 	}
 	b.setHeaders(httpReq)
 
-	resp, err := b.client.Do(httpReq)
-	if err != nil {
-		return nil, fmt.Errorf("openaibase: request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if err := provider.CheckResponse(resp); err != nil {
-		return nil, err
-	}
-
 	var modelsResp ModelsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&modelsResp); err != nil {
-		return nil, fmt.Errorf("openaibase: decode models: %w", err)
+	if err := provider.FetchModelListPage(b.client, httpReq, &modelsResp); err != nil {
+		return nil, fmt.Errorf("openaibase: list models: %w", err)
+	}
+	if modelsResp.Data == nil {
+		return nil, fmt.Errorf("openaibase: model list response is missing a data array")
 	}
 
 	out := make([]provider.ModelInfo, len(modelsResp.Data))
 	for i, m := range modelsResp.Data {
+		if strings.TrimSpace(m.ID) == "" {
+			return nil, fmt.Errorf("openaibase: model list entry is missing a model ID")
+		}
 		out[i] = provider.ModelInfo{
-			ID:           m.ID,
-			Name:         m.ID,
-			DisplayName:  m.ID,
-			Capabilities: provider.ModelCapabilitiesFromProviderSummary(provider.ProviderCapabilities{Streaming: true, Tools: true, Vision: true, Embeddings: true}),
+			ID:               m.ID,
+			Name:             m.ID,
+			DisplayName:      m.ID,
+			CapabilitySource: provider.ModelCapabilityDefault,
+		}
+		// Compatible endpoints can use other shapes for this optional field.
+		if len(m.Capabilities) == 0 {
+			continue
+		}
+		var capabilities *provider.ModelCapabilities
+		decoder := json.NewDecoder(bytes.NewReader(m.Capabilities))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&capabilities); err == nil && capabilities != nil {
+			out[i].Capabilities = *capabilities
+			out[i].CapabilitySource = provider.ModelCapabilityReported
 		}
 	}
 	return out, nil
