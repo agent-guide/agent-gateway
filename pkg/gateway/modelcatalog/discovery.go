@@ -140,10 +140,20 @@ func (c *Catalog) runDiscovery() {
 		if !missing {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(c.discovery.ctx, 5*time.Second)
-		_ = c.RefreshProvider(ctx, id)
-		cancel()
+		c.warmProvider(id)
 	}
+}
+
+func (c *Catalog) warmProvider(id string) {
+	ctx, cancel := context.WithTimeout(c.discovery.ctx, 5*time.Second)
+	defer cancel()
+	// Provider implementations run outside the HTTP recovery boundary here.
+	defer func() {
+		if recover() != nil {
+			c.logger.Error("background provider model discovery panicked", zap.String("provider_id", id))
+		}
+	}()
+	_ = c.RefreshProvider(ctx, id)
 }
 
 // StopDiscovery cancels and joins the worker before the host closes storage.

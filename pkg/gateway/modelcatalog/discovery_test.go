@@ -178,6 +178,52 @@ func TestDiscoveryWarmsNewBindingsMissingFromSnapshot(t *testing.T) {
 	}
 }
 
+type discoveryResolverFunc func(context.Context, string) (provider.Provider, error)
+
+func (resolve discoveryResolverFunc) ResolveProvider(ctx context.Context, id string) (provider.Provider, error) {
+	return resolve(ctx, id)
+}
+
+func TestBackgroundDiscoveryContinuesAfterProviderPanic(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	resolver := discoveryResolverFunc(func(ctx context.Context, id string) (provider.Provider, error) {
+		if id == "faulty" {
+			close(started)
+			select {
+			case <-release:
+				panic("provider fixture")
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return testProvider{models: []provider.ModelInfo{{ID: "model"}}}, nil
+	})
+	catalog := newTestCatalog(t, resolver)
+	t.Cleanup(func() { _ = catalog.StopDiscovery(context.Background()) })
+	bindings := []ModelBinding{{ProviderID: "faulty", UpstreamModel: "model"}}
+	catalog.SetDiscoveryBindings(bindings)
+	catalog.StartDiscovery()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first discovery did not start")
+	}
+	catalog.SetDiscoveryBindings(append(bindings, ModelBinding{ProviderID: "healthy", UpstreamModel: "model"}))
+	catalog.mu.RLock()
+	done := catalog.discovery.done
+	catalog.mu.RUnlock()
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("discovery worker did not finish")
+	}
+	if _, found, err := catalog.GetResolvedProviderModel(t.Context(), "healthy", "model"); err != nil || !found {
+		t.Fatalf("healthy provider was not discovered: found=%t, err=%v", found, err)
+	}
+}
+
 func TestDiscoveredDefaultsUseConfiguredProviderCapabilities(t *testing.T) {
 	model := provider.ModelInfo{
 		Capabilities:     provider.ModelCapabilities{Vision: true, Embeddings: true},
