@@ -179,13 +179,15 @@ func TestModelGenerationRejectsDuplicateStoredProviderModels(t *testing.T) {
 // refresh reaching Provider config. Both concrete and logical resolution use snapshots.
 type modelStoreReadFence struct {
 	configstore.ConfigStore
-	closed bool
+	closed    bool
+	listCalls int
 }
 
 func (s *modelStoreReadFence) List(ctx context.Context) ([]any, error) {
 	if s.closed {
 		return nil, errors.New("hot-path List")
 	}
+	s.listCalls++
 	return s.ConfigStore.List(ctx)
 }
 func (s *modelStoreReadFence) Get(ctx context.Context, keys ...any) (any, error) {
@@ -209,17 +211,23 @@ func TestModelResolutionUsesPublishedSnapshots(t *testing.T) {
 	logicalStore, _ := backend.Get(schema.StoreLogicalModels)
 	pm := &modelStoreReadFence{ConfigStore: modelStore}
 	lm := &modelStoreReadFence{ConfigStore: logicalStore}
-	svc := modelcatalog.NewService(pm, g.ProviderManager(), nil)
-	must(modelcatalog.ConfigureLogicalModels(svc, lm, nil, nil))
-	must(svc.CreateProviderModel(ctx, modelcatalog.ProviderModel{ProviderID: "p", UpstreamModel: "m", Enabled: true, CapabilityOverrides: &provider.ModelCapabilities{Tools: true}}))
-	must(svc.CreateLogicalModel(ctx, modelcatalog.LogicalModel{ID: "chat", Candidates: []modelcatalog.ModelCandidate{{ProviderID: "p", UpstreamModel: "m"}}}))
+	catalog, err := modelcatalog.New(ctx, g.ProviderManager(), nil, modelcatalog.Options{
+		ProviderModelStore: pm,
+		LogicalModelStore:  lm,
+	})
+	must(err)
+	if pm.listCalls != 1 || lm.listCalls != 1 {
+		t.Fatalf("catalog startup list calls = %d provider, %d logical; want one each", pm.listCalls, lm.listCalls)
+	}
+	must(catalog.CreateProviderModel(ctx, modelcatalog.ProviderModel{ProviderID: "p", UpstreamModel: "m", Enabled: true, CapabilityOverrides: &provider.ModelCapabilities{Tools: true}}))
+	must(catalog.CreateLogicalModel(ctx, modelcatalog.LogicalModel{ID: "chat", Candidates: []modelcatalog.ModelCandidate{{ProviderID: "p", UpstreamModel: "m"}}}))
 	pm.closed = true
 	lm.closed = true
 	r := llmroute.LLMRoute{RouteMetadata: routecore.RouteMetadata{ID: "r"}, TargetPolicy: &llmroute.RouteModelPolicy{ModelTargets: []llmroute.RouteModelTarget{{Name: "m", Kind: "provider-model", ProviderID: "p", UpstreamModel: "m"}}}}
 	for _, ref := range []llmroute.RouteModelTarget{{Name: "m", Kind: "provider-model", ProviderID: "p", UpstreamModel: "m"}, {Name: "l", Kind: "logical-model", LogicalModelID: "chat"}} {
 		r.TargetPolicy = &llmroute.RouteModelPolicy{ModelTargets: []llmroute.RouteModelTarget{ref}}
 		name := ref.Name
-		target, err := r.ResolveTarget(ctx, svc, g.ProviderManager(), llmroute.RequestRequirements{Model: name, RequireTools: true})
+		target, err := r.ResolveTarget(ctx, catalog, g.ProviderManager(), llmroute.RequestRequirements{Model: name, RequireTools: true})
 		must(err)
 		if target.UpstreamModel != "m" {
 			t.Fatalf("wrong target: %+v", target)

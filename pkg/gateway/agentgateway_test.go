@@ -175,6 +175,21 @@ func (r testGatewayProviderConfigResolver) GetConfig(_ context.Context, provider
 	return r.configs[providerID], nil
 }
 
+func TestRoutedProviderReportsUnavailableModelCatalog(t *testing.T) {
+	gateway := NewAgentGateway()
+	gateway.providerManager = NewProviderManager(nil)
+	route := &llmroutepkg.LLMRoute{TargetPolicy: &llmroutepkg.RouteModelPolicy{
+		ModelTargets: []llmroutepkg.RouteModelTarget{{Name: "chat", Kind: "logical-model", LogicalModelID: "shared"}},
+	}}
+	routed, err := gateway.NewRoutedProvider(route, llmroutepkg.RequestRequirements{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := routed.Chat(t.Context(), &provider.ChatRequest{Model: "chat"}); statuserr.StatusCode(err, 0) != http.StatusServiceUnavailable {
+		t.Fatalf("Chat error = %v, want service unavailable", err)
+	}
+}
+
 func TestNewRoutedProviderModelTargetRewritesDuringExecution(t *testing.T) {
 	route := llmroutepkg.LLMRoute{
 		RouteMetadata: llmroutepkg.RouteMetadata{

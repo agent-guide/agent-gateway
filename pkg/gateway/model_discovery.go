@@ -39,5 +39,5 @@ func (c *controlPlane) syncModelDiscovery(ctx context.Context) {
 			bindings = append(bindings, modelcatalog.ModelBinding{ProviderID: candidate.ProviderID, UpstreamModel: candidate.UpstreamModel})
 		}
 	}
-	modelcatalog.SetDiscoveryBindings(c.models, bindings)
+	c.models.SetDiscoveryBindings(bindings)
 }

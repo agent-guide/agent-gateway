@@ -140,15 +140,18 @@ The route model uses `protocol` and `require_virtual_key`. Do not reintroduce th
 ## `modelcatalog/`
 
 This package owns upstream model discovery, optional ProviderModel policies,
-and independent LogicalModel scheduling. Concrete routes and logical candidates
+and independent LogicalModel definitions and scheduling policy. Gateway and Admin
+use the concrete `Catalog`. LLM route resolution uses the read-only
+`llmroute.ModelCatalogResolver` interface. Concrete routes and logical candidates
 reference `(provider_id, upstream_model)` directly and require a Provider at
 startup, on Refresh and on writes. ProviderModel policies also require a Provider.
 LogicalModels have stable IDs and support field-level capability overrides
 per candidate. The gateway warms discovery for active bindings without a capability baseline off the request
 path and retains the last successful model facts on refresh failure. Request
 resolution reads snapshots, with explicit binding and unknown capabilities before
-discovery. Startup and Refresh
-reject duplicate decoded ProviderModel identities. Failed Refresh retains the last
+discovery. Catalog construction validates and loads both stores in one pass using
+the bootstrap context. Startup and Refresh reject duplicate decoded ProviderModel
+identities. Failed Refresh retains the last
 validated generation. Composed mutations share the control-plane coordinator.
 Route references block model deletion; logical candidates also block ProviderModel and
 Provider deletion, including disabled definitions. Old inline route definitions must use

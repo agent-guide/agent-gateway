@@ -88,7 +88,7 @@ type AgentGateway struct {
 	providerManager     *ProviderManager
 	credentialManager   *credential.Manager
 	credentialScheduler credentialscheduler.CredentialScheduler
-	modelCatalog        modelcatalog.Service
+	modelCatalog        *modelcatalog.Catalog
 	connectorManager    *connectorpkg.Manager
 	mcpRuntimeRegistry  *mcptracking.Registry
 	agentManager        *agentpkg.Manager
@@ -228,7 +228,7 @@ func (g *AgentGateway) Bootstrap(ctx context.Context, opts BootstrapOptions) err
 	}
 	g.configured = true
 	g.control.syncModelDiscovery(ctx)
-	modelcatalog.StartDiscovery(g.modelCatalog)
+	g.modelCatalog.StartDiscovery()
 	return nil
 }
 
@@ -274,8 +274,10 @@ func (g *AgentGateway) CloseContext(ctx context.Context) (result error) {
 	g.providerManager = nil
 	g.credentialManager = nil
 	g.credentialScheduler = nil
-	result = errors.Join(result, modelcatalog.StopDiscovery(shutdown, g.modelCatalog))
-	g.modelCatalog = nil
+	if g.modelCatalog != nil {
+		result = errors.Join(result, g.modelCatalog.StopDiscovery(shutdown))
+		g.modelCatalog = nil
+	}
 	if g.connectorManager != nil {
 		result = errors.Join(result, g.connectorManager.CloseContext(shutdown))
 	}
@@ -367,7 +369,7 @@ func (g *AgentGateway) ProviderManager() *ProviderManager {
 	return g.providerManager
 }
 
-func (g *AgentGateway) ModelCatalog() modelcatalog.Service {
+func (g *AgentGateway) ModelCatalog() *modelcatalog.Catalog {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	return g.modelCatalog
@@ -510,12 +512,16 @@ func (g *AgentGateway) NewRoutedProvider(route *llmroutepkg.LLMRoute, requestReq
 	if route == nil {
 		return nil, statuserr.New(http.StatusServiceUnavailable, "llm route is not configured")
 	}
+	var modelCatalog llmroutepkg.ModelCatalogResolver
+	if catalog := g.ModelCatalog(); catalog != nil {
+		modelCatalog = catalog
+	}
 	return &RoutedProvider{
 		route:               route,
 		requestRequirements: requestRequirements,
 		providerResolver:    resolver,
 		providerConfigs:     g.ProviderManager(),
-		modelCatalog:        g.ModelCatalog(),
+		modelCatalog:        modelCatalog,
 		credentialMgr:       g.CredentialManager(),
 		scheduler:           g.CredentialScheduler(),
 		logger:              g.logger,
@@ -799,9 +805,6 @@ func (g *AgentGateway) configureModelCatalog(ctx context.Context, configStoreBac
 			return fmt.Errorf("get model store: %w", err)
 		}
 	}
-	g.modelCatalog = modelcatalog.NewService(modelStore, g.providerManager, logger, g.control.modelMutation)
-	g.control.models = g.modelCatalog
-	g.control.modelStore = modelStore
 	var logicalStore configstore.ConfigStore
 	if configStoreBackend != nil {
 		var err error
@@ -810,9 +813,20 @@ func (g *AgentGateway) configureModelCatalog(ctx context.Context, configStoreBac
 			return err
 		}
 	}
-	if err := modelcatalog.ConfigureLogicalModels(g.modelCatalog, logicalStore, g.control.logicalModelMutation, g.control.validateModelGeneration, static); err != nil {
+	catalog, err := modelcatalog.New(ctx, g.providerManager, logger, modelcatalog.Options{
+		ProviderModelStore: modelStore,
+		LogicalModelStore:  logicalStore,
+		StaticModels:       static,
+		ProviderModelGuard: g.control.modelMutation,
+		LogicalModelGuard:  g.control.logicalModelMutation,
+		ValidateGeneration: g.control.validateModelGeneration,
+	})
+	if err != nil {
 		return fmt.Errorf("load model catalog: %w; inspect with scripts/repair-architecture-config", err)
 	}
+	g.modelCatalog = catalog
+	g.control.models = catalog
+	g.control.modelStore = modelStore
 	if err := g.routeConfigManager.SetReferenceValidator(ctx, g.control.validateRouteModelReferences); err != nil {
 		return fmt.Errorf("validate model references: %w; inspect with scripts/repair-architecture-config", err)
 	}

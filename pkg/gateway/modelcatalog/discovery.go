@@ -2,7 +2,12 @@ package modelcatalog
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
+
+	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
+	"go.uber.org/zap"
 )
 
 type providerDiscovery struct {
@@ -12,7 +17,7 @@ type providerDiscovery struct {
 	models         map[string]ProviderModelSnapshot
 }
 
-// discoveryQueue is protected by the service mutex. One worker refreshes
+// discoveryQueue is protected by the catalog mutex. One worker refreshes
 // providers off the request path and exits when the queue is empty.
 type discoveryQueue struct {
 	ctx      context.Context
@@ -30,122 +35,115 @@ type ModelBinding struct {
 }
 
 // StartDiscovery starts queued discovery after gateway assembly succeeds.
-func StartDiscovery(svc Service) {
-	s := svc.(*service)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.discovery.started = true
-	s.startDiscoveryWorkerLocked()
+func (c *Catalog) StartDiscovery() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.discovery.started = true
+	c.startDiscoveryWorkerLocked()
 }
 
-// SetDiscoveryBindings tracks the published bindings that need discovered
+// SetDiscoveryBindings tracks published bindings that need discovered
 // capabilities. It schedules work without waiting for the upstream.
-func SetDiscoveryBindings(svc Service, bindings []ModelBinding) {
-	s, ok := svc.(*service)
-	if !ok {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (c *Catalog) SetDiscoveryBindings(bindings []ModelBinding) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	needed := make(map[string]map[string]bool)
-	for _, binding := range bindings {
-		policy, configured := s.models[[2]string{binding.ProviderID, binding.UpstreamModel}]
-		if !configured || (policy.Enabled && policy.CapabilityOverrides == nil) {
-			if needed[binding.ProviderID] == nil {
-				needed[binding.ProviderID] = make(map[string]bool)
-			}
-			needed[binding.ProviderID][binding.UpstreamModel] = true
+	track := func(providerID, upstreamModel string) {
+		policy, configured := c.models[[2]string{providerID, upstreamModel}]
+		if configured && (!policy.Enabled || policy.CapabilityOverrides != nil) {
+			return
 		}
-	}
-	for providerID := range s.discovery.pending {
 		if needed[providerID] == nil {
-			delete(s.discovery.pending, providerID)
+			needed[providerID] = make(map[string]bool)
+		}
+		needed[providerID][upstreamModel] = true
+	}
+	for _, binding := range bindings {
+		track(binding.ProviderID, binding.UpstreamModel)
+	}
+	for providerID := range c.discovery.pending {
+		if needed[providerID] == nil {
+			delete(c.discovery.pending, providerID)
 		}
 	}
 	for providerID, models := range needed {
 		for upstreamModel := range models {
-			_, discovered := s.snapshots[providerID].models[upstreamModel]
-			if !discovered && !s.discovery.watched[providerID][upstreamModel] {
-				s.queueDiscoveryLocked(providerID)
+			_, discovered := c.snapshots[providerID].models[upstreamModel]
+			if !discovered && !c.discovery.watched[providerID][upstreamModel] {
+				c.queueDiscoveryLocked(providerID)
 				break
 			}
 		}
 	}
-	s.discovery.watched = needed
+	c.discovery.watched = needed
 }
 
 // RediscoverProvider warms bindings after a committed provider change.
-func RediscoverProvider(svc Service, providerID string) {
-	if s, ok := svc.(*service); ok {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.discovery.watched[providerID] != nil {
-			s.queueDiscoveryLocked(providerID)
-		}
+func (c *Catalog) RediscoverProvider(providerID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.discovery.watched[providerID] != nil {
+		c.queueDiscoveryLocked(providerID)
 	}
 }
 
-func (s *service) queueDiscoveryLocked(providerID string) {
-	if s.discovery.ctx.Err() != nil {
+func (c *Catalog) queueDiscoveryLocked(providerID string) {
+	if c.discovery.ctx.Err() != nil {
 		return
 	}
-	if s.discovery.pending == nil {
-		s.discovery.pending = map[string]bool{}
+	if c.discovery.pending == nil {
+		c.discovery.pending = map[string]bool{}
 	}
-	s.discovery.pending[providerID] = true
-	s.startDiscoveryWorkerLocked()
+	c.discovery.pending[providerID] = true
+	c.startDiscoveryWorkerLocked()
 }
 
-func (s *service) startDiscoveryWorkerLocked() {
-	if s.discovery.started && s.discovery.done == nil && len(s.discovery.pending) != 0 {
-		s.discovery.done = make(chan struct{})
-		go s.runDiscovery()
+func (c *Catalog) startDiscoveryWorkerLocked() {
+	if c.discovery.started && c.discovery.done == nil && len(c.discovery.pending) != 0 {
+		c.discovery.done = make(chan struct{})
+		go c.runDiscovery()
 	}
 }
 
-func (s *service) runDiscovery() {
+func (c *Catalog) runDiscovery() {
 	for {
-		s.mu.Lock()
+		c.mu.Lock()
 		var id string
-		for providerID := range s.discovery.pending {
+		for providerID := range c.discovery.pending {
 			id = providerID
-			delete(s.discovery.pending, id)
+			delete(c.discovery.pending, id)
 			break
 		}
-		if id == "" || s.discovery.ctx.Err() != nil {
-			close(s.discovery.done)
-			s.discovery.done = nil
-			s.mu.Unlock()
+		if id == "" || c.discovery.ctx.Err() != nil {
+			close(c.discovery.done)
+			c.discovery.done = nil
+			c.mu.Unlock()
 			return
 		}
 		missing := false
-		for model := range s.discovery.watched[id] {
-			if _, discovered := s.snapshots[id].models[model]; !discovered {
+		for model := range c.discovery.watched[id] {
+			if _, discovered := c.snapshots[id].models[model]; !discovered {
 				missing = true
 				break
 			}
 		}
-		s.mu.Unlock()
+		c.mu.Unlock()
 
 		if !missing {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(s.discovery.ctx, 5*time.Second)
-		_ = s.RefreshProvider(ctx, id)
+		ctx, cancel := context.WithTimeout(c.discovery.ctx, 5*time.Second)
+		_ = c.RefreshProvider(ctx, id)
 		cancel()
 	}
 }
 
 // StopDiscovery cancels and joins the worker before the host closes storage.
-func StopDiscovery(ctx context.Context, svc Service) error {
-	s, ok := svc.(*service)
-	if !ok {
-		return nil
-	}
-	s.discovery.cancel()
-	s.mu.RLock()
-	done := s.discovery.done
-	s.mu.RUnlock()
+func (c *Catalog) StopDiscovery(ctx context.Context) error {
+	c.discovery.cancel()
+	c.mu.RLock()
+	done := c.discovery.done
+	c.mu.RUnlock()
 	if done == nil {
 		return nil
 	}
@@ -155,4 +153,141 @@ func StopDiscovery(ctx context.Context, svc Service) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+func (c *Catalog) RefreshProvider(ctx context.Context, providerID string) error {
+	c.mu.Lock()
+	epoch := c.epochs[providerID]
+	c.discovery.sequence++
+	sequence := c.discovery.sequence
+	c.mu.Unlock()
+	if c.providerMgr == nil {
+		c.logger.Error("provider model discovery cannot run without provider manager",
+			zap.String("provider_id", providerID))
+		return fmt.Errorf("provider manager is not configured")
+	}
+	c.logger.Info("refreshing provider model discovery",
+		zap.String("provider_id", providerID))
+	prov, err := c.providerMgr.ResolveProvider(ctx, providerID)
+	if err != nil {
+		c.logger.Error("provider model discovery failed to resolve provider",
+			zap.String("provider_id", providerID),
+			zap.Error(err))
+		return err
+	}
+	cfg := prov.Config()
+	models, err := prov.ListModels(ctx)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	now := time.Now().UTC()
+	snapshots := make([]ProviderModelSnapshot, 0, len(models))
+	var byModel map[string]ProviderModelSnapshot
+	if err != nil {
+		snapshots = append(snapshots, ProviderModelSnapshot{
+			ProviderID:   providerID,
+			ProviderType: cfg.ProviderType,
+			Status:       SnapshotStatusError,
+			FetchedAt:    now,
+			LastError:    err.Error(),
+		})
+		c.logger.Warn("provider model discovery request failed",
+			zap.String("provider_id", providerID),
+			zap.String("provider_type", cfg.ProviderType),
+			zap.Error(err))
+	} else {
+		byModel = make(map[string]ProviderModelSnapshot, len(models))
+		defaults := prov.Capabilities()
+		for _, model := range models {
+			upstream := firstNonEmpty(strings.TrimSpace(model.ID), strings.TrimSpace(model.Name))
+			if upstream == "" {
+				continue
+			}
+			caps, source := effectiveDiscoveredCaps(model, defaults)
+			snapshot := ProviderModelSnapshot{
+				ProviderID:       providerID,
+				ProviderType:     cfg.ProviderType,
+				UpstreamModel:    upstream,
+				DisplayName:      firstNonEmpty(model.DisplayName, model.Name, model.ID),
+				Description:      model.Description,
+				Capabilities:     caps,
+				CapabilitySource: source,
+				Status:           SnapshotStatusOK,
+				FetchedAt:        now,
+			}
+			snapshots = append(snapshots, snapshot)
+			if _, exists := byModel[upstream]; !exists {
+				byModel[upstream] = snapshot
+			}
+		}
+		c.logger.Info("provider model discovery finished",
+			zap.String("provider_id", providerID),
+			zap.String("provider_type", cfg.ProviderType),
+			zap.Int("model_count", len(models)))
+	}
+	c.mu.Lock()
+	if c.epochs[providerID] != epoch {
+		c.mu.Unlock()
+		return fmt.Errorf("provider %q discovery generation was retired", providerID)
+	}
+	current := c.snapshots[providerID]
+	if sequence > current.reportSequence {
+		current.report = snapshots
+		current.reportSequence = sequence
+	}
+	if err == nil && sequence > current.modelsSequence {
+		current.models = byModel
+		current.modelsSequence = sequence
+	}
+	c.snapshots[providerID] = current
+	c.mu.Unlock()
+	return err
+}
+
+// InvalidateProvider retires discovery state after a committed Provider change.
+// In-flight discovery may finish but cannot republish the retired generation.
+func (c *Catalog) InvalidateProvider(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.epochs == nil {
+		c.epochs = map[string]uint64{}
+	}
+	c.epochs[id]++
+	delete(c.snapshots, id)
+}
+
+func (c *Catalog) ListProviderSnapshots(ctx context.Context, providerID string) ([]ProviderModelSnapshot, error) {
+	if providerID == "" {
+		return nil, nil
+	}
+	c.mu.RLock()
+	current, found := c.snapshots[providerID]
+	c.mu.RUnlock()
+	if !found {
+		err := c.RefreshProvider(ctx, providerID)
+		c.mu.RLock()
+		current, found = c.snapshots[providerID]
+		c.mu.RUnlock()
+		if !found {
+			return nil, err
+		}
+	}
+	return append([]ProviderModelSnapshot(nil), current.report...), nil
+}
+
+func firstNonEmpty(items ...string) string {
+	for _, item := range items {
+		if item != "" {
+			return item
+		}
+	}
+	return ""
+}
+
+func effectiveDiscoveredCaps(model provider.ModelInfo, summary provider.ProviderCapabilities) (provider.ModelCapabilities, provider.ModelCapabilitySource) {
+	if model.CapabilitySource == provider.ModelCapabilityReported ||
+		(model.CapabilitySource == "" && model.Capabilities != (provider.ModelCapabilities{})) {
+		return model.Capabilities, provider.ModelCapabilityReported
+	}
+	return provider.ModelCapabilitiesFromProviderSummary(summary), provider.ModelCapabilityDefault
 }

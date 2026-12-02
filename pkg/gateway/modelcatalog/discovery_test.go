@@ -16,6 +16,15 @@ type testProviderResolver struct {
 	err      error
 }
 
+func newTestCatalog(t *testing.T, resolver providerResolver) *Catalog {
+	t.Helper()
+	catalog, err := New(t.Context(), resolver, nil, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return catalog
+}
+
 func (r testProviderResolver) ResolveProvider(context.Context, string) (provider.Provider, error) {
 	if r.err != nil {
 		return nil, r.err
@@ -78,17 +87,17 @@ func (p blockingDiscoveryProvider) ListModels(context.Context) ([]provider.Model
 func TestInvalidationPreventsLateDiscoveryPublication(t *testing.T) {
 	p := blockingDiscoveryProvider{testProvider: testProvider{cfg: provider.ProviderConfig{Id: "p", ProviderType: "openai"}}, started: make(chan struct{}), release: make(chan struct{})}
 	resolver := &retiredDiscoveryResolver{provider: p}
-	svc := NewService(nil, resolver, nil)
+	catalog := newTestCatalog(t, resolver)
 	done := make(chan error, 1)
-	go func() { done <- svc.RefreshProvider(t.Context(), "p") }()
+	go func() { done <- catalog.RefreshProvider(t.Context(), "p") }()
 	<-p.started
-	InvalidateProvider(svc, "p")
+	catalog.InvalidateProvider("p")
 	resolver.retired.Store(true)
 	close(p.release)
 	if err := <-done; err == nil {
 		t.Fatal("retired discovery reported publication success")
 	}
-	snapshots, err := svc.ListProviderSnapshots(t.Context(), "p")
+	snapshots, err := catalog.ListProviderSnapshots(t.Context(), "p")
 	if err == nil || len(snapshots) != 0 {
 		t.Fatalf("late discovery republished deleted provider: %v, %v", snapshots, err)
 	}
@@ -97,7 +106,7 @@ func TestInvalidationPreventsLateDiscoveryPublication(t *testing.T) {
 func TestListProviderSnapshotsRefreshesOnFirstRead(t *testing.T) {
 	t.Parallel()
 
-	svc := NewService(nil, testProviderResolver{
+	catalog := newTestCatalog(t, testProviderResolver{
 		provider: testProvider{
 			cfg: provider.ProviderConfig{Id: "zhipu-main", ProviderType: "zhipu"},
 			models: []provider.ModelInfo{{
@@ -105,9 +114,9 @@ func TestListProviderSnapshotsRefreshesOnFirstRead(t *testing.T) {
 				DisplayName: "GLM-4.5",
 			}},
 		},
-	}, nil)
+	})
 
-	items, err := svc.ListProviderSnapshots(context.Background(), "zhipu-main")
+	items, err := catalog.ListProviderSnapshots(context.Background(), "zhipu-main")
 	if err != nil {
 		t.Fatalf("ListProviderSnapshots returned error: %v", err)
 	}
@@ -123,11 +132,11 @@ func TestListProviderSnapshotsRefreshesOnFirstRead(t *testing.T) {
 }
 
 func TestDiscoveryDropsQueuedProvidersWithoutBindings(t *testing.T) {
-	svc := NewService(nil, nil, nil)
-	SetDiscoveryBindings(svc, []ModelBinding{{ProviderID: "removed", UpstreamModel: "a"}, {ProviderID: "retained", UpstreamModel: "b"}})
-	SetDiscoveryBindings(svc, []ModelBinding{{ProviderID: "retained", UpstreamModel: "b"}})
-	RediscoverProvider(svc, "removed")
-	queue := svc.(*service).discovery
+	catalog := newTestCatalog(t, nil)
+	catalog.SetDiscoveryBindings([]ModelBinding{{ProviderID: "removed", UpstreamModel: "a"}, {ProviderID: "retained", UpstreamModel: "b"}})
+	catalog.SetDiscoveryBindings([]ModelBinding{{ProviderID: "retained", UpstreamModel: "b"}})
+	catalog.RediscoverProvider("removed")
+	queue := catalog.discovery
 	if len(queue.pending) != 1 || !queue.pending["retained"] {
 		t.Fatalf("queued providers = %v, want retained only", queue.pending)
 	}
@@ -138,22 +147,21 @@ func TestDiscoveryWarmsNewBindingsMissingFromSnapshot(t *testing.T) {
 		cfg:    provider.ProviderConfig{Id: "p", ProviderType: "openai"},
 		models: []provider.ModelInfo{{ID: "existing"}},
 	}
-	svc := NewService(nil, testProviderResolver{provider: p}, nil)
-	catalog := svc.(*service)
+	catalog := newTestCatalog(t, testProviderResolver{provider: p})
 	if err := catalog.RefreshProvider(t.Context(), "p"); err != nil {
 		t.Fatal(err)
 	}
 	bindings := []ModelBinding{{ProviderID: "p", UpstreamModel: "existing"}}
-	SetDiscoveryBindings(svc, bindings)
+	catalog.SetDiscoveryBindings(bindings)
 	if catalog.discovery.pending["p"] {
 		t.Fatal("cached binding queued another discovery")
 	}
-	SetDiscoveryBindings(svc, append(bindings, ModelBinding{ProviderID: "p", UpstreamModel: "new"}))
+	catalog.SetDiscoveryBindings(append(bindings, ModelBinding{ProviderID: "p", UpstreamModel: "new"}))
 	if !catalog.discovery.pending["p"] {
 		t.Fatal("new uncached binding did not queue discovery")
 	}
 	p.models = append(p.models, provider.ModelInfo{ID: "new"})
-	StartDiscovery(svc)
+	catalog.StartDiscovery()
 	catalog.mu.RLock()
 	done := catalog.discovery.done
 	catalog.mu.RUnlock()
@@ -185,14 +193,14 @@ func TestDiscoveredDefaultsUseConfiguredProviderCapabilities(t *testing.T) {
 func TestListProviderSnapshotsReturnsErrorSnapshotWhenRefreshFails(t *testing.T) {
 	t.Parallel()
 
-	svc := NewService(nil, testProviderResolver{
+	catalog := newTestCatalog(t, testProviderResolver{
 		provider: testProvider{
 			cfg: provider.ProviderConfig{Id: "zhipu-main", ProviderType: "zhipu"},
 			err: errors.New("upstream /models is not supported"),
 		},
-	}, nil)
+	})
 
-	items, err := svc.ListProviderSnapshots(context.Background(), "zhipu-main")
+	items, err := catalog.ListProviderSnapshots(context.Background(), "zhipu-main")
 	if err != nil {
 		t.Fatalf("ListProviderSnapshots returned error: %v", err)
 	}

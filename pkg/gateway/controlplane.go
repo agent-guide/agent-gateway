@@ -39,7 +39,7 @@ type controlPlane struct {
 	routes      *routecore.RouteConfigManager
 	agents      *agent.Manager
 	credentials *credential.Manager
-	models      modelcatalog.Service
+	models      *modelcatalog.Catalog
 	modelStore  configstore.ConfigStore
 }
 
@@ -632,7 +632,9 @@ func (c *controlPlane) validateModelGeneration(ctx context.Context, models []mod
 		}
 		lm[m.ID] = true
 	}
-	if c.routes == nil {
+	// Bootstrap checks the loaded route generation when installing its reference
+	// validator. Only catalog refreshes need to read the route store here.
+	if c.models == nil || c.routes == nil {
 		return nil
 	}
 	routes, err := c.routeDefinitions(ctx)

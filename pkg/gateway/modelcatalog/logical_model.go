@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/agent-guide/agent-gateway/pkg/configmgr"
-	"github.com/agent-guide/agent-gateway/pkg/configstore"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 )
 
@@ -157,152 +156,52 @@ func DecodeStoredLogicalModel(data []byte) (any, error) {
 	return &m, nil
 }
 
-// ConfigureLogicalModels installs storage and its composed mutation guard before startup publication.
-func ConfigureLogicalModels(svc Service, store configstore.ConfigStore, guard configmgr.MutationGuard[LogicalModel], validator func(context.Context, []ProviderModel, []LogicalModel) error, static ...StaticModels) error {
-	s := svc.(*service)
-	s.staticProviderModels = map[[2]string]ProviderModel{}
-	s.staticLogicalModels = map[string]LogicalModel{}
-	for _, definitions := range static {
-		for _, m := range definitions.ProviderModels {
-			m = cloneProviderModel(m)
-			m.Normalize()
-			if err := m.Validate(); err != nil {
-				return err
-			}
-			key := [2]string{m.ProviderID, m.UpstreamModel}
-			if _, ok := s.staticProviderModels[key]; ok {
-				return fmt.Errorf("duplicate static ProviderModel")
-			}
-			m.ReadOnly = true
-			s.staticProviderModels[key] = m
-		}
-		for _, m := range definitions.LogicalModels {
-			m = m.Clone()
-			m.Normalize()
-			if err := m.Validate(); err != nil {
-				return err
-			}
-			if _, ok := s.staticLogicalModels[m.ID]; ok {
-				return fmt.Errorf("duplicate static LogicalModel")
-			}
-			m.ReadOnly = true
-			s.staticLogicalModels[m.ID] = m
-		}
-	}
-	s.logicalStore = store
-	s.logicalGuard = guard
-	s.validateGeneration = validator
-	return s.RefreshModels(context.Background())
-}
-
-// RefreshModels publishes only a fully decoded generation. Resolution never reads storage.
-func (s *service) RefreshModels(ctx context.Context) error {
-	return configmgr.GuardMutation(s.guard, ctx, configmgr.MutationRefresh, "", nil, func(ctx context.Context) error {
-		s.writeMu.Lock()
-		defer s.writeMu.Unlock()
-		return s.refreshModels(ctx)
-	})
-}
-func (s *service) refreshModels(ctx context.Context) error {
-	models, err := s.loadProviderModels(ctx)
-	if err != nil {
+func (m *LogicalModel) UnmarshalJSON(data []byte) error {
+	type value LogicalModel
+	var v value
+	if err := decodeModelJSON(data, &v); err != nil {
 		return err
 	}
-	pm := make(map[[2]string]ProviderModel, len(models)+len(s.staticProviderModels))
-	for _, m := range models {
-		key := [2]string{m.ProviderID, m.UpstreamModel}
-		if _, exists := pm[key]; exists {
-			return fmt.Errorf("duplicate stored ProviderModel %q/%q", key[0], key[1])
-		}
-		pm[key] = cloneProviderModel(m)
-	}
-	for key, m := range s.staticProviderModels {
-		if _, exists := pm[key]; exists {
-			return fmt.Errorf("static/dynamic ProviderModel conflict %q/%q", key[0], key[1])
-		}
-		pm[key] = cloneProviderModel(m)
-		models = append(models, cloneProviderModel(m))
-	}
-	lm := map[string]LogicalModel{}
-	for id, m := range s.staticLogicalModels {
-		lm[id] = m.Clone()
-	}
-	if s.logicalStore != nil {
-		items, err := s.logicalStore.List(ctx)
-		if err != nil {
-			return err
-		}
-		for _, item := range items {
-			m, ok := item.(*LogicalModel)
-			if !ok || m == nil {
-				return fmt.Errorf("unexpected logical model type %T", item)
-			}
-			v := m.Clone()
-			v.ReadOnly = false
-			v.Normalize()
-			if err := v.Validate(); err != nil {
-				return err
-			}
-			if _, exists := lm[v.ID]; exists {
-				return fmt.Errorf("static/dynamic LogicalModel conflict %q", v.ID)
-			}
-			lm[v.ID] = v
-		}
-	}
-	if s.validateGeneration != nil {
-		logical := make([]LogicalModel, 0, len(lm))
-		for _, m := range lm {
-			logical = append(logical, m.Clone())
-		}
-		if err := s.validateGeneration(ctx, models, logical); err != nil {
-			return err
-		}
-	}
-	s.mu.Lock()
-	s.initialError = nil
-	s.models = pm
-	s.logicalModels = lm
-	s.mu.Unlock()
+	*m = LogicalModel(v)
 	return nil
 }
-func cloneProviderModel(m ProviderModel) ProviderModel {
-	if m.CapabilityOverrides != nil {
-		v := *m.CapabilityOverrides
-		m.CapabilityOverrides = &v
-	}
-	return m
-}
-func (s *service) ListLogicalModels(ctx context.Context) ([]LogicalModel, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]LogicalModel, 0, len(s.logicalModels))
-	for _, m := range s.logicalModels {
+
+func (c *Catalog) ListLogicalModels(ctx context.Context) ([]LogicalModel, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make([]LogicalModel, 0, len(c.logicalModels))
+	for _, m := range c.logicalModels {
 		out = append(out, m.Clone())
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
 }
-func (s *service) GetLogicalModel(ctx context.Context, id string) (*LogicalModel, bool, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	m, ok := s.logicalModels[id]
+
+func (c *Catalog) GetLogicalModel(ctx context.Context, id string) (*LogicalModel, bool, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	m, ok := c.logicalModels[id]
 	if !ok {
 		return nil, false, nil
 	}
 	v := m.Clone()
 	return &v, true, nil
 }
-func (s *service) CreateLogicalModel(ctx context.Context, m LogicalModel) error {
-	return s.mutateLogical(ctx, configmgr.MutationCreate, m.ID, &m)
+
+func (c *Catalog) CreateLogicalModel(ctx context.Context, m LogicalModel) error {
+	return c.mutateLogical(ctx, configmgr.MutationCreate, m.ID, &m)
 }
-func (s *service) UpdateLogicalModel(ctx context.Context, m LogicalModel) error {
-	return s.mutateLogical(ctx, configmgr.MutationUpdate, m.ID, &m)
+
+func (c *Catalog) UpdateLogicalModel(ctx context.Context, m LogicalModel) error {
+	return c.mutateLogical(ctx, configmgr.MutationUpdate, m.ID, &m)
 }
-func (s *service) DeleteLogicalModel(ctx context.Context, id string) error {
-	return s.mutateLogical(ctx, configmgr.MutationDelete, id, nil)
+
+func (c *Catalog) DeleteLogicalModel(ctx context.Context, id string) error {
+	return c.mutateLogical(ctx, configmgr.MutationDelete, id, nil)
 }
-func (s *service) mutateLogical(ctx context.Context, action configmgr.MutationAction, id string, m *LogicalModel) error {
-	if _, ok := s.staticLogicalModels[strings.TrimSpace(id)]; ok {
+
+func (c *Catalog) mutateLogical(ctx context.Context, action configmgr.MutationAction, id string, m *LogicalModel) error {
+	if _, ok := c.staticLogicalModels[strings.TrimSpace(id)]; ok {
 		return ErrStaticModelReadOnly
 	}
 	if m != nil {
@@ -315,63 +214,32 @@ func (s *service) mutateLogical(ctx context.Context, action configmgr.MutationAc
 		m = &v
 		id = v.ID
 	}
-	return configmgr.GuardMutation(s.logicalGuard, ctx, action, id, m, func(ctx context.Context) error {
-		s.writeMu.Lock()
-		defer s.writeMu.Unlock()
-		if s.logicalStore == nil {
+	return configmgr.GuardMutation(c.logicalGuard, ctx, action, id, m, func(ctx context.Context) error {
+		c.writeMu.Lock()
+		defer c.writeMu.Unlock()
+		if c.logicalStore == nil {
 			return fmt.Errorf("logical model store is not configured")
 		}
 		var err error
 		switch action {
 		case configmgr.MutationCreate:
-			err = s.logicalStore.Create(ctx, m)
+			err = c.logicalStore.Create(ctx, m)
 		case configmgr.MutationUpdate:
-			err = s.logicalStore.Update(ctx, m)
+			err = c.logicalStore.Update(ctx, m)
 		case configmgr.MutationDelete:
-			err = s.logicalStore.Delete(ctx, id)
+			err = c.logicalStore.Delete(ctx, id)
 		}
 		if err != nil {
 			return err
 		}
 		// Publish the committed object without introducing another failing I/O operation.
-		s.mu.Lock()
-		defer s.mu.Unlock()
+		c.mu.Lock()
+		defer c.mu.Unlock()
 		if action == configmgr.MutationDelete {
-			delete(s.logicalModels, id)
+			delete(c.logicalModels, id)
 		} else {
-			s.logicalModels[id] = m.Clone()
+			c.logicalModels[id] = m.Clone()
 		}
 		return nil
 	})
 }
-
-func RetireProviderModels(svc Service, id string) {
-	if s, ok := svc.(*service); ok {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		delete(s.discovery.watched, id)
-		delete(s.discovery.pending, id)
-		for key := range s.models {
-			if key[0] == id {
-				delete(s.models, key)
-			}
-		}
-	}
-}
-
-func (m *LogicalModel) UnmarshalJSON(data []byte) error {
-	type value LogicalModel
-	var v value
-	if err := decodeModelJSON(data, &v); err != nil {
-		return err
-	}
-	*m = LogicalModel(v)
-	return nil
-}
-
-type StaticModels struct {
-	ProviderModels []ProviderModel
-	LogicalModels  []LogicalModel
-}
-
-var ErrStaticModelReadOnly = fmt.Errorf("static model is read-only")

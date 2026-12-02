@@ -3,14 +3,17 @@ package modelcatalog
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/agent-guide/agent-gateway/internal/strictjson"
 	"strings"
 	"time"
 
+	"github.com/agent-guide/agent-gateway/internal/strictjson"
 	credmodel "github.com/agent-guide/agent-gateway/pkg/credential/model"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 )
+
+var ErrStaticModelReadOnly = errors.New("static model is read-only")
 
 type SnapshotStatus string
 

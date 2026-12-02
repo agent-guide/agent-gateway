@@ -118,7 +118,9 @@ func (c *controlPlane) writeProvider(ctx context.Context, action configmgr.Mutat
 		return m.pendingFailure(id, err)
 	}
 	m.clearPending(id)
-	modelcatalog.RediscoverProvider(c.models, id)
+	if c.models != nil {
+		c.models.RediscoverProvider(id)
+	}
 	return nil
 }
 
@@ -130,7 +132,9 @@ func (c *controlPlane) publishProviderConfig(id string, cfg provider.ProviderCon
 	}()
 	c.providers.configs.Cache(cfg)
 	c.providers.deleteDynamicCache(id)
-	modelcatalog.InvalidateProvider(c.models, id)
+	if c.models != nil {
+		c.models.InvalidateProvider(id)
+	}
 	return nil
 }
 func (m *ProviderManager) clearPending(id string) { m.mu.Lock(); delete(m.pending, id); m.mu.Unlock() }
@@ -211,8 +215,8 @@ func (c *controlPlane) recoverProvider(ctx context.Context, id string) (returnEr
 		}
 	}
 	c.providers.clearPending(id)
-	if !missing {
-		modelcatalog.RediscoverProvider(c.models, id)
+	if !missing && c.models != nil {
+		c.models.RediscoverProvider(id)
 	}
 	return nil
 }
@@ -225,7 +229,9 @@ func (c *controlPlane) publishProviderDeletion(id string) (err error) {
 	}()
 	c.providers.configs.Evict(id)
 	c.providers.deleteDynamicCache(id)
-	modelcatalog.InvalidateProvider(c.models, id)
-	modelcatalog.RetireProviderModels(c.models, id)
+	if c.models != nil {
+		c.models.InvalidateProvider(id)
+		c.models.RetireProviderModels(id)
+	}
 	return nil
 }

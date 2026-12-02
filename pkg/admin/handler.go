@@ -47,7 +47,7 @@ type Handler struct {
 	builtinHost              *builtinpkg.Host
 	virtualKeyManager        *virtualkeypkg.VirtualKeyManager
 	providerManager          *gateway.ProviderManager
-	modelCatalog             modelcatalog.Service
+	modelCatalog             *modelcatalog.Catalog
 	mcpRuntimeRegistry       *mcptracking.Registry
 	acpRuntimeManager        *acpsession.Manager
 	runtimeRegistry          *agentexecution.Registry
@@ -80,7 +80,7 @@ func NewHandler(agentGateway *gateway.AgentGateway, logger *zap.Logger) *Handler
 	var builtinHost *builtinpkg.Host
 	var virtualKeyManager *virtualkeypkg.VirtualKeyManager
 	var providerManager *gateway.ProviderManager
-	var modelCatalogSvc modelcatalog.Service
+	var modelCatalog *modelcatalog.Catalog
 	var mcpRuntimeRegistry *mcptracking.Registry
 	var acpRuntimeManager *acpsession.Manager
 	var runtimeRegistry *agentexecution.Registry
@@ -102,7 +102,7 @@ func NewHandler(agentGateway *gateway.AgentGateway, logger *zap.Logger) *Handler
 		builtinHost = agentGateway.BuiltinHost()
 		virtualKeyManager = agentGateway.VirtualKeyManager()
 		providerManager = agentGateway.ProviderManager()
-		modelCatalogSvc = agentGateway.ModelCatalog()
+		modelCatalog = agentGateway.ModelCatalog()
 		mcpRuntimeRegistry = agentGateway.MCPRuntimeRegistry()
 		acpRuntimeManager = agentGateway.ACPRuntimeManager()
 		runtimeRegistry = agentGateway.RuntimeRegistry()
@@ -127,7 +127,7 @@ func NewHandler(agentGateway *gateway.AgentGateway, logger *zap.Logger) *Handler
 		builtinHost:              builtinHost,
 		virtualKeyManager:        virtualKeyManager,
 		providerManager:          providerManager,
-		modelCatalog:             modelCatalogSvc,
+		modelCatalog:             modelCatalog,
 		mcpRuntimeRegistry:       mcpRuntimeRegistry,
 		acpRuntimeManager:        acpRuntimeManager,
 		runtimeRegistry:          runtimeRegistry,
