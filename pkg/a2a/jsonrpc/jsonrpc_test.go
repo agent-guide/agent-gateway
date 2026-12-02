@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
 )
 
 func TestValidateResponse(t *testing.T) {
@@ -136,6 +137,68 @@ func TestCopyValidatedSSESupportsAllLineEndings(t *testing.T) {
 	}
 }
 
+func TestCopyValidatedSSEFlushesCROnlyEventWhileStreamStaysOpen(t *testing.T) {
+	input, upstream := io.Pipe()
+	output, downstream := io.Pipe()
+	t.Cleanup(func() { upstream.Close(); output.Close() })
+	finished := make(chan error, 1)
+	go func() {
+		err := CopyValidatedSSE(downstream, input, 1024, 4096, func(data []byte) error {
+			return ValidateResponse(data, json.RawMessage("1"))
+		})
+		_ = downstream.CloseWithError(err)
+		finished <- err
+	}()
+	// Leave the upstream open after the complete event. The next event or
+	// heartbeat may depend on the downstream client seeing this one.
+	raw := "\xef\xbb\xbf" + `data: {"jsonrpc":"2.0","id":1,"result":{}}` + "\r\r"
+	go func() { _, _ = io.WriteString(upstream, raw) }()
+	forwarded := make(chan string, 1)
+	go func() {
+		data := make([]byte, len(raw))
+		n, _ := io.ReadFull(output, data)
+		forwarded <- string(data[:n])
+	}()
+	select {
+	case got := <-forwarded:
+		if got != raw {
+			t.Fatalf("relayed %q, want %q", got, raw)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("event remained buffered while the upstream was idle")
+	}
+	if err := upstream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-finished; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCopyValidatedSSEChecksCRLFBeforeForwardingAtLimit(t *testing.T) {
+	const event = `data: {"jsonrpc":"2.0","id":1,"result":{}}` + "\r\n\r"
+	for _, limit := range []string{"event", "stream"} {
+		t.Run(limit, func(t *testing.T) {
+			maxEvent, maxStream := int64(len(event)), int64(1024)
+			if limit == "stream" {
+				maxEvent, maxStream = maxStream, maxEvent
+			}
+			for _, suffix := range []string{"\n", ""} {
+				var out bytes.Buffer
+				src := iotest.OneByteReader(strings.NewReader(event + suffix))
+				err := CopyValidatedSSE(&out, src, maxEvent, maxStream, nil)
+				if suffix == "\n" {
+					if err == nil || out.Len() != 0 {
+						t.Fatalf("oversize event relayed %q, error = %v", out.String(), err)
+					}
+				} else if err != nil || out.String() != event {
+					t.Fatalf("exact-size event relayed %q, error = %v", out.String(), err)
+				}
+			}
+		})
+	}
+}
+
 func TestCopyValidatedSSEDoesNotSplitBufferAlignedLine(t *testing.T) {
 	const readerBufferSize = 32 << 10
 	firstLine := "data: " + strings.Repeat(" ", readerBufferSize-len("data: "))
@@ -148,6 +211,22 @@ func TestCopyValidatedSSEDoesNotSplitBufferAlignedLine(t *testing.T) {
 	}
 	if !bytes.Equal(out.Bytes(), raw) {
 		t.Fatalf("copied %d bytes, want %d", out.Len(), len(raw))
+	}
+}
+
+func TestCopyValidatedSSERejectsUnterminatedRecord(t *testing.T) {
+	const data = `data: {"jsonrpc":"2.0","id":1,"result":{}}`
+	const complete = data + "\n\n"
+	for _, ending := range []string{"", "\n", "\r", "\r\n"} {
+		var out bytes.Buffer
+		validated := 0
+		err := CopyValidatedSSE(&out, strings.NewReader(complete+data+ending), 1024, 4096, func([]byte) error {
+			validated++
+			return nil
+		})
+		if !IsInvalidSSE(err) || out.String() != complete || validated != 1 {
+			t.Errorf("ending %q: relayed %q, validated %d events, error = %v", ending, out.String(), validated, err)
+		}
 	}
 }
 

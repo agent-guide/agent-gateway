@@ -264,15 +264,22 @@ func CopyValidatedSSE(dst io.Writer, src io.Reader, maxEventBytes, maxStreamByte
 	var event bytes.Buffer
 	var total int64
 	var lineContentBytes int64
+	var endedEventBytes int64
 	var pendingCR bool
-	var pendingBlankCR bool
+	var pendingLimitCR bool
+	firstEvent := true
 	flush := func() error {
 		if event.Len() == 0 {
 			return nil
 		}
 		raw := append([]byte(nil), event.Bytes()...)
 		event.Reset()
-		data, hasFields := sseData(raw)
+		content := raw
+		if firstEvent {
+			content = bytes.TrimPrefix(content, []byte("\xef\xbb\xbf"))
+			firstEvent = false
+		}
+		data, hasFields := sseData(content)
 		if len(data) == 0 && hasFields {
 			return &InvalidSSEError{Err: fmt.Errorf("A2A SSE event has no data field")}
 		}
@@ -284,43 +291,60 @@ func CopyValidatedSSE(dst io.Writer, src io.Reader, maxEventBytes, maxStreamByte
 		_, err := dst.Write(raw)
 		return err
 	}
-	appendByte := func(b byte) error {
+	checkByte := func(eventBytes int64) error {
 		total++
 		if total > maxStreamBytes {
 			return &InvalidSSEError{Err: fmt.Errorf("A2A stream exceeds %d bytes", maxStreamBytes)}
 		}
-		if int64(event.Len()+1) > maxEventBytes {
+		if eventBytes > maxEventBytes {
 			return &InvalidSSEError{Err: fmt.Errorf("A2A SSE event exceeds %d bytes", maxEventBytes)}
 		}
-		return event.WriteByte(b)
+		return nil
 	}
 	consumeByte := func(b byte) error {
 		if pendingCR {
 			pendingCR = false
+			previousEventBytes := endedEventBytes
+			endedEventBytes = 0
 			if b == '\n' {
-				if err := appendByte(b); err != nil {
+				if err := checkByte(previousEventBytes + int64(event.Len()) + 1); err != nil {
 					return err
 				}
-				if pendingBlankCR {
-					return flush()
+				if previousEventBytes > 0 {
+					// The CR already completed and released the event. Forward
+					// its optional LF separately to preserve the original bytes.
+					_, err := io.WriteString(dst, "\n")
+					return err
 				}
-				return nil
+				return event.WriteByte(b)
 			}
-			if pendingBlankCR {
+			if pendingLimitCR {
+				pendingLimitCR = false
 				if err := flush(); err != nil {
 					return err
 				}
 			}
 		}
 
-		if err := appendByte(b); err != nil {
+		if err := checkByte(int64(event.Len()) + 1); err != nil {
 			return err
 		}
+		_ = event.WriteByte(b)
 		switch b {
 		case '\r':
 			pendingCR = true
-			pendingBlankCR = lineContentBytes == 0
+			blankLine := lineContentBytes == 0
 			lineContentBytes = 0
+			if blankLine {
+				// Only defer a completed CR-terminated record when a following
+				// LF could make it exceed a byte limit.
+				if int64(event.Len()) == maxEventBytes || total == maxStreamBytes {
+					pendingLimitCR = true
+					return nil
+				}
+				endedEventBytes = int64(event.Len())
+				return flush()
+			}
 		case '\n':
 			blankLine := lineContentBytes == 0
 			lineContentBytes = 0
@@ -342,7 +366,14 @@ func CopyValidatedSSE(dst io.Writer, src io.Reader, maxEventBytes, maxStreamByte
 			}
 		}
 		if err == io.EOF {
-			return flush()
+			if pendingLimitCR {
+				// EOF confirms that the record's final CR stands alone.
+				return flush()
+			}
+			if event.Len() != 0 {
+				return &InvalidSSEError{Err: fmt.Errorf("A2A SSE record ended without a blank line: %w", io.ErrUnexpectedEOF)}
+			}
+			return nil
 		}
 		if err != nil {
 			return err
