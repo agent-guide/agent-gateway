@@ -131,6 +131,35 @@ func TestListProviderSnapshotsRefreshesOnFirstRead(t *testing.T) {
 	}
 }
 
+func TestDiscoveryRejectsConflictingReportsForTheSameModel(t *testing.T) {
+	original := provider.ModelInfo{ID: "model", CapabilitySource: provider.ModelCapabilityReported,
+		Capabilities: provider.ModelCapabilities{Streaming: true}}
+	p := &testProvider{models: []provider.ModelInfo{original, original}}
+	catalog := newTestCatalog(t, testProviderResolver{provider: p})
+	if err := catalog.RefreshProvider(t.Context(), "p"); err != nil {
+		t.Fatal(err)
+	}
+	items, err := catalog.ListProviderSnapshots(t.Context(), "p")
+	if err != nil || len(items) != 1 || items[0].Status != SnapshotStatusOK {
+		t.Fatalf("identical entries should produce one model: %v, %v", items, err)
+	}
+
+	conflict := original
+	conflict.Capabilities.Streaming = false
+	p.models = []provider.ModelInfo{conflict, original}
+	if err := catalog.RefreshProvider(t.Context(), "p"); err == nil {
+		t.Fatal("accepted incompatible capabilities for the same model")
+	}
+	items, err = catalog.ListProviderSnapshots(t.Context(), "p")
+	if err != nil || len(items) != 1 || items[0].Status != SnapshotStatusError {
+		t.Fatalf("invalid discovery should publish an error report: %v, %v", items, err)
+	}
+	resolved, ok, err := catalog.GetResolvedProviderModel(t.Context(), "p", "model")
+	if err != nil || !ok || !resolved.Capabilities.Streaming {
+		t.Fatalf("invalid discovery replaced the last successful model: %v, %t, %v", resolved, ok, err)
+	}
+}
+
 func TestDiscoveryDropsQueuedProvidersWithoutBindings(t *testing.T) {
 	catalog := newTestCatalog(t, nil)
 	catalog.SetDiscoveryBindings([]ModelBinding{{ProviderID: "removed", UpstreamModel: "a"}, {ProviderID: "retained", UpstreamModel: "b"}})

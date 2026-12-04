@@ -199,49 +199,28 @@ func (c *Catalog) RefreshProvider(ctx context.Context, providerID string) error 
 		return ctx.Err()
 	}
 	now := time.Now().UTC()
-	snapshots := make([]ProviderModelSnapshot, 0, len(models))
+	var snapshots []ProviderModelSnapshot
 	var byModel map[string]ProviderModelSnapshot
+	if err == nil {
+		snapshots, byModel, err = buildDiscoverySnapshots(providerID, cfg.ProviderType, now, models, prov.Capabilities())
+	}
 	if err != nil {
-		snapshots = append(snapshots, ProviderModelSnapshot{
+		snapshots = []ProviderModelSnapshot{{
 			ProviderID:   providerID,
 			ProviderType: cfg.ProviderType,
 			Status:       SnapshotStatusError,
 			FetchedAt:    now,
 			LastError:    err.Error(),
-		})
+		}}
 		c.logger.Warn("provider model discovery request failed",
 			zap.String("provider_id", providerID),
 			zap.String("provider_type", cfg.ProviderType),
 			zap.Error(err))
 	} else {
-		byModel = make(map[string]ProviderModelSnapshot, len(models))
-		defaults := prov.Capabilities()
-		for _, model := range models {
-			upstream := firstNonEmpty(strings.TrimSpace(model.ID), strings.TrimSpace(model.Name))
-			if upstream == "" {
-				continue
-			}
-			caps, source := effectiveDiscoveredCaps(model, defaults)
-			snapshot := ProviderModelSnapshot{
-				ProviderID:       providerID,
-				ProviderType:     cfg.ProviderType,
-				UpstreamModel:    upstream,
-				DisplayName:      firstNonEmpty(model.DisplayName, model.Name, model.ID),
-				Description:      model.Description,
-				Capabilities:     caps,
-				CapabilitySource: source,
-				Status:           SnapshotStatusOK,
-				FetchedAt:        now,
-			}
-			snapshots = append(snapshots, snapshot)
-			if _, exists := byModel[upstream]; !exists {
-				byModel[upstream] = snapshot
-			}
-		}
 		c.logger.Info("provider model discovery finished",
 			zap.String("provider_id", providerID),
 			zap.String("provider_type", cfg.ProviderType),
-			zap.Int("model_count", len(models)))
+			zap.Int("model_count", len(snapshots)))
 	}
 	c.mu.Lock()
 	if c.epochs[providerID] != epoch {
@@ -260,6 +239,38 @@ func (c *Catalog) RefreshProvider(ctx context.Context, providerID string) error 
 	c.snapshots[providerID] = current
 	c.mu.Unlock()
 	return err
+}
+
+func buildDiscoverySnapshots(providerID, providerType string, fetchedAt time.Time, models []provider.ModelInfo, defaults provider.ProviderCapabilities) ([]ProviderModelSnapshot, map[string]ProviderModelSnapshot, error) {
+	snapshots := make([]ProviderModelSnapshot, 0, len(models))
+	byModel := make(map[string]ProviderModelSnapshot, len(models))
+	for _, model := range models {
+		upstream := firstNonEmpty(strings.TrimSpace(model.ID), strings.TrimSpace(model.Name))
+		if upstream == "" {
+			continue
+		}
+		caps, source := effectiveDiscoveredCaps(model, defaults)
+		if previous, exists := byModel[upstream]; exists {
+			if previous.Capabilities != caps {
+				return nil, nil, fmt.Errorf("conflicting capabilities for discovered model %q", upstream)
+			}
+			continue
+		}
+		snapshot := ProviderModelSnapshot{
+			ProviderID:       providerID,
+			ProviderType:     providerType,
+			UpstreamModel:    upstream,
+			DisplayName:      firstNonEmpty(model.DisplayName, model.Name, model.ID),
+			Description:      model.Description,
+			Capabilities:     caps,
+			CapabilitySource: source,
+			Status:           SnapshotStatusOK,
+			FetchedAt:        fetchedAt,
+		}
+		snapshots = append(snapshots, snapshot)
+		byModel[upstream] = snapshot
+	}
+	return snapshots, byModel, nil
 }
 
 // InvalidateProvider retires discovery state after a committed Provider change.
