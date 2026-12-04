@@ -598,6 +598,13 @@ virtualKeys:
 	}
 }
 
+func TestValidateForStaticConfigRejectsMissingBundle(t *testing.T) {
+	var bundle *GatewayBundle
+	if err := bundle.ValidateForStaticConfig(); err == nil {
+		t.Fatal("missing bundle passed static validation")
+	}
+}
+
 func TestValidateForStaticConfigRejectsDynamicAgentsAndRoutes(t *testing.T) {
 	for family, object := range map[string]string{
 		"agents":      `{id: reviewer, name: Reviewer, runtime: {type: acp, acp: {launcher: codex, cwd: /workspace}}}`,

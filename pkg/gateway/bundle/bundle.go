@@ -186,27 +186,30 @@ func removeManagedTimestamps(value any) {
 }
 
 func (b *GatewayBundle) Validate() error {
-	return b.validateWithExtensions(false)
+	if b != nil && len(b.Extensions) > 0 {
+		return fmt.Errorf("extensions require linked registry validation")
+	}
+	return b.validate()
 }
 
 func (b *GatewayBundle) ValidateForConfigStore() error {
-	return b.validateWithExtensions(true)
+	return b.Validate()
 }
 
 func (b *GatewayBundle) ValidateForStaticConfig() error {
-	if b != nil && len(b.Extensions) > 0 {
+	if b == nil {
+		return fmt.Errorf("gateway bundle is required")
+	}
+	if len(b.Extensions) > 0 {
 		return fmt.Errorf("extensions are not supported in static config; use the Admin API or agwctl apply")
 	}
-	return b.validateStatic()
-}
-func (b *GatewayBundle) validateStatic() error {
 	if len(b.ACPLaunchers) > 0 {
 		return fmt.Errorf("acpLaunchers are not supported in static config; use agwctl apply")
 	}
 	if len(b.Connectors) > 0 {
 		return fmt.Errorf("connectors are not supported in static config; use Admin or online Bundle apply")
 	}
-	if err := b.validate(false); err != nil {
+	if err := b.validate(); err != nil {
 		return err
 	}
 	for _, family := range []struct {
@@ -221,26 +224,10 @@ func (b *GatewayBundle) validateStatic() error {
 			return fmt.Errorf("%s are not supported in static config; use agwctl apply", family.name)
 		}
 	}
-	for i := range b.LLMRoutes {
-		route, err := llmroutepkg.NewLLMRouteFromConfig(b.LLMRoutes[i])
-		if err != nil {
-			return fmt.Errorf("llmRoutes[%q]: %w", strings.TrimSpace(b.LLMRoutes[i].ID), err)
-		}
-		if err := route.ValidateStaticDefinition(); err != nil {
-			return fmt.Errorf("llmRoutes[%q]: %w", strings.TrimSpace(b.LLMRoutes[i].ID), err)
-		}
-	}
 	if len(b.VirtualKeys) > 0 {
 		return fmt.Errorf("virtualKeys are not supported in static config; create virtual keys through the Admin API after startup")
 	}
 	return nil
-}
-
-func (b *GatewayBundle) validateWithExtensions(configStore bool) error {
-	if b != nil && len(b.Extensions) > 0 {
-		return fmt.Errorf("extensions require linked registry validation")
-	}
-	return b.validate(configStore)
 }
 
 // ValidateWithRegistry validates resources and extension configuration with explicitly linked schemas.
@@ -248,9 +235,10 @@ func (b *GatewayBundle) ValidateWithRegistry(ctx context.Context, r *extension.R
 	if err := b.ValidateExtensions(ctx, r); err != nil {
 		return err
 	}
-	return b.validate(true)
+	return b.validate()
 }
-func (b *GatewayBundle) validate(_ bool) error {
+
+func (b *GatewayBundle) validate() error {
 	if b == nil {
 		return fmt.Errorf("gateway bundle is required")
 	}
