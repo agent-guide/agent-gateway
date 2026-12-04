@@ -244,6 +244,42 @@ func TestValidatedSSEEnforcesAggregateLimit(t *testing.T) {
 	}
 }
 
+func TestClosingValidatedSSEClosesIdleUpstream(t *testing.T) {
+	source, upstream := io.Pipe()
+	defer upstream.Close()
+	body := newValidatingSSEBody(newIdleTimeoutBody(source, time.Minute), json.RawMessage(`"1"`))
+	defer body.Close()
+
+	writeDone := make(chan error, 1)
+	go func() {
+		_, err := io.WriteString(upstream, ": heartbeat\n\ndata: incomplete")
+		writeDone <- err
+	}()
+	heartbeat := make([]byte, len(": heartbeat\n\n"))
+	if _, err := io.ReadFull(body, heartbeat); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-writeDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := body.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	go func() {
+		_, err := io.WriteString(upstream, "more")
+		writeDone <- err
+	}()
+	select {
+	case err := <-writeDone:
+		if !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("upstream write error = %v, want closed pipe", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("upstream was left open after the reader closed")
+	}
+}
+
 func TestClientReturnsTypedHTTPStatusError(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)

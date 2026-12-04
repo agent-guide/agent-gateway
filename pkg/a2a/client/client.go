@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -169,10 +170,25 @@ type readResult struct {
 	err  error
 }
 
-func newIdleTimeoutBody(source io.ReadCloser, timeout time.Duration) io.ReadCloser {
+type responsePipe struct {
+	*io.PipeReader
+	closeSource func() error
+}
+
+func newResponsePipe(source io.Closer) (*responsePipe, *io.PipeWriter) {
 	reader, writer := io.Pipe()
+	return &responsePipe{reader, sync.OnceValue(source.Close)}, writer
+}
+
+func (p *responsePipe) Close() error {
+	_ = p.PipeReader.Close()
+	return p.closeSource()
+}
+
+func newIdleTimeoutBody(source io.ReadCloser, timeout time.Duration) io.ReadCloser {
+	body, writer := newResponsePipe(source)
 	go func() {
-		defer source.Close()
+		defer body.closeSource()
 		results := make(chan readResult, 1)
 		done := make(chan struct{})
 		defer close(done)
@@ -198,8 +214,6 @@ func newIdleTimeoutBody(source io.ReadCloser, timeout time.Duration) io.ReadClos
 			case result := <-results:
 				if len(result.data) > 0 {
 					if _, err := writer.Write(result.data); err != nil {
-						_ = source.Close()
-						_ = writer.CloseWithError(err)
 						return
 					}
 					if !timer.Stop() {
@@ -215,13 +229,12 @@ func newIdleTimeoutBody(source io.ReadCloser, timeout time.Duration) io.ReadClos
 					return
 				}
 			case <-timer.C:
-				_ = source.Close()
 				_ = writer.CloseWithError(context.DeadlineExceeded)
 				return
 			}
 		}
 	}()
-	return reader
+	return body
 }
 
 func transportOrDefault(rt http.RoundTripper) http.RoundTripper {
@@ -247,12 +260,12 @@ func validateMediaType(value, expected string) error {
 }
 
 func newValidatingSSEBody(source io.ReadCloser, requestID json.RawMessage) io.ReadCloser {
-	reader, writer := io.Pipe()
+	body, writer := newResponsePipe(source)
 	go func() {
-		defer source.Close()
+		defer body.closeSource()
 		writer.CloseWithError(copyValidatedSSE(writer, source, requestID))
 	}()
-	return reader
+	return body
 }
 
 func copyValidatedSSE(dst io.Writer, src io.Reader, requestID json.RawMessage) error {
