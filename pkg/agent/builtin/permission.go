@@ -193,7 +193,7 @@ type pendingPermission struct {
 	expiresAt        time.Time
 	createdAt        time.Time
 	calls            []pendingCall
-	transcript       []*schema.Message
+	transcript       turnTranscript
 }
 
 // permissionRegistry is the backend-owned opaque continuation store. Entries

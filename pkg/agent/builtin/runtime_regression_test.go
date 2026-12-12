@@ -238,7 +238,30 @@ func TestDistinctActionsForParallelCalls(t *testing.T) {
 	tools := a.Runtime.Builtin.Tools
 	a.Runtime.Builtin.Tools = nil
 	a.Runtime.Builtin.Topology = agent.BuiltinTopology{Kind: "parallel", SubAgents: []agent.BuiltinSubAgent{{Name: "alpha", SystemPrompt: "alpha", Tools: tools}, {Name: "beta", SystemPrompt: "beta", Tools: tools}}}
+	var followups atomic.Int32
+	var allowedArgs string
 	m := &fakeChatModel{script: func(in []*schema.Message) *schema.Message {
+		if in[len(in)-1].Content == "follow-up" {
+			followups.Add(1)
+			pairs := 0
+			for i, msg := range in {
+				if len(msg.ToolCalls) == 0 {
+					continue
+				}
+				if i+1 >= len(in) || in[i+1].Role != schema.Tool || in[i+1].ToolCallID != msg.ToolCalls[0].ID {
+					t.Errorf("unpaired call at index %d", i)
+					continue
+				}
+				if allowed := msg.ToolCalls[0].Function.Arguments == allowedArgs; allowed != (in[i+1].Content == "abc") {
+					t.Errorf("wrong branch result for %s: %q", msg.ToolCalls[0].Function.Arguments, in[i+1].Content)
+				}
+				pairs++
+			}
+			if pairs != 2 {
+				t.Errorf("got %d tool exchanges", pairs)
+			}
+			return schema.AssistantMessage("ok", nil)
+		}
 		if in[len(in)-1].Role == schema.Tool {
 			return schema.AssistantMessage("final", nil)
 		}
@@ -260,6 +283,11 @@ func TestDistinctActionsForParallelCalls(t *testing.T) {
 	err = h.ServeTurn(t.Context(), "a", TurnRequest{SessionID: "s", Permission: &TurnPermission{RequestID: ev.RequestID, Decisions: []TurnPermissionDecision{{ActionID: calls[0].ActionID, Outcome: "allow"}}}}, sink.sink)
 	if err != nil || counter.calls.Load() != 1 {
 		t.Fatalf("one approval executed %d calls, err=%v", counter.calls.Load(), err)
+	}
+	allowedArgs = calls[0].Arguments
+	err = h.ServeTurn(t.Context(), "a", TurnRequest{SessionID: "s", Input: "follow-up"}, sink.sink)
+	if err != nil || followups.Load() != 2 {
+		t.Fatalf("follow-up: calls=%d err=%v", followups.Load(), err)
 	}
 }
 

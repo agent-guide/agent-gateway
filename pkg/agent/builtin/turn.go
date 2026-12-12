@@ -237,7 +237,7 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 		result.transcript = pending.transcript
 	} else {
 		user := schema.UserMessage(req.Input)
-		result.transcript = []*schema.Message{user}
+		result.transcript = turnTranscript{{message: user}}
 		input = append(history, user)
 		if def.Permissions.Interactive() {
 			checkpointID, err = h.checkpoints.reserve()
@@ -299,7 +299,7 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 	}
 	next := working.messages()
 	if len(next) == 0 {
-		next = append(history, result.transcript...)
+		next = result.transcript.appendTo(history)
 	}
 	handle.commit(next)
 	span.SetExtension(usage.BuiltinExtension{ResultStatus: "success"})

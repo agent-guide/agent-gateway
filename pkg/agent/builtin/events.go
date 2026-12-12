@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/schema"
@@ -19,10 +20,52 @@ type turnResult struct {
 	toolSteps    int
 	eventCounts  map[string]int
 	// Complete exchange from the initial user message through all segments.
-	transcript []*schema.Message
-	// interrupt is set when the run suspended on a checkpoint interrupt
-	// instead of completing (§5.7.7).
-	interrupt *adk.InterruptInfo
+	transcript turnTranscript
+	interrupt  *adk.InterruptInfo
+}
+
+// Parallel agents can interleave their events, including across an interrupt.
+// Keep SSE in arrival order but attach each tool response to the assistant
+// message that requested it. Call IDs are local to a branch.
+type turnTranscript []exchange
+
+type exchange struct {
+	message *schema.Message
+	path    []adk.RunStep
+	agent   string
+	results []*schema.Message
+}
+
+func (t *turnTranscript) record(event *adk.AgentEvent, msg *schema.Message) {
+	if msg.Role == schema.Tool {
+		for i := len(*t) - 1; i >= 0; i-- {
+			e := &(*t)[i]
+			if len(e.message.ToolCalls) == 0 || e.agent != event.AgentName || !slices.Equal(e.path, event.RunPath) {
+				continue
+			}
+			for _, call := range e.message.ToolCalls {
+				if call.ID == msg.ToolCallID {
+					e.results = append(e.results, msg)
+					return
+				}
+			}
+			break
+		}
+	}
+	e := exchange{message: msg}
+	if len(msg.ToolCalls) > 0 {
+		e.agent = event.AgentName
+		e.path = slices.Clone(event.RunPath)
+	}
+	*t = append(*t, e)
+}
+
+func (t turnTranscript) appendTo(history []*schema.Message) []*schema.Message {
+	for _, e := range t {
+		history = append(history, e.message)
+		history = append(history, e.results...)
+	}
+	return history
 }
 
 // driveIter consumes one run's event stream. Interrupt actions are recorded
@@ -63,7 +106,7 @@ func driveIter(iter *adk.AsyncIterator[*adk.AgentEvent], emit EventSink, result 
 			return emitErr
 		}
 		if msg != nil {
-			result.transcript = append(result.transcript, msg)
+			result.transcript.record(event, msg)
 		}
 	}
 	return nil
