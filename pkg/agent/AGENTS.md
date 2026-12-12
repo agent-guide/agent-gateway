@@ -41,7 +41,8 @@ merge them or extend the Agent policy to other runtimes in this refactoring.
   broker after the winner removes continuation state. Agent Admin
   capability/run/permission/session/transcript reads must
   resolve through these interfaces and fail with the normalized capability
-  error when unsupported. Builtin Admin permission decisions are two-phase:
+  error when unsupported. Keep the optional session `cwd` for ACP callers.
+  Builtin Admin permission decisions are two-phase:
   the response advertises `resume_required`, and the decided continuation
   retains the original permission expiry until the next turn consumes it.
   The common broker owns expiry scheduling and shutdown drain; backend stores

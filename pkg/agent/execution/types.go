@@ -151,6 +151,7 @@ type ListSessionsResponse struct {
 }
 
 type Session struct {
+	CWD       string          `json:"cwd,omitempty"`
 	SessionID string          `json:"session_id"`
 	Title     string          `json:"title,omitempty"`
 	UpdatedAt *time.Time      `json:"updated_at,omitempty"`

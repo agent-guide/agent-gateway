@@ -56,7 +56,9 @@ GET /<agent-route>/sessions?cwd=/workspace&cursor=...
 GET /<agent-route>/sessions/{session_id}/transcript?cwd=/workspace
 ```
 
-Both requests use the AgentRoute's VirtualKey policy. The first request can
+Both requests use the AgentRoute's VirtualKey policy. Each listed session
+includes its native `cwd`. Pass it to the transcript request or a later turn
+when the workspace differs from the Agent default. The first request can
 discover the Agent's ACP session capabilities. Session reads cancel any ACP
 permission requests. Transcript reads return an error if the update buffer
 overflows.

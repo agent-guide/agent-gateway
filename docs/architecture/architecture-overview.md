@@ -365,6 +365,7 @@ Current status:
   - each pooled instance caches the latest session metadata (config options, slash commands, title, mode, usage) from a lifetime updates subscription; the cache is replayed as snapshot events at every turn start and exposed through the runtime Admin inspection
   - the ACP backend drains unanswered permissions for the exact run when its stream ends
   - prompt updates, cached metadata and transcript replay require a matching ACP `sessionId`
+  - both AgentRoute and Admin ACP session lists include the native `cwd` for transcript reads and continuation
   - fresh turns use the thread scope and report the newly issued session ID in usage, preserving existing explicit session bindings
   - runtime hardening: `PATH` preflight, stderr capture, a setup-handshake timeout, an idle janitor, dead-instance eviction, `fresh_session`, scope rebind (a session-addressed turn adopts the thread's live instance instead of spawning a second process), and `CloseScope`/`CloseThread` teardown
   - permission modes `deny`/`auto_approve`/`interactive`: interactive requests follow the runtime capability's advertised continuation mode and common Agent permission controls

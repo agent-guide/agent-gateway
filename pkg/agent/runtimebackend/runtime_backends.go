@@ -554,7 +554,7 @@ func (b *ACPBackend) ListSessions(ctx context.Context, a agentpkg.Agent, req age
 		if !b.clientScopes.ownsSession(acpSessionKey{a.ID, s.SessionID, entry.generation}, scope) {
 			continue
 		}
-		out.Sessions = append(out.Sessions, agentexecution.Session{SessionID: s.SessionID, Title: s.Title, UpdatedAt: s.UpdatedAt, Details: s.Meta})
+		out.Sessions = append(out.Sessions, agentexecution.Session{SessionID: s.SessionID, CWD: s.CWD, Title: s.Title, UpdatedAt: s.UpdatedAt, Details: s.Meta})
 	}
 	return out, nil
 }

@@ -135,7 +135,7 @@ func (r *scopedACPRuntime) ListConfiguredSessions(_ context.Context, _ string, _
 		id := "session-" + request.ThreadID
 		if !seen[id] {
 			seen[id] = true
-			out.Sessions = append(out.Sessions, acpsession.SessionInfo{SessionID: id, Title: "retained metadata"})
+			out.Sessions = append(out.Sessions, acpsession.SessionInfo{SessionID: id, CWD: "/workspace", Title: "retained metadata"})
 		}
 	}
 	return out, nil
@@ -150,7 +150,7 @@ func TestACPScopedSessionListingRetainsPaginationAndMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := backend.ListSessions(ctx, a, agentexecution.ListSessionsRequest{CWD: "/workspace", Cursor: "native-page"})
-	if err != nil || result.NextCursor != "native-page" || len(result.Sessions) != 1 || result.Sessions[0].Title != "retained metadata" {
+	if err != nil || result.NextCursor != "native-page" || len(result.Sessions) != 1 || result.Sessions[0].Title != "retained metadata" || result.Sessions[0].CWD != "/workspace" {
 		t.Fatalf("lost native list contract: %+v %v", result, err)
 	}
 }
