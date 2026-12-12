@@ -1446,6 +1446,19 @@ func TestVirtualKeyCRUD(t *testing.T) {
 		}
 	}
 	const path = "/admin/virtual_keys/vk-test"
+	request(http.MethodPost, "/admin/virtual_keys", `{"id":"typo","allowed_route_id":["chat-prod"]}`, http.StatusBadRequest)
+	request(http.MethodPost, "/admin/virtual_keys", `{"id":"typo","allowed_route_ids":["chat-prod"],"ALLOWED_ROUTE_IDS":[]}`, http.StatusBadRequest)
+	request(http.MethodGet, "/admin/virtual_keys/typo", "", http.StatusNotFound)
+	for _, body := range []string{
+		`null`, `{"allowed_route_id":["chat-prod"]}`, `{"route_grants_required":true}`,
+		`{"allowed_route_ids":["chat-prod"],"Allowed_Route_Ids":null}`,
+		`{"rate_limits":{"llm":{"requests_per_minute":60,"burst":1},"LLM":null}}`,
+	} {
+		request(http.MethodPut, path, body, http.StatusBadRequest)
+	}
+	if key, err := g.VirtualKeyManager().GetByKey(t.Context(), created.Key); err != nil || key.ValidateForRoute("chat-prod") != nil || key.ValidateForRoute("other") == nil {
+		t.Fatalf("invalid replacement changed the key's route grants: %v", err)
+	}
 	request(http.MethodDelete, "/admin/llm/routes/chat-prod", "", http.StatusOK)
 	revoked, err := g.VirtualKeyManager().GetByKey(t.Context(), created.Key)
 	if err != nil || !revoked.Disabled || !revoked.RouteGrantRequired || len(revoked.AllowedRouteIDs) != 0 {

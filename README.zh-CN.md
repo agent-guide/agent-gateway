@@ -188,6 +188,9 @@ LogicalModel（共享候选选择与 fallback）。同一路由不能混用两�
 删除 LLM、MCP 或 Agent 路由时，网关在同一事务中从所有 VirtualKey
 移除该路由 ID。其他授权和原本不限路由的密钥保持不变。失去最后一条授权的
 密钥会保留并禁用。重新启用前，需在 `allowed_route_ids` 中指定已有路由。
+通过 Admin API 创建或替换 VirtualKey 时，请提交 JSON 对象。请求体为
+`null` 或含未知、重复字段时，接口返回 HTTP 400 并保留原有授权。
+Admin 和 Bundle 均将仅大小写不同的 VirtualKey 字段视为重复字段。
 
 终止错误事件保留会话事件中的 `session_id` 和恢复审批时的 `request_id`。
 

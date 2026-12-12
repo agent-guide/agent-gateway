@@ -8,10 +8,16 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
 func Parse(data []byte, maxBytes, maxDepth int) (any, error) {
+	return parse(data, maxBytes, maxDepth, false)
+}
+
+func parse(data []byte, maxBytes, maxDepth int, foldNames bool) (any, error) {
 	if len(data) > maxBytes || !utf8.Valid(data) {
 		return nil, fmt.Errorf("invalid JSON size or UTF-8")
 	}
@@ -56,7 +62,7 @@ func Parse(data []byte, maxBytes, maxDepth int) (any, error) {
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
-	v, e := value(d, 0, maxDepth)
+	v, e := value(d, 0, maxDepth, foldNames)
 	if e != nil {
 		return nil, e
 	}
@@ -65,7 +71,7 @@ func Parse(data []byte, maxBytes, maxDepth int) (any, error) {
 	}
 	return v, nil
 }
-func value(d *json.Decoder, depth, maxDepth int) (any, error) {
+func value(d *json.Decoder, depth, maxDepth int, foldNames bool) (any, error) {
 	t, e := d.Token()
 	if e != nil {
 		return nil, e
@@ -89,10 +95,13 @@ func value(d *json.Decoder, depth, maxDepth int) (any, error) {
 			if !ok {
 				return nil, fmt.Errorf("invalid member")
 			}
+			if foldNames {
+				key = strings.Map(foldRune, key)
+			}
 			if _, ok = m[key]; ok {
 				return nil, fmt.Errorf("duplicate JSON member")
 			}
-			v, e := value(d, depth+1, maxDepth)
+			v, e := value(d, depth+1, maxDepth, foldNames)
 			if e != nil {
 				return nil, e
 			}
@@ -103,7 +112,7 @@ func value(d *json.Decoder, depth, maxDepth int) (any, error) {
 	case '[':
 		a := []any{}
 		for d.More() {
-			v, e := value(d, depth+1, maxDepth)
+			v, e := value(d, depth+1, maxDepth, foldNames)
 			if e != nil {
 				return nil, e
 			}
@@ -114,8 +123,31 @@ func value(d *json.Decoder, depth, maxDepth int) (any, error) {
 	}
 	return nil, fmt.Errorf("invalid delimiter")
 }
+
+// DecodeStruct rejects multiple spellings of a single field, including
+// nested fields. Use only for closed schemas without case-sensitive map keys.
+// Only the duplicate check folds names. The decoder sees the original bytes.
+func DecodeStruct(data []byte, dst any, maxBytes, maxDepth int) error {
+	return decode(data, dst, maxBytes, maxDepth, true)
+}
+
+// Pick the smallest rune in the same case-folding class as encoding/json.
+func foldRune(r rune) rune {
+	for {
+		next := unicode.SimpleFold(r)
+		if next <= r {
+			return next
+		}
+		r = next
+	}
+}
+
 func Decode(data []byte, dst any, maxBytes, maxDepth int) error {
-	if _, e := Parse(data, maxBytes, maxDepth); e != nil {
+	return decode(data, dst, maxBytes, maxDepth, false)
+}
+
+func decode(data []byte, dst any, maxBytes, maxDepth int, foldNames bool) error {
+	if _, e := parse(data, maxBytes, maxDepth, foldNames); e != nil {
 		return e
 	}
 	d := json.NewDecoder(bytes.NewReader(data))

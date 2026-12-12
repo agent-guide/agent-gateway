@@ -61,6 +61,16 @@ type BundleVirtualKey struct {
 	ExpiresAt          time.Time                           `json:"expires_at,omitempty"`
 }
 
+func (key *BundleVirtualKey) UnmarshalJSON(data []byte) error {
+	type plain BundleVirtualKey
+	var cfg plain
+	if err := strictjson.DecodeStruct(data, &cfg, 64<<20, 256); err != nil {
+		return err
+	}
+	*key = BundleVirtualKey(cfg)
+	return nil
+}
+
 type ValidationErrors struct {
 	Errors []error
 }

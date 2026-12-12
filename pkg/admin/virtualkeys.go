@@ -3,10 +3,12 @@ package admin
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
 	"github.com/agent-guide/agent-gateway/internal/httpjson"
+	"github.com/agent-guide/agent-gateway/internal/strictjson"
 	virtualkeypkg "github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
 )
 
@@ -14,6 +16,24 @@ type VirtualKeyView struct {
 	virtualkeypkg.VirtualKey
 	Source   string `json:"source"`
 	ReadOnly bool   `json:"read_only"`
+}
+
+// An omitted allowlist normally grants every route. Reject misspelled
+// fields and null bodies before they can become an unrestricted policy.
+func decodeVirtualKeyRequest(r *http.Request) (virtualkeypkg.VirtualKey, error) {
+	defer r.Body.Close()
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return virtualkeypkg.VirtualKey{}, err
+	}
+	var key *virtualkeypkg.VirtualKey
+	if err := strictjson.DecodeStruct(body, &key, MaxRequestBodyBytes, 64); err != nil {
+		return virtualkeypkg.VirtualKey{}, err
+	}
+	if key == nil {
+		return virtualkeypkg.VirtualKey{}, errors.New("virtual key must be an object")
+	}
+	return *key, nil
 }
 
 func (h *Handler) handleListVirtualKeys(w http.ResponseWriter, r *http.Request) {
@@ -43,8 +63,8 @@ func (h *Handler) handleCreateVirtualKey(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	var key virtualkeypkg.VirtualKey
-	if err := httpjson.Decode(r, &key); err != nil {
+	key, err := decodeVirtualKeyRequest(r)
+	if err != nil {
 		_ = httpjson.Error(w, http.StatusBadRequest, fmt.Sprintf("decode request: %v", err))
 		return
 	}
@@ -102,8 +122,8 @@ func (h *Handler) handleUpdateVirtualKey(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	var key virtualkeypkg.VirtualKey
-	if err := httpjson.Decode(r, &key); err != nil {
+	key, err := decodeVirtualKeyRequest(r)
+	if err != nil {
 		_ = httpjson.Error(w, http.StatusBadRequest, fmt.Sprintf("decode request: %v", err))
 		return
 	}

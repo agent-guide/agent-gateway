@@ -178,6 +178,8 @@ VirtualKey notes:
   HTTP 409 and preserves the existing bearer. Reading, replacing, deleting,
   enabling or disabling a missing VirtualKey returns HTTP 404.
 - `key` is the bearer credential value clients must send on requests
+- POST and PUT require a JSON object. A null body, unknown field or repeated
+  field (including case variants) returns HTTP 400 and leaves grants unchanged.
 - `created_at` and `updated_at` are server-managed fields
 - `allowed_route_ids` grants access to existing LLM, MCP or Agent routes,
   including static and disabled definitions. A disabled route retains its

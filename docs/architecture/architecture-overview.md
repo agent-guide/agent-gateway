@@ -437,6 +437,9 @@ The stores listed in section 4.6 hold mutable operational configuration. All
 route kinds share generic persisted envelopes keyed by route ID and tagged by
 kind/protocol. VirtualKeys are keyed by ID with a unique index on the bearer key.
 
+VirtualKey create and replacement requests reject null bodies and unknown
+fields before decoding an omitted allowlist as unrestricted. Admin and Bundle
+check duplicate fields using the same case folding as the JSON decoder.
 The control-plane coordinator serializes VirtualKey grant writes with route
 mutations. Deleting a dynamic route checks Agent references and removes its ID
 from every affected VirtualKey in the same SQLite transaction as the deletion.

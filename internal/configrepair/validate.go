@@ -14,6 +14,7 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/gateway/mcproute"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/modelcatalog"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
+	"github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 )
 
@@ -110,8 +111,10 @@ func Validate(records []Record) error {
 				staticBundle.Connectors = append(staticBundle.Connectors, v)
 			}
 		case "virtual_keys":
-			var v bundlepkg.BundleVirtualKey
-			err = json.Unmarshal(r.Data, &v)
+			// Stored keys include a bearer and timestamps outside the Bundle schema.
+			var key virtualkey.VirtualKey
+			err = json.Unmarshal(r.Data, &key)
+			v := bundlepkg.BundleVirtualKeyFromRuntime(key)
 			b.VirtualKeys = append(b.VirtualKeys, v)
 			if r.StaticInput {
 				staticBundle.VirtualKeys = append(staticBundle.VirtualKeys, v)

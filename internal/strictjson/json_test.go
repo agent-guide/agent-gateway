@@ -20,3 +20,15 @@ func TestStrictJSON(t *testing.T) {
 		t.Fatal("number rounded")
 	}
 }
+
+func TestDecodeStructChecksFoldedNamesOnlyForClosedSchemas(t *testing.T) {
+	raw := []byte(`[{"key":"a","\u212Aey":"b"}]`)
+	var fields []struct{ Key string }
+	if err := DecodeStruct(raw, &fields, 1024, 5); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("expected duplicate field error, got %v", err)
+	}
+	var entries []map[string]string
+	if err := Decode(raw, &entries, 1024, 5); err != nil || len(entries[0]) != 2 {
+		t.Fatalf("case-sensitive keys: %v, %v", entries, err)
+	}
+}

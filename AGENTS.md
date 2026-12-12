@@ -250,7 +250,9 @@ Cross-cutting invariants:
 - Resolve route targets without mutating shared model policies.
 
 - Synthesized terminal events retain the backend session and resume IDs.
-- Deleting a stored route revokes that ID from every VirtualKey in the same
+- Admin VirtualKey creation and replacement reject null bodies, unknown
+  fields and duplicate fields even when their case differs. A misspelled grant field must never grant unrestricted access.
+  Deleting a stored route revokes that ID from every VirtualKey in the same
   transaction. Preserve unrelated grants and unrestricted keys. Loss of the last
   explicit grant disables the key and persists `route_grant_required` until an
   existing route is explicitly granted. Keep Admin, Bundle and offline repair

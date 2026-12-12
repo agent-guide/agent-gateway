@@ -9,6 +9,8 @@ credential, route, Agent and extension business invariants belong to their
 application managers; every internal, HTTP and Bundle entry must share them.
 Do not restore reference checking or multi-store mutations in HTTP handlers.
 Use the gateway's shared route and VirtualKey managers for all writes.
+VirtualKey POST and PUT require JSON objects and reject unknown or
+repeated fields, including case variants, before the manager sees a replacement policy.
 A missing grant target or an attempt to enable a key that still requires
 a route grant returns HTTP 400. Map a missing VirtualKey to HTTP 404
 from the manager result, including concurrent deletion during a write.

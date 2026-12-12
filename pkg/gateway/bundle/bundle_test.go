@@ -100,6 +100,19 @@ virtualKeys:
 	}
 }
 
+func TestDecodeRejectsDuplicateVirtualKeyGrants(t *testing.T) {
+	_, err := DecodeYAML([]byte(`apiVersion: gateway.agw/v1alpha1
+kind: GatewayBundle
+virtualKeys:
+  - id: demo
+    ALLOWED_ROUTE_IDS: [chat-prod]
+    allowed_route_ids: []
+`))
+	if err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("ambiguous grants: %v", err)
+	}
+}
+
 func TestVirtualKeyRateLimitsStrictDecodeAndValidation(t *testing.T) {
 	for _, input := range []string{
 		`apiVersion: gateway.agw/v1alpha1

@@ -215,6 +215,9 @@ VirtualKey authorization remain independent. Admin deletion rejects LLM and MCP 
 still referenced by an Agent. The check and deletion are serialized with Agent
 writes, which validate resource route existence and kind.
 
+Use `allowed_route_ids` to restrict a VirtualKey. The Admin API rejects
+null bodies and unknown fields on creation and replacement. Both Admin
+and Bundle reject repeated VirtualKey fields even when their case differs.
 Deleting an LLM, MCP or Agent route removes its ID from each VirtualKey in
 the same transaction. Other grants and unrestricted keys stay unchanged.
 A key that loses its last grant is retained and disabled. Assign an existing
