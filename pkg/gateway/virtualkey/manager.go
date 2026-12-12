@@ -55,6 +55,7 @@ func NewVirtualKeyManagerWithClock(store configstore.ConfigStore, clock Clock) *
 				return storedVirtualKey{key: &key, tag: key.Tag}, key, nil
 			},
 			PrepareUpdate: func(id string, current VirtualKey, key VirtualKey) (any, VirtualKey, error) {
+				key.PreserveGrantRequirement(current)
 				if err := key.ValidateConfiguration(); err != nil {
 					return nil, VirtualKey{}, err
 				}

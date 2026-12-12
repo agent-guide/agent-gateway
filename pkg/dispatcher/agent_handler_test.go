@@ -295,7 +295,7 @@ func TestDispatchAgentRouteEndToEnd(t *testing.T) {
 	}
 
 	for _, rejected := range []virtualkeypkg.VirtualKey{
-		{Disabled: true},
+		{Disabled: true, RouteGrantRequired: true},
 		{ExpiresAt: time.Unix(1, 0).UTC(), AllowedRouteIDs: []string{routeID}},
 		{AllowedRouteIDs: []string{"chat-main"}},
 	} {

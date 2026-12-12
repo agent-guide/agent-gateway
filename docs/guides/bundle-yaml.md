@@ -127,6 +127,10 @@ Current dynamic workflow behavior:
 - `agentRoutes` defaults to Agent Turn Protocol (`at`). Use `protocol: a2a`
   for native A2A ingress to HTTP Agents.
 - VirtualKeys are valid in config-store-backed bundle workflows
+- Apply creates routes before granting VirtualKeys access to them. Export
+  preserves `route_grant_required: true` on keys disabled after losing their
+  last grant. To restore access, remove that marker, add at least one existing
+  route to `allowed_route_ids` and set `disabled: false`.
 - VirtualKeys may include optional request-frequency limits:
 
 ```yaml

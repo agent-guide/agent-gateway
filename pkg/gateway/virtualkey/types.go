@@ -39,8 +39,9 @@ type VirtualKey struct {
 	Description string `json:"description,omitempty"`
 	Disabled    bool   `json:"disabled"`
 
-	AllowedRouteIDs []string              `json:"allowed_route_ids,omitempty"`
-	RateLimits      *VirtualKeyRateLimits `json:"rate_limits,omitempty"`
+	RouteGrantRequired bool                  `json:"route_grant_required,omitempty"`
+	AllowedRouteIDs    []string              `json:"allowed_route_ids,omitempty"`
+	RateLimits         *VirtualKeyRateLimits `json:"rate_limits,omitempty"`
 
 	StatusMessage string    `json:"status_message,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`

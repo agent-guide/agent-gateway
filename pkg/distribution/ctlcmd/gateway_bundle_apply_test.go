@@ -168,6 +168,45 @@ func TestApplyExtensionsPreservesLargeIntegerChanges(t *testing.T) {
 	}
 }
 
+func TestApplyVirtualKeysComparesEffectiveGrants(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"items":[{"id":"vk","key":"generated","disabled":true,"route_grant_required":true}]}`))
+			return
+		}
+		if r.Method != http.MethodPut || r.URL.Path != "/admin/virtual_keys/vk" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+		var body adminclient.VirtualKeyConfig
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.AllowedRouteIDs) != 1 || body.AllowedRouteIDs[0] != "chat" {
+			t.Errorf("unexpected grant write: ids=%v err=%v", body.AllowedRouteIDs, err)
+		}
+		_ = json.NewEncoder(w).Encode(body)
+	}))
+	defer srv.Close()
+	client := adminclient.New(adminclient.Config{BaseURL: srv.URL})
+	for _, tc := range []struct {
+		key  bundlepkg.BundleVirtualKey
+		want string
+	}{
+		{bundlepkg.BundleVirtualKey{ID: "vk", Disabled: true}, "skip"},
+		{bundlepkg.BundleVirtualKey{ID: "vk", Disabled: true, RouteGrantRequired: true}, "skip"},
+		{bundlepkg.BundleVirtualKey{ID: "vk", AllowedRouteIDs: []string{"chat"}}, "update"},
+	} {
+		bundle := &bundlepkg.GatewayBundle{VirtualKeys: []bundlepkg.BundleVirtualKey{tc.key}}
+		var got string
+		err := applyVirtualKeys(t.Context(), client, bundle, func(_, _, action string, err error) {
+			got = action
+			if err != nil {
+				t.Error(err)
+			}
+		})
+		if err != nil || got != tc.want {
+			t.Fatalf("action=%q, want %q, err=%v", got, tc.want, err)
+		}
+	}
+}
+
 func TestApplyVirtualKeysRejectsAmbiguousInventoryWithoutPrintingBearers(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {

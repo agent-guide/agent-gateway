@@ -68,6 +68,9 @@ Skip Provider and Agent writes when normalized JSON matches. Compare
 numeric Provider options without rounding the desired value. An empty optional tools
 list must survive Bundle reapplication without retiring pending approvals.
 
+Apply VirtualKeys after all route families. Preserve `route_grant_required`
+on disabled keys through export, comparison and apply.
+
 Model Bundle apply order is Providers, optional ProviderModel policies, LogicalModels, LLM Routes.
 Export includes `providerModels` and `logicalModels`. CLI inventory commands live
 under `model provider` and `model logical`; create/update uses Bundle apply.

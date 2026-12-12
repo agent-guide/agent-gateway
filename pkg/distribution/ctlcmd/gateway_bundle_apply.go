@@ -376,7 +376,7 @@ func applyVirtualKeys(ctx context.Context, client *adminclient.Client, bundle *b
 			continue
 		}
 		if !ok {
-			req := bundleVirtualKeyConfig(desired)
+			req := adminclient.VirtualKeyConfig(desired)
 			if _, err := client.CreateVirtualKey(ctx, req); err != nil {
 				record("virtual_key", id, "error", fmt.Errorf("virtual_key %q create: %w", id, err))
 			} else {
@@ -386,6 +386,7 @@ func applyVirtualKeys(ctx context.Context, client *adminclient.Client, bundle *b
 		}
 		currentKey := normalizeComparableVirtualKey(item.VirtualKey)
 		desiredKey := normalizeComparableVirtualKey(desired.ToRuntimeVirtualKey(item.Key))
+		desiredKey.PreserveGrantRequirement(currentKey)
 		if reflect.DeepEqual(currentKey, desiredKey) {
 			record("virtual_key", id, "skip", nil)
 			continue
@@ -394,7 +395,7 @@ func applyVirtualKeys(ctx context.Context, client *adminclient.Client, bundle *b
 			record("virtual_key", id, "error", fmt.Errorf("virtual_key %q is read-only", id))
 			continue
 		}
-		req := bundleVirtualKeyConfig(desired)
+		req := adminclient.VirtualKeyConfig(desired)
 		if _, err := client.UpdateVirtualKey(ctx, item.ID, req); err != nil {
 			record("virtual_key", id, "error", fmt.Errorf("virtual_key %q update: %w", id, err))
 		} else {
@@ -477,19 +478,6 @@ func normalizeComparableVirtualKey(key virtualkeypkg.VirtualKey) virtualkeypkg.V
 		key.ExpiresAt = time.Time{}
 	}
 	return key
-}
-
-func bundleVirtualKeyConfig(key bundlepkg.BundleVirtualKey) adminclient.VirtualKeyConfig {
-	return adminclient.VirtualKeyConfig{
-		ID:              key.ID,
-		Tag:             key.Tag,
-		Description:     key.Description,
-		Disabled:        key.Disabled,
-		AllowedRouteIDs: append([]string(nil), key.AllowedRouteIDs...),
-		RateLimits:      key.RateLimits,
-		StatusMessage:   key.StatusMessage,
-		ExpiresAt:       key.ExpiresAt,
-	}
 }
 
 func applyConnectors(ctx context.Context, client *adminclient.Client, bundle *bundlepkg.GatewayBundle, record func(kind, id, action string, err error)) error {

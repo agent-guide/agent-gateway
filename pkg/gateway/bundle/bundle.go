@@ -50,14 +50,15 @@ type GatewayBundle struct {
 }
 
 type BundleVirtualKey struct {
-	ID              string                              `json:"id,omitempty"`
-	Tag             string                              `json:"tag,omitempty"`
-	Description     string                              `json:"description,omitempty"`
-	Disabled        bool                                `json:"disabled"`
-	AllowedRouteIDs []string                            `json:"allowed_route_ids,omitempty"`
-	RateLimits      *virtualkeypkg.VirtualKeyRateLimits `json:"rate_limits,omitempty"`
-	StatusMessage   string                              `json:"status_message,omitempty"`
-	ExpiresAt       time.Time                           `json:"expires_at,omitempty"`
+	ID                 string                              `json:"id,omitempty"`
+	Tag                string                              `json:"tag,omitempty"`
+	Description        string                              `json:"description,omitempty"`
+	Disabled           bool                                `json:"disabled"`
+	RouteGrantRequired bool                                `json:"route_grant_required,omitempty"`
+	AllowedRouteIDs    []string                            `json:"allowed_route_ids,omitempty"`
+	RateLimits         *virtualkeypkg.VirtualKeyRateLimits `json:"rate_limits,omitempty"`
+	StatusMessage      string                              `json:"status_message,omitempty"`
+	ExpiresAt          time.Time                           `json:"expires_at,omitempty"`
 }
 
 type ValidationErrors struct {
@@ -618,28 +619,30 @@ func agentMCPRouteIDs(agent agentpkg.Agent) []string {
 
 func (key BundleVirtualKey) ToRuntimeVirtualKey(generatedKey string) virtualkeypkg.VirtualKey {
 	return virtualkeypkg.VirtualKey{
-		ID:              key.ID,
-		Key:             generatedKey,
-		Tag:             key.Tag,
-		Description:     key.Description,
-		Disabled:        key.Disabled,
-		AllowedRouteIDs: append([]string(nil), key.AllowedRouteIDs...),
-		RateLimits:      cloneVirtualKeyRateLimits(key.RateLimits),
-		StatusMessage:   key.StatusMessage,
-		ExpiresAt:       key.ExpiresAt,
+		ID:                 key.ID,
+		Key:                generatedKey,
+		Tag:                key.Tag,
+		Description:        key.Description,
+		Disabled:           key.Disabled,
+		RouteGrantRequired: key.RouteGrantRequired,
+		AllowedRouteIDs:    append([]string(nil), key.AllowedRouteIDs...),
+		RateLimits:         cloneVirtualKeyRateLimits(key.RateLimits),
+		StatusMessage:      key.StatusMessage,
+		ExpiresAt:          key.ExpiresAt,
 	}
 }
 
 func BundleVirtualKeyFromRuntime(key virtualkeypkg.VirtualKey) BundleVirtualKey {
 	return BundleVirtualKey{
-		ID:              key.ID,
-		Tag:             key.Tag,
-		Description:     key.Description,
-		Disabled:        key.Disabled,
-		AllowedRouteIDs: append([]string(nil), key.AllowedRouteIDs...),
-		RateLimits:      cloneVirtualKeyRateLimits(key.RateLimits),
-		StatusMessage:   key.StatusMessage,
-		ExpiresAt:       key.ExpiresAt,
+		ID:                 key.ID,
+		Tag:                key.Tag,
+		Description:        key.Description,
+		Disabled:           key.Disabled,
+		RouteGrantRequired: key.RouteGrantRequired,
+		AllowedRouteIDs:    append([]string(nil), key.AllowedRouteIDs...),
+		RateLimits:         cloneVirtualKeyRateLimits(key.RateLimits),
+		StatusMessage:      key.StatusMessage,
+		ExpiresAt:          key.ExpiresAt,
 	}
 }
 

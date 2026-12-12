@@ -1,6 +1,7 @@
 package virtualkey
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -8,9 +9,14 @@ import (
 	"time"
 )
 
+var ErrRouteGrantRequired = errors.New("virtual key requires an explicit allowed_route_ids grant before enabling")
+
 func (key VirtualKey) Validate() error {
 	if key.Disabled {
 		return fmt.Errorf("virtual key is disabled")
+	}
+	if key.RouteGrantRequired {
+		return ErrRouteGrantRequired
 	}
 	if !key.ExpiresAt.IsZero() && key.ExpiresAt.Before(time.Now()) {
 		return fmt.Errorf("virtual key is expired")
@@ -22,6 +28,9 @@ func (key VirtualKey) Validate() error {
 // ValidateConfiguration validates policy fields independently of whether the
 // key is currently enabled or expired.
 func (key VirtualKey) ValidateConfiguration() error {
+	if key.RouteGrantRequired && (!key.Disabled || len(key.AllowedRouteIDs) != 0) {
+		return ErrRouteGrantRequired
+	}
 	if key.RateLimits == nil {
 		return nil
 	}
@@ -53,25 +62,6 @@ func (key VirtualKey) ValidateForRoute(routeID string) error {
 	}
 	return nil
 }
-
-// func ValidateForRoute(routeID string, requireVirtualKey bool, key *VirtualKey) (*VirtualKey, error) {
-// 	if key == nil {
-// 		if requireVirtualKey {
-// 			return nil, statuserr.New(http.StatusUnauthorized, "virtual key is required")
-// 		}
-// 		return nil, nil
-// 	}
-// 	if key.Disabled {
-// 		return nil, statuserr.New(http.StatusForbidden, "virtual key is disabled")
-// 	}
-// 	if !key.ExpiresAt.IsZero() && key.ExpiresAt.Before(time.Now()) {
-// 		return nil, statuserr.New(http.StatusForbidden, "virtual key is expired")
-// 	}
-// 	if len(key.AllowedRouteIDs) > 0 && !slices.Contains(key.AllowedRouteIDs, routeID) {
-// 		return nil, statuserr.New(http.StatusForbidden, "virtual key is not allowed to access this route")
-// 	}
-// 	return key, nil
-// }
 
 // ExtractAPIKeys returns every candidate virtual-key value carried by the
 // request, in precedence order. A request may legitimately present a key in

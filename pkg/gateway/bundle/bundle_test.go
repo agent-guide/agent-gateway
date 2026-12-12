@@ -283,7 +283,10 @@ func TestEncodeYAMLRoundTrip(t *testing.T) {
 	original := &GatewayBundle{
 		APIVersion: APIVersionV1Alpha1,
 		Kind:       KindGatewayBundle,
-		Providers:  []provider.ProviderConfig{{Id: "openai-main", ProviderType: "openai"}},
+		VirtualKeys: []BundleVirtualKey{BundleVirtualKeyFromRuntime(virtualkeypkg.VirtualKey{
+			ID: "revoked", Disabled: true, RouteGrantRequired: true,
+		})},
+		Providers: []provider.ProviderConfig{{Id: "openai-main", ProviderType: "openai"}},
 	}
 
 	data, err := EncodeYAML(original)
@@ -299,6 +302,9 @@ func TestEncodeYAMLRoundTrip(t *testing.T) {
 	}
 	if len(decoded.Providers) != 1 || decoded.Providers[0].Id != "openai-main" || decoded.Providers[0].ProviderType != "openai" {
 		t.Fatalf("round-trip providers = %#v", decoded.Providers)
+	}
+	if len(decoded.VirtualKeys) != 1 || !decoded.VirtualKeys[0].ToRuntimeVirtualKey("").RouteGrantRequired {
+		t.Fatal("bundle lost the revoked key restriction")
 	}
 }
 
