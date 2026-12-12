@@ -279,11 +279,11 @@ The hot path requires no Agent ConfigStore lookup.
   `llm_usage_events` as usual; inner MCP tool calls flow through
   `pkg/connector` and produce `mcp_usage_events`; both inherit `agent_id`
   from the turn context.
-- Turn-level events have their own additive event family (route kind
-  `builtin`, a `builtin_usage_events` table following the same
-  `InteractionEvent` + extension pattern). Do not overload the
-  ACP event family: the dimensions differ (no service id, no permission
-  flow, topology/sub-agent step counts instead).
+- Builtin events use `builtin_usage_events`. The initial segment records
+  `turn` and continuations record `resume`. A permission interrupt has
+  result status `interrupted` and the wire stop reason `permission_required`.
+  Errors and cancellations after streaming begins record `success=false`
+  with the committed HTTP status and a normalized error type.
 - Fresh and resumed requests check trusted inbound depth before execution.
   Each declared child edge, the default deep general-purpose child and each
   planexecute role add one level for model and Connector calls.

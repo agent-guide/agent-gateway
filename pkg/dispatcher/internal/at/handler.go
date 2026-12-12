@@ -179,9 +179,13 @@ func (h *handler) serveAgentTurn(w http.ResponseWriter, r *http.Request, backend
 	if req.Input == "" && req.Permission == nil {
 		return writeAgentRuntimePreStreamError(w, r, a, "turn", requestedSessionID, agentexecution.NewError(agentexecution.ErrorInvalidRequest, "input or permission is required"))
 	}
+	operation := "turn"
+	if a.Runtime.Type == agentpkg.RuntimeTypeBuiltin && req.Permission != nil {
+		operation = "resume"
+	}
 	sequencer, err := agentexecution.NewTurnSequencer(r.Context(), backend, a, req)
 	if err != nil {
-		return writeAgentRuntimePreStreamError(w, r, a, "turn", requestedSessionID, err)
+		return writeAgentRuntimePreStreamError(w, r, a, operation, requestedSessionID, err)
 	}
 	req.RunID = sequencer.RunID()
 	r = r.WithContext(bindRuntimeRequestContext(r.Context(), a.ID, a.Runtime.Type, req.RunID, requestedSessionID, permissionRequestID(req.Permission)))
@@ -219,7 +223,11 @@ func (h *handler) serveAgentTurn(w http.ResponseWriter, r *http.Request, backend
 				case agentexecution.StopReasonCancelled:
 					outcome.Store("cancelled")
 				case agentexecution.StopReasonPermissionRequired:
-					outcome.Store("permission_required")
+					if a.Runtime.Type == agentpkg.RuntimeTypeBuiltin {
+						outcome.Store("interrupted")
+					} else {
+						outcome.Store("permission_required")
+					}
 				}
 			}
 		}
@@ -227,25 +235,37 @@ func (h *handler) serveAgentTurn(w http.ResponseWriter, r *http.Request, backend
 	}
 	segmentStart := time.Now()
 	result, serveErr := sequencer.ServeSegment(r.Context(), backend, a, req, emit)
+	status := outcome.Load().(string)
+	if serveErr != nil && status != "cancelled" {
+		status = "error"
+	}
+	success := status != "cancelled" && status != "error"
 	dispatchhttp.LogRequestPhase(h.logger, "dispatcher: agent run completed", r,
-		zap.Int64("duration_ms", time.Since(segmentStart).Milliseconds()), zap.Bool("success", serveErr == nil && outcome.Load().(string) != "cancelled" && outcome.Load().(string) != "error"), zap.String("outcome", outcome.Load().(string)))
+		zap.Int64("duration_ms", time.Since(segmentStart).Milliseconds()), zap.Bool("success", success), zap.String("outcome", status))
 	// Keep the ACP session ID published by the backend when a fresh
 	// session replaces the one requested at dispatch.
 	sessionID := req.SessionID
 	if a.Runtime.Type == agentpkg.RuntimeTypeACP {
 		sessionID = ""
 	}
-	if serveErr != nil {
-		setAgentOperationExtension(r.Context(), a, "turn", sessionID, "error")
-		code, _ := agentexecution.ErrorCodeOf(serveErr)
-		if !result.Started {
-			usage.SpanFromContext(r.Context()).AddAnnotation("error_type", string(code))
-			return writeRuntimePreStreamError(w, r, serveErr)
+	setAgentOperationExtension(r.Context(), a, operation, sessionID, status)
+	if !success {
+		code, ok := agentexecution.ErrorCodeOf(serveErr)
+		if !ok {
+			code = agentexecution.ErrorTurnFailed
+			if status == "cancelled" {
+				code = agentexecution.ErrorTurnCancelled
+			}
 		}
 		usage.SpanFromContext(r.Context()).AddAnnotation("error_type", string(code))
-	}
-	if serveErr == nil || outcome.Load().(string) == "cancelled" {
-		setAgentOperationExtension(r.Context(), a, "turn", sessionID, outcome.Load().(string))
+		if !result.Started {
+			return writeRuntimePreStreamError(w, r, serveErr)
+		}
+		// Once SSE has committed HTTP 200, the recorder needs the terminal
+		// outcome to classify the interaction independently of that status.
+		if marker, ok := w.(interface{ MarkFailed() }); ok {
+			marker.MarkFailed()
+		}
 	}
 	return nil
 }

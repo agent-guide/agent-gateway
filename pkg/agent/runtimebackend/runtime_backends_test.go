@@ -230,6 +230,36 @@ func (h *checkpointBuiltinHost) ServeDefinition(ctx context.Context, a agent.Age
 	return emit(builtinhost.TurnEvent{Event: builtinhost.EventDone, StopReason: "end_turn"})
 }
 
+func TestBuiltinRunRecordsSegmentCancellation(t *testing.T) {
+	broker := agentexecution.NewPermissionBroker()
+	defer broker.Close(context.Background())
+	runs := agentexecution.NewRunRegistry()
+	backend := NewBuiltinBackend(&checkpointBuiltinHost{t: t}, RuntimeControls{Runs: runs, Permissions: broker})
+	a := agent.Agent{ID: "a1", Runtime: agent.Runtime{Type: agent.RuntimeTypeBuiltin, Builtin: &agent.BuiltinRuntime{}}}
+	req := agentexecution.TurnRequest{Input: "hello"}
+	seq, err := agentexecution.NewTurnSequencer(t.Context(), backend, a, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var done agentexecution.TurnEvent
+	_, err = seq.ServeSegment(t.Context(), backend, a, req, func(ev agentexecution.TurnEvent) error {
+		if ev.Event == agentexecution.EventPermission {
+			return context.Canceled
+		}
+		if ev.Event == agentexecution.EventDone {
+			done = ev
+		}
+		return nil
+	})
+	if !errors.Is(err, agentexecution.ErrTurnCancelled) || !strings.Contains(string(done.Data), agentexecution.StopReasonCancelled) {
+		t.Fatalf("segment err=%v, done=%s", err, done.Data)
+	}
+	got := runs.List(a.ID)
+	if len(got) != 1 || got[0].State != agentexecution.RunStateCancelled || got[0].StopReason != agentexecution.StopReasonCancelled || len(broker.List(a.ID)) != 0 {
+		t.Fatalf("runs=%+v, pending=%d", got, len(broker.List(a.ID)))
+	}
+}
+
 func TestBuiltinBackendContinuationUsesCommonRunSequencer(t *testing.T) {
 	host := &checkpointBuiltinHost{t: t}
 	broker := agentexecution.NewPermissionBroker()

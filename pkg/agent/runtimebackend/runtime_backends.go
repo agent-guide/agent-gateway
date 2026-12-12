@@ -842,7 +842,6 @@ func (b *BuiltinBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req ag
 		nativeReq.Permission = builtinPermission(decision)
 	}
 	ctx = bridgeRuntimeIdentities(ctx)
-	terminalState, stopReason, suspended := agentexecution.RunStateCompleted, "", false
 	if b.runs != nil {
 		bindRun := b.runs.Begin
 		if req.Permission != nil {
@@ -860,23 +859,14 @@ func (b *BuiltinBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req ag
 			}
 			return err
 		}
-		defer func() {
-			if !suspended {
-				b.runs.Complete(a.ID, req.RunID, terminalState, stopReason)
-			}
-		}()
 	}
-	registeredPermission := ""
+	var registeredPermission, stopReason string
 	err := b.host.ServeDefinition(ctx, a, nativeReq, func(ev builtinhost.TurnEvent) error {
 		if ev.SessionID != "" && b.runs != nil {
 			b.runs.SetSession(a.ID, req.RunID, ev.SessionID)
 		}
 		if ev.Event == agentexecution.EventDone {
 			stopReason = ev.StopReason
-			suspended = ev.StopReason == agentexecution.StopReasonPermissionRequired
-			if ev.StopReason == agentexecution.StopReasonCancelled {
-				terminalState = agentexecution.RunStateCancelled
-			}
 		}
 		if ev.Event == agentexecution.EventError {
 			return agentexecution.NewError(agentexecution.ErrorTurnFailed, "unexpected native terminal")
@@ -890,17 +880,21 @@ func (b *BuiltinBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req ag
 		}
 		return emit(commonBuiltinEvent(ev))
 	})
-	if err != nil {
-		suspended = false
-		if terminalState != agentexecution.RunStateCancelled {
-			terminalState = agentexecution.RunStateFailed
-		}
-		if registeredPermission != "" {
-			b.runs.Complete(a.ID, req.RunID, terminalState, "")
-			_ = b.permissions.Expire(agentexecution.WithPermissionSource(context.Background(), "permission_delivery_failed"), a.ID, registeredPermission)
-		}
+	// Use the same normalized outcome as the sequencer. Record it before
+	// retiring any undelivered permission, whose cleanup also ends the run.
+	err = mapBuiltinError(err)
+	switch {
+	case stopReason == agentexecution.StopReasonCancelled || errors.Is(err, agentexecution.ErrTurnCancelled):
+		b.runs.Complete(a.ID, req.RunID, agentexecution.RunStateCancelled, agentexecution.StopReasonCancelled)
+	case err != nil:
+		b.runs.Complete(a.ID, req.RunID, agentexecution.RunStateFailed, "")
+	case stopReason != agentexecution.StopReasonPermissionRequired:
+		b.runs.Complete(a.ID, req.RunID, agentexecution.RunStateCompleted, stopReason)
 	}
-	return mapBuiltinError(err)
+	if err != nil && registeredPermission != "" {
+		_ = b.permissions.Expire(agentexecution.WithPermissionSource(context.Background(), "permission_delivery_failed"), a.ID, registeredPermission)
+	}
+	return err
 }
 
 // Suspended runs retain this callback until resume or expiry. Capture

@@ -792,8 +792,10 @@ Agent-keyed.
 
 Agent Turn Protocol reads up to 4 MiB for `/turn` and `/permission`.
 Larger bodies return HTTP 413 before runtime dispatch, including requests
-without a declared length.
-The sequencer fills missing terminal
+without a declared length. Agent Turn Protocol metrics use the terminal outcome after SSE starts.
+An error or cancellation retains the committed HTTP status and records
+`success=false` with the normalized error type. A delivered permission
+interrupt remains a successful segment. The sequencer fills missing terminal
 session and request IDs from that segment’s session event, preserving any
 new approval ID supplied by the runtime.
 
