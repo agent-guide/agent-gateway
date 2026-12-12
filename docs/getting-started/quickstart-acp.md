@@ -129,8 +129,21 @@ curl -N -s http://127.0.0.1:8080/agents/codex/turn \
 ```
 
 Every SSE data object carries the common `agent_id`, `run_id`, and monotonic
-`sequence`. The stream includes a `session` event whose `session_id` can be
-passed in `options.runtime.session_id` on a later turn.
+`sequence`. Copy the `session_id` from the `session` event. To continue with the
+same route and key, pass that ID at the top level alongside `input`. Keep the
+thread ID under `options.runtime`.
+
+```bash
+SESSION_ID='<session-id>'
+curl -N -s http://127.0.0.1:8080/agents/codex/turn \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $ACP_API_KEY" \
+  -d "$(jq -n --arg id "$SESSION_ID" '{
+    input: "What was your previous reply?",
+    session_id: $id,
+    options: {version: "v1", runtime: {thread_id: "t-demo-1"}}
+  }')"
+```
 
 ## 4. Inspect Sessions And Transcript
 
