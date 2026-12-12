@@ -67,7 +67,6 @@ type hostEntry struct {
 	updatedAt        time.Time
 	runner           *adk.Runner
 	topologyKind     string
-	turnTimeout      time.Duration
 	turnSem          chan struct{}
 
 	mu      sync.Mutex
@@ -173,6 +172,12 @@ func (h *Host) ServeTurn(ctx context.Context, agentID string, req TurnRequest, e
 	if req.Input != "" && req.Permission != nil {
 		return fmt.Errorf("%w: input and permission are mutually exclusive", ErrInvalidRequest)
 	}
+	timeout := defaultTurnTimeout
+	if limits := a.Runtime.Builtin.Limits; limits != nil && limits.TurnTimeoutSeconds > 0 {
+		timeout = time.Duration(limits.TurnTimeoutSeconds) * time.Second
+	}
+	ctx, expire := context.WithTimeout(ctx, timeout)
+	defer expire()
 	if req.Permission != nil {
 		return h.servePermissionTurn(ctx, a, req, emit)
 	}
@@ -190,10 +195,7 @@ func (h *Host) ServeTurn(ctx context.Context, agentID string, req TurnRequest, e
 		return err
 	}
 
-	// The turn timeout spans queueing and execution: it bounds the wait for
-	// the session slot below as well as the ADK run.
-	turnCtx, cancel := context.WithTimeout(ctx, entry.turnTimeout)
-	defer cancel()
+	turnCtx := ctx
 
 	// begin serializes turns on the same session: a concurrent turn for this
 	// session id waits here until the in-flight one commits or releases, so
@@ -494,8 +496,7 @@ func (h *Host) servePermissionTurn(ctx context.Context, a agent.Agent, req TurnR
 		dropPending()
 		return fmt.Errorf("%w: connector definition changed; permission request %q is invalidated", ErrInvalidRequest, requestID)
 	}
-	turnCtx, cancel := context.WithTimeout(ctx, entry.turnTimeout)
-	defer cancel()
+	turnCtx := ctx
 	handle, _, err := h.sessions.begin(turnCtx, a.ID, pending.sessionID)
 	if err != nil {
 		dropPending()
@@ -745,14 +746,11 @@ func (h *Host) entry(ctx context.Context, a agent.Agent) (*hostEntry, error) {
 	}
 	limits := a.Runtime.Builtin.Limits
 	maxTurns := defaultMaxConcurrentTurns
-	timeout := defaultTurnTimeout
 	if limits != nil {
 		if limits.MaxConcurrentTurns > 0 {
 			maxTurns = limits.MaxConcurrentTurns
 		}
-		if limits.TurnTimeoutSeconds > 0 {
-			timeout = time.Duration(limits.TurnTimeoutSeconds) * time.Second
-		}
+
 	}
 	topologyKind := a.Runtime.Builtin.Topology.Kind
 	if topologyKind == "" {
@@ -763,7 +761,6 @@ func (h *Host) entry(ctx context.Context, a agent.Agent) (*hostEntry, error) {
 		connectorVersion: connectorVersion,
 		runner:           adk.NewRunner(ctx, adk.RunnerConfig{Agent: root, EnableStreaming: true, CheckPointStore: h.checkpoints}),
 		topologyKind:     topologyKind,
-		turnTimeout:      timeout,
 		turnSem:          make(chan struct{}, maxTurns),
 		buildAt:          time.Now().UTC(),
 	}

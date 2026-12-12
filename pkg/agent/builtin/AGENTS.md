@@ -5,6 +5,8 @@ Scope: the in-process eino ADK host for agents with
 design source of truth is `docs/design/builtin-agent-runtime.md`; current
 runtime structure belongs in `docs/architecture/architecture-overview.md`.
 
+- Start the turn deadline before graph construction.
+
 ## Runtime invariants
 
 - One host owned by `AgentGateway` serves all builtin agents. Materializations
