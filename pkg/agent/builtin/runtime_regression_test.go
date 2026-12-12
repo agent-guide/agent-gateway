@@ -10,11 +10,14 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cloudwego/eino/adk"
 	model "github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
 	"github.com/agent-guide/agent-gateway/pkg/agent"
+	"github.com/agent-guide/agent-gateway/pkg/connector/einotool"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 )
 
@@ -151,6 +154,36 @@ func TestSessionOwner(t *testing.T) {
 	}
 	if len(m.requests) != 1 {
 		t.Fatal("foreign session reached model")
+	}
+}
+
+func TestCustomToolApproval(t *testing.T) {
+	a := interactiveAgent("a")
+	a.Runtime.Builtin.Topology = agent.BuiltinTopology{Kind: "custom", Factory: t.Name()}
+	if err := RegisterFactory(t.Name(), func(ctx context.Context, deps FactoryDeps, def *agent.BuiltinRuntime) (adk.Agent, error) {
+		model, err := deps.Models.ResolveChatModel(ctx, "chat-main", "", true)
+		if err != nil {
+			return nil, err
+		}
+		tools, err := einotool.Tools(ctx, deps.Tools, "docs", "fetch_doc")
+		if err != nil {
+			return nil, err
+		}
+		return adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{Name: "custom", Model: model, ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: tools}}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { factoryMu.Lock(); delete(factories, t.Name()); factoryMu.Unlock() })
+	tools := fetchDocResolver("abc")
+	h := regressionHost(a, &fakeModelResolver{model: gatedToolModel()}, tools)
+	sink := &collectedEvents{}
+	err := h.ServeTurn(t.Context(), "a", TurnRequest{Input: "hello"}, sink.sink)
+	if err != nil || tools.calls != 0 || len(sink.byName(EventPermission)) != 1 {
+		t.Fatalf("err=%v calls=%d events=%v", err, tools.calls, sink.names())
+	}
+	p := sink.byName(EventPermission)[0]
+	if err = h.ServeTurn(t.Context(), "a", TurnRequest{Permission: &TurnPermission{RequestID: p.RequestID, Decisions: []TurnPermissionDecision{{CallID: p.Permission.Calls[0].CallID, Outcome: "allow"}}}}, sink.sink); err != nil || tools.calls != 1 {
+		t.Fatalf("err=%v calls=%d", err, tools.calls)
 	}
 }
 

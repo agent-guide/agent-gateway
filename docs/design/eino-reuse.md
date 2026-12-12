@@ -276,9 +276,10 @@ Two neutral bridge libraries connect gateway resources to ADK:
 - `pkg/llm/provider/einomodel` adapts the Chat and StreamChat methods to an
   Eino `model.ToolCallingChatModel`. The builtin gateway implementation
   retains a route ID and constructs a routed provider for each call.
-- `pkg/connector/einotool` presents gateway-managed MCP service tools as eino
-  `InvokableTool` values. Name selection is fail-closed: a missing selected
-  tool is a materialization error.
+- `pkg/connector/einotool` builds `InvokableTool` values over retained
+  Connector Leases. The Host wraps these Leases for interactive approval
+  and observation, including dependencies supplied to custom factories.
+  Local middleware tools remain outside the external Connector gate.
 
 Externally built eino/ADK agents are outside this track. They consume gateway
 LLM and MCP routes as clients and fit the control plane's `http` runtime.

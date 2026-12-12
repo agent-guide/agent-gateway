@@ -286,47 +286,24 @@ The hot path requires no Agent ConfigStore lookup.
   flow, topology/sub-agent step counts instead).
 - Fresh and resumed requests check trusted inbound depth before execution.
   Each declared child edge, the default deep general-purpose child and each
-  planexecute role add one level for model calls.
+  planexecute role add one level for model and Connector calls.
   Siblings and loop iterations keep the same
   depth. A depth at or above a positive `policy.max_agent_depth` is blocked.
   The dispatcher's process-wide inbound limit remains independent.
 
 ## 9. Interrupt and human-in-the-loop (tool permissions)
 
-**Problem.** A builtin agent executes MCP tools with external side effects the
-moment the model asks. The ACP runtime already has a permission policy
-(`deny`/`auto_approve`/`interactive`); builtin currently has only the implicit
-equivalent of `auto_approve` over its declared tools. Operators need an
-interactive mode where a human approves or refuses individual tool executions.
+The host uses Eino ADK checkpoint interrupt and resume. Declarative tools and
+compiled factories that use `FactoryDeps.Tools` share one Connector Lease
+gate. The gate runs before observation. Only executed calls open an MCP
+child span. Linked Go factories are trusted code. The gate covers calls
+through the supplied dependency and cannot mediate arbitrary Go side effects.
 
-**Mechanism: ADK checkpoint interrupt/resume, not a blocking wait.** ACP
-`interactive` blocks the in-flight turn: the SSE stream stays open, the
-decision arrives on a side channel, and the waiting turn holds its resources.
-That shape is forced by the external agent process, which cannot be paused.
-The builtin host has a better primitive available — the eino ADK Runner's
-interrupt/checkpoint/resume cycle (verified against v0.9.12):
-
-- the approval gate wraps the `einotool` bridge at materialization time (the
-  same layer as `observedTool`), so it covers every node of every topology,
-  including sub-agents and the planexecute executor. On an unapproved call
-  the wrapper returns `compose.Interrupt(ctx, info)` (stateless — a rerun
-  re-invokes the gate with the same arguments, so there is no internal state
-  to restore); the ADK
-  ToolsNode folds it into a `CompositeInterrupt`, and the Runner (configured
-  with a `CheckPointStore` and a per-turn `adk.WithCheckPointID`) serializes
-  the full run state (gob; custom info/state types registered via
-  `schema.RegisterName`) and ends the run iterator with an
-  `AgentAction.Interrupted` event carrying `InterruptCtx` ids.
-- the host resumes with `Runner.ResumeWithParams(ctx, requestID,
-  &adk.ResumeParams{Targets: ...})`; the gated tool re-runs, reads the
-  decision through `compose.GetResumeContext`, and either executes (allow) or
-  returns a plain refusal tool message (deny) — deny is a tool *result*, not
-  an error, so the model sees the refusal and continues the turn.
-
-Between interrupt and resume the turn consumes nothing: no goroutine, no open
-SSE stream, no `max_concurrent_turns` slot — only a checkpoint blob in memory.
-That is the decisive advantage over porting the ACP blocking-wait shape, and
-it is why this feature adopts the Runner primitive.
+On the first gated invocation, `compose.Interrupt` records the connector,
+tool name, model call ID and arguments. On `Runner.ResumeWithParams` the
+Lease verifies that the approved call matches all four fields and consumes
+that approval once. A refusal is a tool result that lets the model continue.
+A suspended turn holds no execution slot, open stream or waiting worker.
 
 **Definition schema.** A root-level `permissions` block on `runtime.builtin`
 (applies to the whole topology; per-node modes are deliberately out of scope):
@@ -443,10 +420,9 @@ Common permission inspection and decisions use
 `/admin/agents/{id}/permissions` so runtime-specific diagnostics do not create
 a second logical control surface.
 
-**Non-goals.** Durable pending permissions; per-node
-permission modes; approval of anything other than MCP tool executions (model
-calls and topology transfers stay ungated); model-native deferred/approval
-tool protocols.
+**Scope.** The approval policy covers Connector tool calls across the topology.
+Model calls, transfers and local middleware tools remain outside the gate.
+There is no durable approval storage or model-native deferred tool protocol.
 
 ## 10. Operator turn cancellation (force / graceful)
 

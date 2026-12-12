@@ -816,7 +816,8 @@ deltas until an attempt succeeds.
 Sessions bind the route, VirtualKey, Agent and runtime. Metadata edits retain
 history. Runtime changes retire it. The root ADK history after summarization
 is committed on successful completion. History retains whole turns within
-200 messages and 4 MiB.
+200 messages and 4 MiB. Each Connector Lease gates execution before opening
+its usage span, including custom factory calls.
 Admin rejects null bodies and unknown or
 repeated decision fields before contacting the broker. AT checks duplicate
 fields across the builtin turn envelope and in ACP permission decisions.
@@ -882,7 +883,7 @@ cross-runtime authorization layer. Daily budgets are unimplemented: non-null
 `policy.max_agent_depth` is checked only by the builtin host, independently of
 the process metrics depth guard on incoming dispatcher `X-Agent-Depth`.
 The host counts both declared children and the default `deep` general-purpose
-child when enforcing the limit and recording model usage.
+child when enforcing the limit and recording model and Connector usage.
 
 ## Trusted attribution and public events
 

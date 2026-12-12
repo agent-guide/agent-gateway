@@ -2,24 +2,26 @@ package builtin
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
+
+	"github.com/cloudwego/eino/components/model"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
+	"github.com/agent-guide/agent-gateway/pkg/agent"
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
-	"github.com/cloudwego/eino/components/model"
 )
 
 // Factories receive the same per-call observation as declarative nodes. Wrap
 // dependencies rather than the resulting graph, whose internal calls are opaque.
-func (h *Host) factoryDeps(agentID string) FactoryDeps {
-	if h.observer == nil {
-		return FactoryDeps{Models: h.models, Tools: h.tools}
-	}
+func (h *Host) factoryDeps(agentID string, permissions *agent.BuiltinPermissions) FactoryDeps {
 	deps := FactoryDeps{}
 	if h.models != nil {
 		deps.Models = factoryModels{h.models, h.observer, agentID}
 	}
 	if h.tools != nil {
-		deps.Tools = factoryTools{h.tools, h.observer, agentID}
+		deps.Tools = h.toolResolver(agentID, permissions, 0)
 	}
 	return deps
 }
@@ -38,29 +40,55 @@ func (r factoryModels) ResolveChatModel(ctx context.Context, routeID, name strin
 	return newObservedModel(m, r.observer, routeID, r.agentID), nil
 }
 
-type factoryTools struct {
+func (h *Host) toolResolver(agentID string, permissions *agent.BuiltinPermissions, depth int) execution.Resolver {
+	return governedTools{Resolver: h.tools, observer: h.observer, agentID: agentID, permissions: permissions, depth: depth}
+}
+
+type governedTools struct {
+	permissions *agent.BuiltinPermissions
+	depth       int
 	execution.Resolver
 	observer usage.InteractionObserver
 	agentID  string
 }
 
-func (t factoryTools) Acquire(ctx context.Context, id string) (execution.Lease, error) {
+func (t governedTools) Acquire(ctx context.Context, id string) (execution.Lease, error) {
 	lease, err := t.Resolver.Acquire(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	return factoryLease{Lease: lease, observer: t.observer, agentID: t.agentID}, nil
+	return governedLease{Lease: lease, policy: t}, nil
 }
 
-type factoryLease struct {
+type governedLease struct {
 	execution.Lease
-	observer usage.InteractionObserver
-	agentID  string
+	policy governedTools
 }
 
-func (t factoryLease) CallTool(ctx context.Context, call execution.ToolCall) (execution.CallOutcome, error) {
+func (t governedLease) CallTool(ctx context.Context, call execution.ToolCall) (execution.CallOutcome, error) {
 	descriptor := t.Descriptor()
-	span, cctx := t.observer.Begin(ctx, childDims(ctx, "mcp", "", t.agentID))
+	ctx, err := nodeContext(ctx, t.policy.depth)
+	if err != nil {
+		return execution.CallOutcome{}, err
+	}
+	perms := t.policy.permissions
+	if perms.Interactive() && !slices.Contains(perms.AutoApproveTools, descriptor.ConnectorID+"/"+call.Name) {
+		args, err := json.Marshal(call.Arguments)
+		if err != nil {
+			return execution.CallOutcome{}, err
+		}
+		allowed, err := checkPermission(ctx, descriptor.ConnectorID, call.Name, string(args))
+		if err != nil {
+			return execution.CallOutcome{}, err
+		}
+		if !allowed {
+			return execution.CallOutcome{Result: &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: deniedToolResult(call.Name)}}}}, nil
+		}
+	}
+	if t.policy.observer == nil {
+		return t.Lease.CallTool(ctx, call)
+	}
+	span, cctx := t.policy.observer.Begin(ctx, childDims(ctx, "mcp", "", t.policy.agentID))
 	span.SetExtension(usage.MCPExtension{ServiceID: descriptor.ConnectorID, ConnectorType: descriptor.Type, Method: "tools/call", ToolName: call.Name})
 	outcome, err := t.Lease.CallTool(cctx, call)
 	span.SetExtension(usage.MCPExtension{HTTPExecution: outcome.HTTP})

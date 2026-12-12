@@ -100,7 +100,7 @@ func (l *factoryTestLease) CallTool(context.Context, execution.ToolCall) (execut
 func TestFactoryLeasePreservesOutcomeAndRevocation(t *testing.T) {
 	source := &factoryTestLease{outcome: execution.CallOutcome{Result: &sdk.CallToolResult{IsError: true}, HTTP: &execution.HTTPExecution{Method: "POST"}, Failure: &execution.ExecutionFailure{Category: "timeout", OutcomeUncertain: true}}}
 	events := &usage.InMemorySink{}
-	wrapper := factoryTools{Resolver: factoryTestResolver{source}, observer: usage.NewObserver(events), agentID: "agent"}
+	wrapper := governedTools{Resolver: factoryTestResolver{source}, observer: usage.NewObserver(events), agentID: "agent"}
 	lease, err := wrapper.Acquire(t.Context(), "orders")
 	if err != nil {
 		t.Fatal(err)
@@ -142,12 +142,12 @@ func TestObservedToolPreservesHTTPFailureCategory(t *testing.T) {
 				HTTP:    &execution.HTTPExecution{Method: "POST"},
 				Failure: &execution.ExecutionFailure{Category: category, OutcomeUncertain: true},
 			}}
-			tools, err := einotool.Tools(t.Context(), factoryTestResolver{source}, "orders", "lookup")
+			events := &usage.InMemorySink{}
+			tools, err := einotool.Tools(t.Context(), governedTools{Resolver: factoryTestResolver{source}, observer: usage.NewObserver(events), agentID: "agent"}, "orders", "lookup")
 			if err != nil {
 				t.Fatal(err)
 			}
-			events := &usage.InMemorySink{}
-			observed := newObservedTool(tools[0], usage.NewObserver(events), "orders", "lookup", "agent").(tool.InvokableTool)
+			observed := tools[0].(tool.InvokableTool)
 			text, err := observed.InvokableRun(t.Context(), "{}")
 			if err != nil || text != "write outcome is unconfirmed; do not automatically retry" {
 				t.Fatalf("tool failure content lost: text=%q err=%v", text, err)

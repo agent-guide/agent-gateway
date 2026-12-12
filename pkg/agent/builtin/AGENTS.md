@@ -54,7 +54,8 @@ runtime structure belongs in `docs/architecture/architecture-overview.md`.
 - The common Agent permission broker is the sole expiry scheduler and atomic
   claim owner. The builtin permission registry is an opaque continuation store;
   it must not independently sweep expired checkpoints.
-- The permission gate wraps the MCP tool bridge outside observability, so
+- The approval gate wraps the Connector Lease before observation for
+  declarative and factory tools, so
   denied or interrupted calls do not open MCP child spans. Builtin middleware
   tools (`skill`, `plantask`, `tool_search`) are never permission-gated.
 - Preserve middleware order: `patchtoolcalls` → `reduction` → `summarization`

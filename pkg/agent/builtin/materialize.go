@@ -98,7 +98,7 @@ func (h *Host) buildNode(ctx context.Context, agentID string, spec nodeSpec, inh
 		if !ok {
 			return nil, fmt.Errorf("builtin agent factory %q is not registered in this build", spec.topology.Factory)
 		}
-		return factory(ctx, h.factoryDeps(agentID), def)
+		return factory(ctx, h.factoryDeps(agentID, spec.permissions), def)
 	case agent.TopologyKindSequential, agent.TopologyKindParallel, agent.TopologyKindLoop:
 		children, err := h.buildChildren(ctx, agentID, spec, inheritModel, def)
 		if err != nil {
@@ -171,7 +171,7 @@ func (h *Host) chatConfig(ctx context.Context, agentID string, spec nodeSpec, in
 	if err != nil {
 		return nil, err
 	}
-	tools, err := h.resolveTools(ctx, agentID, spec.tools, spec.permissions)
+	tools, err := h.resolveTools(ctx, agentID, spec.tools, spec.permissions, spec.depth)
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +360,7 @@ func (h *Host) buildPlanExecute(ctx context.Context, agentID string, spec nodeSp
 	if executorRole != nil && len(executorRole.Tools) > 0 {
 		executorTools = executorRole.Tools
 	}
-	tools, err := h.resolveTools(ctx, agentID, executorTools, spec.permissions)
+	tools, err := h.resolveTools(ctx, agentID, executorTools, spec.permissions, spec.depth+1)
 	if err != nil {
 		return nil, err
 	}
@@ -458,23 +458,18 @@ func (h *Host) resolveModel(ctx context.Context, agentID string, ref *agent.Buil
 	return chatModel, nil
 }
 
-func (h *Host) resolveTools(ctx context.Context, agentID string, selections []agent.BuiltinToolSelection, permissions *agent.BuiltinPermissions) ([]tool.BaseTool, error) {
+func (h *Host) resolveTools(ctx context.Context, agentID string, selections []agent.BuiltinToolSelection, permissions *agent.BuiltinPermissions, depth int) ([]tool.BaseTool, error) {
 	if len(selections) == 0 {
 		return nil, nil
 	}
 	if h.tools == nil {
 		return nil, fmt.Errorf("builtin host has no MCP tool source")
 	}
-	autoApproved := map[string]struct{}{}
-	if permissions != nil {
-		for _, entry := range permissions.AutoApproveTools {
-			autoApproved[entry] = struct{}{}
-		}
-	}
+	resolver := h.toolResolver(agentID, permissions, depth)
 	seen := map[string]string{}
 	var out []tool.BaseTool
 	for _, sel := range selections {
-		tools, err := einotool.Tools(ctx, h.tools, sel.ConnectorID, sel.Tools...)
+		tools, err := einotool.Tools(ctx, resolver, sel.ConnectorID, sel.Tools...)
 		if err != nil {
 			return nil, err
 		}
@@ -487,16 +482,7 @@ func (h *Host) resolveTools(ctx context.Context, agentID string, selections []ag
 				return nil, fmt.Errorf("tool name %q collides between connectors %q and %q", info.Name, source, sel.ConnectorID)
 			}
 			seen[info.Name] = sel.ConnectorID
-			wrapped := newObservedTool(t, h.observer, sel.ConnectorID, info.Name, agentID)
-			// The approval gate wraps outermost, so interrupted and denied
-			// calls never open an MCP child span; allowlisted tools skip the
-			// gate entirely.
-			if permissions.Interactive() {
-				if _, bypass := autoApproved[sel.ConnectorID+"/"+info.Name]; !bypass {
-					wrapped = newGatedTool(wrapped, sel.ConnectorID, info.Name)
-				}
-			}
-			out = append(out, wrapped)
+			out = append(out, t)
 		}
 	}
 	return out, nil

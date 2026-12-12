@@ -5,11 +5,9 @@ import (
 	"io"
 
 	einomodel "github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
-	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
 )
 
 // Inner LLM and MCP calls of a builtin turn get their own child interaction
@@ -149,62 +147,4 @@ func (m *observedModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCalli
 		return nil, err
 	}
 	return &observedModel{inner: bound, observer: m.observer, routeID: m.routeID, agentID: m.agentID}, nil
-}
-
-// observedTool begins a child "mcp" span around every tool execution.
-type observedTool struct {
-	inner       tool.InvokableTool
-	observer    usage.InteractionObserver
-	connectorID string
-	toolName    string
-	agentID     string
-}
-
-func newObservedTool(inner tool.BaseTool, observer usage.InteractionObserver, connectorID, toolName, agentID string) tool.BaseTool {
-	invokable, ok := inner.(tool.InvokableTool)
-	if !ok || observer == nil {
-		return inner
-	}
-	return &observedTool{inner: invokable, observer: observer, connectorID: connectorID, toolName: toolName, agentID: agentID}
-}
-
-func (t *observedTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
-	return t.inner.Info(ctx)
-}
-
-func (t *observedTool) InvokableRun(ctx context.Context, argumentsInJSON string, opts ...tool.Option) (string, error) {
-	span, cctx := t.observer.Begin(ctx, childDims(ctx, "mcp", "", t.agentID))
-	span.SetExtension(usage.MCPExtension{
-		ServiceID: t.connectorID,
-		Method:    "tools/call",
-		ToolName:  t.toolName,
-	})
-	var out string
-	var err error
-	var failed bool
-	errorType := "tool_call_failed"
-	if typed, ok := t.inner.(interface {
-		RunWithOutcome(context.Context, string, ...tool.Option) (string, execution.CallOutcome, error)
-		ConnectorType() string
-	}); ok {
-		var outcome execution.CallOutcome
-		out, outcome, err = typed.RunWithOutcome(cctx, argumentsInJSON, opts...)
-		failed = (outcome.Result != nil && outcome.Result.IsError) || outcome.Failure != nil
-		span.SetExtension(usage.MCPExtension{ConnectorType: typed.ConnectorType(), HTTPExecution: outcome.HTTP})
-		if outcome.Failure != nil {
-			errorType = outcome.Failure.Category
-		}
-	} else {
-		out, err = t.inner.InvokableRun(cctx, argumentsInJSON, opts...)
-	}
-	if err != nil || failed {
-		span.SetExtension(usage.MCPExtension{ResultStatus: "error"})
-		span.AddAnnotation("error_type", errorType)
-		span.Finish(usage.InteractionOutcome{Success: false, StatusCode: 502})
-		// Tool-level failures still reach the model; only boundary errors abort.
-		return out, err
-	}
-	span.SetExtension(usage.MCPExtension{ResultStatus: "success"})
-	span.Finish(usage.InteractionOutcome{Success: true, StatusCode: 200})
-	return out, nil
 }

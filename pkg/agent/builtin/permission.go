@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 
@@ -37,6 +37,8 @@ type permissionInterruptInfo struct {
 // in-process through ResumeParams.Targets and never serialized.
 type permissionDecision struct {
 	Allow bool
+	call  pendingCall
+	used  atomic.Bool
 }
 
 func init() {
@@ -49,47 +51,26 @@ func deniedToolResult(toolName string) string {
 	return fmt.Sprintf("Tool %q execution was denied by the operator. Do not retry it; continue without its result.", toolName)
 }
 
-// gatedTool is the interactive-mode approval gate over one MCP tool. It wraps
-// the observed tool (outermost), so an interrupted or denied call never opens
-// an MCP child span — only approved executions reach the bridge.
-type gatedTool struct {
-	inner     tool.InvokableTool
-	serviceID string
-	toolName  string
-}
-
-// newGatedTool wraps invokable tools; anything else is returned unchanged
-// (a non-invokable tool cannot execute, so there is nothing to gate).
-func newGatedTool(inner tool.BaseTool, serviceID, toolName string) tool.BaseTool {
-	invokable, ok := inner.(tool.InvokableTool)
-	if !ok {
-		return inner
+// checkPermission runs at the shared connector lease, before observation.
+// One decision is valid for exactly the approved call, even if a custom
+// factory invokes the lease more than once from the same ADK tool context.
+func checkPermission(ctx context.Context, connectorID, toolName, arguments string) (bool, error) {
+	id := compose.GetToolCallID(ctx)
+	if id == "" {
+		return false, fmt.Errorf("%w: interactive tool requires ADK call context", ErrInvalidRequest)
 	}
-	return &gatedTool{inner: invokable, serviceID: serviceID, toolName: toolName}
-}
-
-func (t *gatedTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
-	return t.inner.Info(ctx)
-}
-
-func (t *gatedTool) InvokableRun(ctx context.Context, argumentsInJSON string, opts ...tool.Option) (string, error) {
-	isResumeFlow, hasData, decision := compose.GetResumeContext[*permissionDecision](ctx)
-	if isResumeFlow {
-		// Fail-closed: only an explicit allow executes; a missing or nil
-		// decision payload is a deny.
-		if hasData && decision != nil && decision.Allow {
-			return t.inner.InvokableRun(ctx, argumentsInJSON, opts...)
-		}
-		return deniedToolResult(t.toolName), nil
+	resuming, hasData, decision := compose.GetResumeContext[*permissionDecision](ctx)
+	if !resuming {
+		return false, compose.Interrupt(ctx, &permissionInterruptInfo{CallID: id, ConnectorID: connectorID, ToolName: toolName, Arguments: arguments})
 	}
-	// First run, or a resume that targets a different interrupt point: pause
-	// (or re-pause, preserving this call's pending state) for a decision.
-	return "", compose.Interrupt(ctx, &permissionInterruptInfo{
-		CallID:      compose.GetToolCallID(ctx),
-		ConnectorID: t.serviceID,
-		ToolName:    t.toolName,
-		Arguments:   argumentsInJSON,
-	})
+	if !hasData || decision == nil || !decision.Allow {
+		return false, nil
+	}
+	call := decision.call
+	if call.CallID != id || call.ConnectorID != connectorID || call.ToolName != toolName || call.Arguments != arguments || !decision.used.CompareAndSwap(false, true) {
+		return false, fmt.Errorf("%w: permission does not match tool call", ErrInvalidRequest)
+	}
+	return true, nil
 }
 
 func (p TurnPermission) allowedCalls(known map[string]struct{}) (map[string]bool, error) {
@@ -120,7 +101,7 @@ func (p *pendingPermission) resumeTargets(perm *TurnPermission) (map[string]any,
 	}
 	targets := make(map[string]any, len(p.calls))
 	for _, c := range p.calls {
-		targets[c.targetID] = &permissionDecision{Allow: allowed[c.CallID]}
+		targets[c.targetID] = &permissionDecision{Allow: allowed[c.CallID], call: c}
 	}
 	return targets, nil
 }
