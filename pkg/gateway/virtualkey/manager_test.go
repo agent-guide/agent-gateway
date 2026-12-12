@@ -239,14 +239,18 @@ func TestVirtualKeyManagerReadBoundariesDeepClone(t *testing.T) {
 	if second.AllowedRouteIDs[0] != "route-a" || second.RateLimits.LLM.Burst != 2 {
 		t.Fatalf("GetByID shared mutable state: %+v", second)
 	}
+	manager.Reset()
 	items, err := manager.List(context.Background(), VirtualKeyListOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	items[0].RateLimits.LLM.Burst = 77
-	third, err := manager.GetByID(context.Background(), "vk-test")
+	third, err := manager.GetByKey(context.Background(), "secret")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if store.getCalls != 1 {
+		t.Fatalf("List did not warm the bearer index, store get calls = %d", store.getCalls)
 	}
 	if third.RateLimits.LLM.Burst != 2 || storePolicy.LLM.Burst != 2 {
 		t.Fatalf("List/cache/store shared policy pointers: third=%+v store=%+v", third.RateLimits, storePolicy)

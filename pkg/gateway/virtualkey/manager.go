@@ -138,7 +138,7 @@ func (m *VirtualKeyManager) GetByKey(ctx context.Context, key string) (VirtualKe
 		return VirtualKey{}, ErrVirtualKeyNotConfigured
 	}
 	m.base.Cache(virtualKey)
-	m.cacheDynamicKey(virtualKey.ID, virtualKey.Key)
+	m.cacheDynamicKeys(virtualKey)
 	m.limiters.remember(virtualKey)
 	return cloneVirtualKey(virtualKey), nil
 }
@@ -161,7 +161,7 @@ func (m *VirtualKeyManager) GetByID(ctx context.Context, id string) (VirtualKey,
 		}
 		return VirtualKey{}, fmt.Errorf("load virtual key %q: %w", id, err)
 	}
-	m.cacheDynamicKey(virtualKey.ID, virtualKey.Key)
+	m.cacheDynamicKeys(virtualKey)
 	m.limiters.remember(virtualKey)
 	return cloneVirtualKey(virtualKey), nil
 }
@@ -174,15 +174,9 @@ func (m *VirtualKeyManager) List(ctx context.Context, opts VirtualKeyListOptions
 		return nil, err
 	}
 
-	cached := make(map[string]VirtualKey, len(keys))
-	for _, key := range keys {
-		cached[key.ID] = key
-	}
-	m.cacheDynamicKeys(cached)
-	for _, key := range keys {
-		m.limiters.remember(key)
-	}
+	m.cacheDynamicKeys(keys...)
 	for i := range keys {
+		m.limiters.remember(keys[i])
 		keys[i] = cloneVirtualKey(keys[i])
 	}
 	return keys, nil
@@ -204,7 +198,7 @@ func (m *VirtualKeyManager) create(ctx context.Context, key VirtualKey) error {
 	if err != nil {
 		return err
 	}
-	m.cacheDynamicKey(key.ID, key.Key)
+	m.cacheDynamicKeys(key)
 	m.limiters.remove(ctx, key.ID, key.RateLimits, false)
 	return nil
 }
@@ -291,24 +285,8 @@ func (m *VirtualKeyManager) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// cacheDynamicKey indexes a virtual key's bearer value -> id. It takes only the
-// immutable scalar identity fields, never the full VirtualKey, so it cannot
-// alias the cached object's mutable slices or policy pointers even if the
-// caller passes an un-cloned cached value.
-func (m *VirtualKeyManager) cacheDynamicKey(id, bearerKey string) {
-	if id == "" || bearerKey == "" {
-		return
-	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.dynamicKeyIndex == nil {
-		m.dynamicKeyIndex = map[string]string{}
-	}
-	m.dynamicKeyIndex[bearerKey] = id
-}
-
-func (m *VirtualKeyManager) cacheDynamicKeys(keys map[string]VirtualKey) {
+// The bearer index retains only immutable scalar identities.
+func (m *VirtualKeyManager) cacheDynamicKeys(keys ...VirtualKey) {
 	if len(keys) == 0 {
 		return
 	}
