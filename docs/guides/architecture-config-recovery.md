@@ -33,7 +33,10 @@ to the children that use them. Disable root middleware for sequential,
 parallel, loop and planexecute. Remove inherited retry from planexecute
 or supply a model without retry on that node. Include `llm_route_id` in each
 nonempty child or role model override, or omit the model to inherit it.
-Replace blank Connector tool names with the intended explicit names.
+Correct unknown or duplicate fields in `runtime.builtin` in the replacement
+record. Use `permissions.mode: interactive` for manual approval. Omitting
+the mode enables automatic approval. Replace blank Connector tool names
+with the intended explicit names.
 Omitting the tool list or supplying an empty list selects the entire catalog.
 Keep the topology within four levels including the root and children with
 no explicit topology. Run validation again before applying the repair batch.

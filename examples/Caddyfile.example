@@ -36,9 +36,11 @@
 # For builtin Agents, use a distinct VirtualKey per caller. Recreating a key
 # with the same ID does not transfer sessions or approvals. Resume on the same
 # AgentRoute with the latest request_id and decisions[].action_id. Configure
-# tools on workflow children in the Bundle. Tool names must be nonblank.
+# runtime.builtin.permissions.mode as interactive for manual approval.
 # Admin and Agent route permission decisions require known, unique fields.
+# Inside runtime.builtin, unknown fields and duplicates (even case variants) are rejected.
 # SSE terminal errors retain session_id and any resume request_id.
+# Configure tools on workflow children in the Bundle. Tool names must be nonblank.
 # An empty list selects the whole catalog. Plain loop defaults to 10 rounds.
 # Count the root and implicit leaves in the four-level limit. Include
 # llm_route_id in each model override or omit the model to inherit it.

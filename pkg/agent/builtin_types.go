@@ -39,6 +39,18 @@ type BuiltinRuntime struct {
 	Limits       *BuiltinLimits         `json:"limits,omitempty"`
 }
 
+// UnmarshalJSON rejects misspelled policies before normalization can apply
+// permissive defaults such as auto-approval of tool calls.
+func (b *BuiltinRuntime) UnmarshalJSON(data []byte) error {
+	type plain BuiltinRuntime
+	var cfg plain
+	if err := strictjson.DecodeStruct(data, &cfg, 4<<20, 64); err != nil {
+		return err
+	}
+	*b = BuiltinRuntime(cfg)
+	return nil
+}
+
 // Builtin tool-permission modes (§5.7.7). There is no "deny" mode: builtin
 // tools are operator-declared allowlists already; a fully denied toolset is a
 // definition without tools.
@@ -829,7 +841,7 @@ func (b *BuiltinRuntime) ToolSelections() []BuiltinToolSelection {
 func (s *BuiltinToolSelection) UnmarshalJSON(data []byte) error {
 	type plain BuiltinToolSelection
 	var p plain
-	if err := strictjson.Decode(data, &p, 4<<20, 64); err != nil {
+	if err := strictjson.DecodeStruct(data, &p, 4<<20, 64); err != nil {
 		return err
 	}
 	*s = BuiltinToolSelection(p)

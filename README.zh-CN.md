@@ -198,7 +198,9 @@ Builtin 会话绑定 Agent 运行时、入口路由和 VirtualKey。删除后使
 密钥无法接续原有会话或审批。不同调用方应使用各自的
 VirtualKey。无密钥路由上的调用方共享同一身份。选择连接器工具时，省略内部
 `tools` 字段或使用空列表会开放整个工具目录，列表中的工具名不能为空白。
-交互式工具审批时，从最新的
+`runtime.builtin` 不接受未知字段或重复字段，字段名仅大小写不同也算重复。
+工具审批默认使用 `auto_approve`。
+如需交互式审批，将 `permissions.mode` 设为 `interactive`，从最新的
 `permission` 事件读取 `request_id` 和 `data.calls[].action_id`，再向原来的
 `POST /<agent-route>/turn` 提交 `permission.request_id` 和
 `permission.decisions[].action_id`。模型生成的调用 ID 可能重复。Admin 和 Agent 路由拒绝含未知或

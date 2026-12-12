@@ -1,9 +1,33 @@
 package agent
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func TestBuiltinRuntimeRejectsMisspelledOrDuplicatePolicies(t *testing.T) {
+	for _, policy := range []string{
+		`"permission":{"mode":"interactive"}`,
+		`"permissions":{"mod":"interactive"}`,
+		`"permissions":{"mode":"interactive","mode":"auto_approve"}`,
+		`"permissions":{"mode":"interactive","Mode":"auto_approve"}`,
+		`"permissions":{"mode":"interactive"},"PERMISSIONS":null`,
+		`"tools":[{"connector_id":"orders","tools":["list"],"Tools":[]}]`,
+		`"limits":{"max_concurrent_turn":1}`,
+		`"topology":{"kind":"sequential","sub_agents":[{"name":"child","tool":[]}]}`,
+	} {
+		var a Agent
+		raw := `{"runtime":{"type":"builtin","builtin":{"model":{"llm_route_id":"r"},` + policy + `}}}`
+		if err := json.Unmarshal([]byte(raw), &a); err == nil {
+			t.Errorf("accepted %s", policy)
+		}
+	}
+	var b BuiltinRuntime
+	if err := json.Unmarshal([]byte(`{"permissions":{"mode":"interactive"}}`), &b); err != nil || !b.Permissions.Interactive() {
+		t.Fatalf("interactive policy: %+v, %v", b.Permissions, err)
+	}
+}
 
 func validBuiltinAgent() Agent {
 	return Agent{

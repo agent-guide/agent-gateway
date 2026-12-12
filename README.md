@@ -231,6 +231,10 @@ Recreating a key under the same ID does not transfer sessions or approvals.
 Use separate keys to isolate callers. A keyless route shares one caller scope.
 Within a builtin Connector selection, an omitted or empty `tools` list
 exposes the entire catalog. Blank names are invalid.
+Unknown or duplicate fields in `runtime.builtin` are rejected. Names that
+differ only in case count as duplicates. Set
+`permissions.mode` to `interactive` to require approval. The default is
+`auto_approve`.
 For interactive tools, read `request_id` and `data.calls[].action_id` from
 the latest permission event. Resume on the same `POST /<agent-route>/turn`
 using `permission.request_id` and `permission.decisions[].action_id`.

@@ -266,6 +266,9 @@ Cross-cutting invariants:
   existing route is explicitly granted. Keep Admin, Bundle and offline repair
   consistent. Never prune historical references automatically on startup.
 
+- Reject unknown and duplicate fields inside `runtime.builtin` on writes and
+  stored loading, including duplicate names that differ only in case.
+  A typo in the permissions policy can enable auto-approval.
 - Builtin tool selections reject blank names. Never normalize an invalid
   selection into an empty list, which selects the entire catalog.
 - builtin tool dependencies, including custom factories, use Connector Resolver/Lease; observation must preserve full outcomes and execution identity. Internal MCP catalogs require bounded complete pagination; ingress keeps single-page semantics.

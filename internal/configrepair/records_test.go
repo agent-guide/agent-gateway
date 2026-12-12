@@ -221,6 +221,8 @@ func TestRepairBuiltinUnsupportedWorkflowMiddleware(t *testing.T) {
 
 func TestInspectBuiltinDecodeFailures(t *testing.T) {
 	for _, raw := range []string{
+		`{"id":"a","name":"a","runtime":{"type":"builtin","builtin":{"permissions":{"mod":"interactive"}}}}`,
+		`{"id":"a","name":"a","routes":{"llm_route_ids":["r"]},"runtime":{"type":"builtin","builtin":{"model":{"llm_route_id":"r"},"permissions":{"mode":"interactive","MODE":"auto_approve"}}}}`,
 		`{"id":"a","name":"a","runtime":{"builtin":{"tools":[{"unknown_private_field":"token"}]},"type":"builtin"}}`,
 		`{"id":"a","name":"a","runtime":{"type":"builtin","builtin":{"limits":{"turn_timeout_seconds":"token"}}}}`,
 		`{"id":"a","name":"a","runtime":{"type":" builtin ","builtin":{}}}`,
@@ -233,6 +235,15 @@ func TestInspectBuiltinDecodeFailures(t *testing.T) {
 		if _, err := Apply(records, []Operation{{Family: "agents", ID: "a", Action: "replace", Data: json.RawMessage(raw)}}); err == nil {
 			t.Error("accepted invalid builtin replacement")
 		}
+	}
+}
+
+func TestRepairBuiltinPermissionMode(t *testing.T) {
+	bad := `{"id":"a","name":"a","routes":{"llm_route_ids":["r"]},"runtime":{"type":"builtin","builtin":{"model":{"llm_route_id":"r"},"permissions":{"mod":"interactive"}}}}`
+	records := []Record{{Family: "agents", ID: "a", Data: json.RawMessage(bad)}}
+	fixed := strings.Replace(bad, `"mod"`, `"mode"`, 1)
+	if _, err := Apply(records, []Operation{{Family: "agents", ID: "a", Action: "replace", Data: json.RawMessage(fixed)}}); err != nil {
+		t.Fatal(err)
 	}
 }
 
