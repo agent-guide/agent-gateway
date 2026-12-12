@@ -7,7 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"github.com/agent-guide/agent-gateway/internal/configyaml"
+	"github.com/agent-guide/agent-gateway/internal/strictjson"
 )
 
 // StaticDocument retains unrelated static settings as raw JSON-compatible YAML.
@@ -20,9 +21,18 @@ type StaticDocument struct {
 
 func DecodeStatic(data []byte, caddy bool) (*StaticDocument, error) {
 	d := &StaticDocument{caddy: caddy}
-	if err := yaml.Unmarshal(data, &d.root); err != nil {
+	var raw any
+	var err error
+	if caddy {
+		// YAML can interpret valid JSON numbers outside float64 as strings.
+		raw, err = strictjson.Parse(data, len(data), 256)
+	} else {
+		raw, err = configyaml.Decode(data)
+	}
+	if err != nil {
 		return nil, err
 	}
+	d.root, _ = raw.(map[string]any)
 	if d.root == nil {
 		return nil, fmt.Errorf("static config must be an object")
 	}
@@ -213,16 +223,7 @@ func (d *StaticDocument) Encode(records []Record) ([]byte, error) {
 	if d.caddy {
 		return json.MarshalIndent(d.root, "", "  ")
 	}
-	// RawMessage needs JSON conversion before YAML encoding.
-	data, err := json.Marshal(d.root)
-	if err != nil {
-		return nil, err
-	}
-	var raw any
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, err
-	}
-	return yaml.Marshal(raw)
+	return configyaml.Encode(d.root, nil)
 }
 
 // WriteStatic saves an exclusive private backup, then atomically replaces the
