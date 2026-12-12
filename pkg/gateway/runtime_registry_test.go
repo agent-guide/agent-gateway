@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/agent-guide/agent-gateway/pkg/agent"
@@ -80,6 +81,15 @@ func (*shutdownBackend) ResolveContinuation(context.Context, string, agentexecut
 func (b *shutdownBackend) ExpireContinuation(context.Context, string) error {
 	b.order = append(b.order, "expire")
 	return nil
+}
+
+func TestAgentGatewayCloseLeavesNoExpiryWorker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := NewAgentGateway()
+		g.Close()
+		// The fresh broker installed for reuse has no owner after Close.
+		// The test bubble must be able to exit with no live goroutines.
+	})
 }
 
 func TestAgentGatewayResetDrainsBeforeBackendDiscard(t *testing.T) {

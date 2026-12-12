@@ -126,13 +126,10 @@ type PermissionCorrelation struct {
 }
 
 func NewPermissionBroker() *PermissionBroker {
-	b := &PermissionBroker{
+	return &PermissionBroker{
 		pending: map[string]*permissionEntry{}, claimed: map[string]claimedPermission{}, expired: map[string]expiredPermission{},
-		resolvers: map[string]ContinuationResolver{}, now: time.Now, wake: make(chan struct{}, 1), done: make(chan struct{}),
+		resolvers: map[string]ContinuationResolver{}, now: time.Now, done: make(chan struct{}),
 	}
-	b.wg.Add(1)
-	go b.expiryLoop()
-	return b
 }
 
 // NewContinuationToken returns an unguessable process-local backend lookup key.
@@ -184,6 +181,12 @@ func (b *PermissionBroker) Register(info PendingPermission, token string, resolv
 	b.pending[requestID] = &permissionEntry{info: info, token: strings.TrimSpace(token)}
 	delete(b.claimed, requestID)
 	delete(b.expired, requestID)
+	// Gateway reset installs an idle broker for possible reuse. Start the
+	// worker only on first registration, serialized with Close.
+	if b.wake == nil {
+		b.wake = make(chan struct{}, 1)
+		b.wg.Go(b.expiryLoop)
+	}
 	b.mu.Unlock()
 	b.signalExpiryLoop()
 	return requestID, nil
@@ -498,7 +501,6 @@ func (b *PermissionBroker) signalExpiryLoop() {
 }
 
 func (b *PermissionBroker) expiryLoop() {
-	defer b.wg.Done()
 	timer := time.NewTimer(time.Hour)
 	if !timer.Stop() {
 		<-timer.C
