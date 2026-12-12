@@ -174,6 +174,8 @@ type segmentSink struct {
 	emitted             bool
 	terminal            bool
 	allocated           bool
+	sessionID           string
+	resumeRequestID     string
 	permissionRequestID string
 	persistContinuation func(string, EventCursor) error
 }
@@ -203,6 +205,20 @@ func (s *segmentSink) emit(ev TurnEvent) error {
 	ev.SegmentIndex = s.segment
 	ev.Sequence = s.run.nextSequence
 	s.run.nextSequence++
+	// Use only the backend's published session binding. A synthesized
+	// terminal has no native envelope, and a new interrupt may already
+	// have its own request ID distinct from the resume request.
+	if ev.Event == EventSession {
+		s.sessionID, s.resumeRequestID = ev.SessionID, ev.RequestID
+	}
+	if isTerminalEvent(ev.Event) {
+		if ev.SessionID == "" {
+			ev.SessionID = s.sessionID
+		}
+		if ev.RequestID == "" {
+			ev.RequestID = s.resumeRequestID
+		}
+	}
 	if ev.Event == EventPermission && ev.RequestID != "" {
 		s.permissionRequestID = ev.RequestID
 	}

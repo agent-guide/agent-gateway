@@ -237,3 +237,28 @@ func TestRunSequencerFirstSinkFailureIsStartedMidStream(t *testing.T) {
 		t.Fatalf("sink failure cursor = %+v", cursor)
 	}
 }
+
+func TestRunSequencerTerminalKeepsPublishedSession(t *testing.T) {
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, ErrTurnFailed} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			run, err := NewRunSequencer("a", "fake")
+			if err != nil {
+				t.Fatal(err)
+			}
+			backend := &sequencingBackend{serve: func(_ context.Context, _ agent.Agent, _ TurnRequest, emit EventSink) error {
+				if err := emit(TurnEvent{Event: EventSession, SessionID: "bound", RequestID: "round"}); err != nil {
+					return err
+				}
+				return cause
+			}}
+			var events []TurnEvent
+			_, err = run.ServeSegment(t.Context(), backend, agent.Agent{}, TurnRequest{}, func(ev TurnEvent) error {
+				events = append(events, ev)
+				return nil
+			})
+			if !errors.Is(err, cause) || len(events) != 2 || events[1].SessionID != "bound" || events[1].RequestID != "round" {
+				t.Fatalf("terminal lost segment identity: err=%v events=%+v", err, events)
+			}
+		})
+	}
+}

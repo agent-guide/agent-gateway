@@ -761,6 +761,10 @@ An ACP Agent owns its execution config under `Agent.runtime.acp`, and
 diagnostics, and attribution. Native `/admin/acp/runtime` diagnostics remain
 Agent-keyed.
 
+The sequencer fills missing terminal
+session and request IDs from that segment’s session event, preserving any
+new approval ID supplied by the runtime.
+
 ## Linked module configuration
 
 Distribution entries freeze `Assembly.Modules` and separately linked

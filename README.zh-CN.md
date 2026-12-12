@@ -184,6 +184,8 @@ LogicalModel（共享候选选择与 fallback）。同一路由不能混用两�
 [模型路由指南](docs/guides/logical-model-routing.md)与
 [完整示例](examples/gateway.bundle.llm.logical-model.yaml)。
 
+终止错误事件保留会话事件中的 `session_id` 和恢复审批时的 `request_id`。
+
 Responses 函数工具的 namespace 会保留完整身份，不同分组可以包含同名函数。
 Responses 转 Chat 时自动使用可逆别名展开工具；原生 Responses 默认保留 namespace。
 对于要求扁平工具的原生端点，可在 `openai`、`grok`、`codex` Provider 上设置

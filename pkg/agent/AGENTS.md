@@ -32,6 +32,8 @@ merge them or extend the Agent policy to other runtimes in this refactoring.
   `AgentGateway` registers the shipping ACP and builtin adapters during
   bootstrap. Public ACP/builtin turns enter through Agent Turn Protocol
   (`protocol: at`) routes and share the run sequencer and identity bridge.
+  Preserve session and resume IDs from the backend session event on
+  synthesized terminals. Keep explicit new approval IDs intact.
   The gateway-owned run registry and permission broker provide exact-run
   cancellation, bounded terminal tombstones, and one-shot opaque continuation
   claims. Claimed permission ids retain short-lived owner/runtime routing

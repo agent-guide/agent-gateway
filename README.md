@@ -215,6 +215,9 @@ VirtualKey authorization remain independent. Admin deletion rejects LLM and MCP 
 still referenced by an Agent. The check and deletion are serialized with Agent
 writes, which validate resource route existence and kind.
 
+Terminal errors retain the `session_id` and any resume `request_id`
+from the session event.
+
 Responses function namespaces retain distinct tool identities, including same-name
 functions in different groups. Responses-via-Chat flattens them with reversible
 aliases. Native Responses preserves namespaces by default; native endpoint
