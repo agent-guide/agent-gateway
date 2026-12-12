@@ -49,7 +49,8 @@ status belong in `docs/architecture/acp-architecture.md`.
 - Keep permission replies off the transport read loop. Missing streaming
   clients, timeouts, and transient session-list/transcript connections must
   fail closed. Permission requests must match the active turn's session ID
-  and expire when that turn ends.
+  and expire when that turn ends. Fence late permission callbacks before
+  releasing the turn sink to its caller.
 - Bound stdio writes by the operation context and the transport's write
   timeout. Retire the connection if an active write is interrupted because
   the pipe can contain a partial JSON-RPC frame.

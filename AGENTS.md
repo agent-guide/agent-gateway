@@ -319,6 +319,7 @@ Important current directives:
   and can append Agent-specific `runtime.acp.args` before the cwd flag.
   The built-in names `codex` (`codex-acp`) and `opencode` are reserved.
   Never bind a fresh ACP session to a previous session ID in the pool or usage.
+  End pending ACP permissions with the owning turn, including on failure.
   Require the bound ACP session ID on streamed updates, cached metadata
   and transcript replay.
   Online `acpLaunchers` in GatewayBundle creates or updates each custom launcher

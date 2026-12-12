@@ -205,3 +205,23 @@ func TestPermissionIsScopedToLiveSessionTurn(t *testing.T) {
 		t.Fatalf("ended turn auto-approved a permission: %+v", resp)
 	}
 }
+
+func TestPromptFencesLatePermissionDelivery(t *testing.T) {
+	inst := interactiveInstance(newPermissionBroker())
+	inst.agent = stubAgent{}
+	inst.t = &scriptedTransport{promptResult: json.RawMessage(`{"stopReason":"end_turn"}`)}
+	var captured EventSink
+	_, err := inst.prompt(t.Context(), TurnRequest{Input: "hi"}, func(ev TurnEvent) error {
+		if ev.Event == "permission" {
+			t.Fatal("permission delivered after prompt returned")
+		}
+		_, captured = inst.permissionTurn()
+		return nil
+	})
+	if err != nil || captured == nil {
+		t.Fatalf("prompt: %v, captured=%v", err, captured != nil)
+	}
+	if err := captured(TurnEvent{Event: "permission"}); err != context.Canceled {
+		t.Fatalf("late permission error: %v", err)
+	}
+}

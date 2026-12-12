@@ -60,6 +60,7 @@
 	agent_gateway {
 		# Apply acpLaunchers from a GatewayBundle to register custom ACP v1 stdio adapters.
 		# GET /admin/acp/launchers lists built-in and custom launchers.
+		# Resolve interactive ACP permissions before the turn stream ends.
 		# For a new conversation on an existing thread, set options.runtime.fresh_session to true.
 		# Adapters must include the matching sessionId on every session/update.
 		# A launcher names the adapter's cwd_flag. Each Agent sets runtime.acp.cwd.

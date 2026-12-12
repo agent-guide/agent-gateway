@@ -42,6 +42,8 @@ Session ownership and permission registration use the published ACP config
 generation. Unchanged settings retain the generation. Restoring retired
 settings creates a fresh generation. Registration and retirement share the
 config lock to fence old requests.
+Drain pending active-stream ACP decisions for the exact run when its turn
+ends, including on native failure or disconnect.
 ACP session capability values come from Host
 handshake evidence for the current fingerprint. Before evidence is available,
 expose discovery pending and let the actual operation negotiate support.

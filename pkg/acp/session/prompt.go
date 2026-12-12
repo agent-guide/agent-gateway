@@ -55,12 +55,13 @@ func (i *instance) prompt(ctx context.Context, req TurnRequest, emit EventSink) 
 			return err
 		}
 	}
-	emit = lockedEventSink(emit)
+	emit, closeSink := lockedEventSink(emit)
 	permissionCtx, endPermissions := context.WithCancel(ctx)
 	i.setPermissionTurn(permissionCtx, emit)
 	defer func() {
 		endPermissions()
 		i.setPermissionTurn(nil, nil)
+		closeSink()
 	}()
 	if emit != nil && i.sessionID != "" {
 		if err := emit(TurnEvent{Event: "session", SessionID: i.sessionID}); err != nil {

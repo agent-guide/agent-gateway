@@ -371,12 +371,6 @@ func (b *ACPBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req agente
 		return agentexecution.NewError(agentexecution.ErrorSessionNotFound, "session is not available to this client")
 	}
 	opts.ThreadID = acpClientThread(scope, opts.ThreadID)
-	var permissionIDs []string
-	defer func() {
-		for _, id := range permissionIDs {
-			b.clientScopes.forgetPermission(a.ID, id)
-		}
-	}()
 	ctx = bridgeRuntimeIdentities(ctx)
 	runtimeCfg := entry.config
 	nativeReq := acpsession.TurnRequest{
@@ -428,6 +422,17 @@ func (b *ACPBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req agente
 			}
 		}()
 	}
+	// ACP decisions belong to this stream. The adapter can finish a prompt
+	// or exit without waiting for its outstanding permission requests.
+	var permissionIDs []string
+	defer func() {
+		if len(permissionIDs) != 0 {
+			b.permissions.DrainRun(agentexecution.WithPermissionSource(context.Background(), "acp_turn_end"), a.ID, req.RunID)
+		}
+		for _, id := range permissionIDs {
+			b.clientScopes.forgetPermission(a.ID, id)
+		}
+	}()
 	err = b.runtime.ServeConfiguredTurn(ctx, a.ID, runtimeCfg, nativeReq, func(ev acpsession.TurnEvent) error {
 		registeredPermission := false
 		if err := b.rememberACPSession(acpSessionKey{a.ID, ev.SessionID, entry.generation}, scope); err != nil {

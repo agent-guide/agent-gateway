@@ -171,3 +171,25 @@ func TestACPSessionOwnershipEvictionDoesNotGrantForeignAccess(t *testing.T) {
 		t.Fatal("unbounded ownership")
 	}
 }
+
+func TestACPTurnEndDrainsUnansweredPermissions(t *testing.T) {
+	native := &scopedACPRuntime{}
+	broker := agentexecution.NewPermissionBroker()
+	defer broker.Close(t.Context())
+	backend := NewACPBackend(native, RuntimeControls{Permissions: broker})
+	a := agentpkg.Agent{ID: "agent", Runtime: agentpkg.Runtime{Type: "acp", ACP: &agentpkg.ACPRuntime{Launcher: "opencode", CWD: "/workspace", PermissionMode: "interactive"}}}
+	backend.RefreshRuntimeConfigs(t.Context(), []agentpkg.Agent{a})
+	req := agentexecution.TurnRequest{RunID: "run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Input: "test", Options: agentexecution.TurnOptions{Runtime: json.RawMessage(`{"thread_id":"test"}`)}}
+	err := backend.ServeTurn(t.Context(), a, req, func(ev agentexecution.TurnEvent) error {
+		if ev.Event == agentexecution.EventPermission && len(broker.List(a.ID)) != 1 {
+			t.Fatal("missing active permission")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := broker.List(a.ID); len(got) != 0 || len(backend.continuations) != 0 || native.decisions != 1 {
+		t.Fatalf("after turn: pending=%v continuations=%d decisions=%d", got, len(backend.continuations), native.decisions)
+	}
+}

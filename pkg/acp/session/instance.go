@@ -141,15 +141,23 @@ func (i *instance) alive() bool {
 
 // lockedEventSink serializes writes to a turn's event sink: during an
 // interactive permission wait the permission handler emits from the transport
-// goroutine concurrently with the prompt loop.
-func lockedEventSink(emit EventSink) EventSink {
+// goroutine concurrently with the prompt loop. Closing waits for in-flight
+// delivery and fences callbacks that already captured the old sink.
+func lockedEventSink(emit EventSink) (EventSink, func()) {
 	if emit == nil {
-		return nil
+		return nil, func() {}
 	}
 	var mu sync.Mutex
 	return func(ev TurnEvent) error {
-		mu.Lock()
-		defer mu.Unlock()
-		return emit(ev)
-	}
+			mu.Lock()
+			defer mu.Unlock()
+			if emit == nil {
+				return context.Canceled
+			}
+			return emit(ev)
+		}, func() {
+			mu.Lock()
+			emit = nil
+			mu.Unlock()
+		}
 }
