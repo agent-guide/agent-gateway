@@ -108,6 +108,7 @@ type anthropicStreamEncoder struct {
 	uncachedTokens   int
 	cacheWriteTokens int
 	inputTokens      int
+	startInputTokens int
 	outputTokens     int
 	cachedTokens     int
 	reasoningTokens  int
@@ -212,10 +213,15 @@ func (e *anthropicStreamEncoder) Finish() error {
 	if err := e.closeActiveBlock(); err != nil {
 		return e.fail(err, "sink_error")
 	}
+	// Some providers report prompt usage only after the first content chunk.
+	finalUsage := map[string]int{"output_tokens": e.outputTokens}
+	if e.inputTokens > 0 && e.inputTokens != e.startInputTokens {
+		finalUsage["input_tokens"] = e.inputTokens
+	}
 	if err := e.emit("message_delta", map[string]any{
 		"type":  "message_delta",
 		"delta": map[string]any{"stop_reason": e.stopReason, "stop_sequence": nil},
-		"usage": map[string]int{"output_tokens": e.outputTokens},
+		"usage": finalUsage,
 	}); err != nil {
 		return e.fail(err, "sink_error")
 	}
@@ -292,6 +298,7 @@ func (e *anthropicStreamEncoder) ensureMessageStarted() error {
 		return err
 	}
 	e.started = true
+	e.startInputTokens = e.inputTokens
 	return nil
 }
 
@@ -896,15 +903,23 @@ func (e *anthropicStreamEncoder) observeChunkMeta(chunk *schema.Message) {
 		}
 	}
 	if observed := provider.UsageFromMessage(chunk); observed.InputTokens != 0 || observed.OutputTokens != 0 || observed.CachedTokens != 0 || observed.ReasoningTokens != 0 {
-		e.inputTokens = observed.InputTokens
-		e.uncachedTokens = observed.InputTokens - observed.CachedTokens
-		if e.uncachedTokens < 0 {
-			e.uncachedTokens = 0
+		// Generic usage is cumulative, but a chunk may contain just one side.
+		if observed.InputTokens > 0 {
+			e.inputTokens = observed.InputTokens
 		}
-		e.cacheWriteTokens = 0
-		e.outputTokens = observed.OutputTokens
-		e.cachedTokens = observed.CachedTokens
-		e.reasoningTokens = observed.ReasoningTokens
+		if observed.CachedTokens > 0 {
+			e.cachedTokens = observed.CachedTokens
+		}
+		if observed.InputTokens > 0 || observed.CachedTokens > 0 {
+			e.uncachedTokens = max(0, e.inputTokens-e.cachedTokens)
+			e.cacheWriteTokens = 0
+		}
+		if observed.OutputTokens > 0 {
+			e.outputTokens = observed.OutputTokens
+		}
+		if observed.ReasoningTokens > 0 {
+			e.reasoningTokens = observed.ReasoningTokens
+		}
 		e.usageObserved = true
 		e.usageFinalized = true
 	}

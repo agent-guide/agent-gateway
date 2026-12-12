@@ -408,3 +408,48 @@ func readNativeStreamFixture(t *testing.T) []anthropicbase.AnthropicStreamEvent 
 	}
 	return inputs
 }
+
+func TestStreamEncoderLatePromptUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		first, late int
+		wantDelta   bool
+	}{
+		{"late", 0, 10, true},
+		{"early", 10, 0, false},
+		{"unchanged", 10, 10, false},
+		{"revised", 4, 10, true},
+		{"unavailable", 0, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &memoryStreamSink{}
+			encoder, _ := newTestStreamEncoder(t, sink)
+			for _, chunk := range []*schema.Message{
+				{Content: "hello", ResponseMeta: &schema.ResponseMeta{Usage: &schema.TokenUsage{PromptTokens: tc.first}}},
+				{ResponseMeta: &schema.ResponseMeta{Usage: &schema.TokenUsage{PromptTokens: tc.late, CompletionTokens: 3}}},
+				{ResponseMeta: &schema.ResponseMeta{Usage: &schema.TokenUsage{CompletionTokens: 5}}},
+			} {
+				if err := encoder.Accept(providerStreamEvent{Generic: chunk}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := encoder.Finish(); err != nil {
+				t.Fatal(err)
+			}
+			var start struct {
+				Message struct{ Usage map[string]int }
+			}
+			var delta struct{ Usage map[string]int }
+			if err := json.Unmarshal(sink.events[0].Data, &start); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(sink.events[len(sink.events)-2].Data, &delta); err != nil {
+				t.Fatal(err)
+			}
+			input, present := delta.Usage["input_tokens"]
+			if start.Message.Usage["input_tokens"] != tc.first || present != tc.wantDelta || (present && input != tc.late) || delta.Usage["output_tokens"] != 5 {
+				t.Fatalf("start=%v delta=%v", start.Message.Usage, delta.Usage)
+			}
+		})
+	}
+}
