@@ -148,6 +148,13 @@ func TestBuiltinApprovalAndPublicErrors(t *testing.T) {
 	generation[0]++
 	call(fmt.Sprintf(`{"permission":{"request_id":%q,"outcome":"cancel"}}`, p.RequestID), 404)
 	generation[0]--
+	for _, body := range []string{
+		`{"permission":{"request_id":%[1]q,"decisions":[{"action_id":%[2]q,"outcome":"deny","outcome":"allow"}]}}`,
+		`{"permission":{"request_id":%[1]q,"decisions":[{"action_id":%[2]q,"outcome":"deny","Outcome":"allow"}]}}`,
+		`{"permission":{"request_id":%[1]q,"outcome":"cancel"},"Permission":{"request_id":%[1]q}}`,
+	} {
+		call(fmt.Sprintf(body, p.RequestID, p.Actions[0].ActionID), 400)
+	}
 	call(fmt.Sprintf(`{"session_id":"s","permission":{"request_id":%q,"decisions":[{"call_id":%q,"outcome":"allow"}]}}`, p.RequestID, p.Actions[0].ActionID), 400)
 	call(fmt.Sprintf(`{"session_id":"s","permission":{"request_id":%q,"decisions":[{"action_id":%q,"outcome":"allow"}]}}`, p.RequestID, p.Actions[0].ActionID), 200)
 	var interrupted, resumed bool
