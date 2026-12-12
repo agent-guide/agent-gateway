@@ -1,7 +1,9 @@
 package ctlcmd
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"sort"
@@ -599,9 +601,7 @@ func applyAgents(ctx context.Context, client *adminclient.Client, bundle *bundle
 			}
 			continue
 		}
-		currentNorm := normalizeComparableAgent(item.Agent)
-		desiredNorm := normalizeComparableAgent(desired)
-		if reflect.DeepEqual(currentNorm, desiredNorm) {
+		if agentConfigsEqual(item.Agent, desired) {
 			record("agent", id, "skip", nil)
 			continue
 		}
@@ -683,6 +683,18 @@ func (r *agentApplyReferences) validate(a agentpkg.Agent) error {
 		return fmt.Errorf("agent %q has dangling reference(s): %s", a.ID, strings.Join(missing, ", "))
 	}
 	return nil
+}
+
+// Compare the normalized Admin payloads. Empty optional lists (including
+// nested tool selections) disappear on the wire. Rewriting an equivalent
+// Agent would retire pending approvals just by changing its timestamp.
+func agentConfigsEqual(current, desired agentpkg.Agent) bool {
+	a, err := json.Marshal(normalizeComparableAgent(current))
+	if err != nil {
+		return false
+	}
+	b, err := json.Marshal(normalizeComparableAgent(desired))
+	return err == nil && bytes.Equal(a, b)
 }
 
 func normalizeComparableAgent(a agentpkg.Agent) agentpkg.Agent {

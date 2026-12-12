@@ -64,6 +64,9 @@ LLM ingress profiles, SSE cancellation and persisted usage. Keep its provider
 stub on loopback and its event checks content-free. External distributions own
 fixture configuration, probe routes, sinks and backends.
 
+Skip Agent writes when normalized JSON matches. An empty optional tools
+list must survive Bundle reapplication without retiring pending approvals.
+
 Model Bundle apply order is Providers, optional ProviderModel policies, LogicalModels, LLM Routes.
 Export includes `providerModels` and `logicalModels`. CLI inventory commands live
 under `model provider` and `model logical`; create/update uses Bundle apply.

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -166,5 +167,62 @@ func TestApplyVirtualKeysMatchesExactInventoryID(t *testing.T) {
 		if err != nil || got != tc.action {
 			t.Errorf("stored %q desired %q: action=%q, want %q, err=%v", tc.stored, tc.desired, got, tc.action, err)
 		}
+	}
+}
+
+func TestApplyAgentsSkipsEquivalentToolSelections(t *testing.T) {
+	var writes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/agents":
+			_, _ = w.Write([]byte(`{"items":[{"id":"support","name":"Support","runtime":{"type":"builtin","builtin":{"model":{"llm_route_id":"chat"},"tools":[{"connector_id":"orders"}]}},"routes":{"llm_route_ids":["chat"]},"resources":{"connector_ids":["orders"]},"updated_at":"2026-01-01T12:00:00Z"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/llm/routes":
+			_, _ = w.Write([]byte(`{"items":[{"id":"chat"}]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/admin/connectors":
+			_, _ = w.Write([]byte(`{"items":[{"id":"orders","type":"http_api"}]}`))
+		case r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/admin/agents/support":
+			writes.Add(1)
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	client := adminclient.New(adminclient.Config{BaseURL: srv.URL})
+	bundle, err := bundlepkg.DecodeYAML([]byte(`
+agents:
+  - id: support
+    name: Support
+    runtime:
+      type: builtin
+      builtin:
+        model: {llm_route_id: chat}
+        tools:
+          - connector_id: orders
+            tools: []
+    routes: {llm_route_ids: [chat]}
+    resources: {connector_ids: [orders]}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"skip", "update"} {
+		var got string
+		err := applyAgents(t.Context(), client, bundle, nil, func(_, _, action string, err error) {
+			got = action
+			if err != nil {
+				t.Error(err)
+			}
+		})
+		if err != nil || got != want {
+			t.Fatalf("apply: %s, %v, want %s", got, err, want)
+		}
+		bundle.Agents[0].Runtime.Builtin.Tools[0].Tools = []string{"get_order"}
+	}
+	if got := writes.Load(); got != 1 {
+		t.Fatalf("got %d agent writes, want only the actual change", got)
 	}
 }
