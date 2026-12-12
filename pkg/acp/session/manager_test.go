@@ -826,6 +826,32 @@ func TestFullPoolCanRestartAndReloadOnOneThread(t *testing.T) {
 	}
 }
 
+func TestFreshTurnAtCapacityPreservesNonReloadableThread(t *testing.T) {
+	m := newTestManager()
+	defer m.Close()
+	cfg := testRuntimeConfig(t)
+	cfg.MaxInstances = 1
+	cfg.Normalize()
+	req := TurnRequest{ThreadID: "thread", Input: "hello", ClientScope: "client"}
+	if err := m.serveTurn(t.Context(), cfg, req, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	scope := m.ListInstances()[0].Scope
+	original := m.instances[scope].instance
+	original.capabilities.Load = false
+	req.FreshSession = true
+	if err := m.serveTurn(t.Context(), cfg, req, nil, false); !errors.Is(err, ErrCapacityExceeded) {
+		t.Fatalf("fresh turn displaced a non-reloadable session: %v", err)
+	}
+	req.FreshSession = false
+	if err := m.serveTurn(t.Context(), cfg, req, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if !original.alive() || m.instances[scope].instance != original {
+		t.Fatal("ordinary turn lost the original session")
+	}
+}
+
 func TestFullPoolPreservesIneligibleSessions(t *testing.T) {
 	for _, reason := range []string{"active", "other client", "other thread", "other workspace", "other model", "no load", "ordinary turn"} {
 		t.Run(reason, func(t *testing.T) {

@@ -560,12 +560,21 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 		// Reuse only a live instance created under the current config
 		// fingerprint, and never when the caller asked for a fresh session.
 		// Otherwise evict and tear down the stale/dead/retired instance.
-		if !req.FreshSession && item.fingerprint == fingerprint && item.instance.clientScope == req.ClientScope && item.reusable(time.Now()) {
-			item.lastUsed = time.Now().UTC()
+		if item.fingerprint == fingerprint && item.reusable(time.Now()) {
 			inst := item.instance
-			m.mu.Unlock()
-			diagnostic(ctx, "instance reused", zap.String("session_id", inst.sessionID))
-			return inst, nil
+			if !req.FreshSession && inst.clientScope == req.ClientScope {
+				item.lastUsed = time.Now().UTC()
+				m.mu.Unlock()
+				diagnostic(ctx, "instance reused", zap.String("session_id", inst.sessionID))
+				return inst, nil
+			}
+			// A fresh turn addresses the thread's original (implicit) session.
+			// Check eligibility before removing it from the capacity count.
+			if cfg.MaxInstances > 0 && !inst.reloadableBy(req.ClientScope) &&
+				m.ownerInstanceCountLocked(cfg.OwnerID)+m.starting[cfg.OwnerID] >= cfg.MaxInstances {
+				m.mu.Unlock()
+				return nil, fmt.Errorf("%w: owner %q reached max_instances %d", ErrCapacityExceeded, cfg.OwnerID, cfg.MaxInstances)
+			}
 		}
 		delete(m.instances, scope)
 		stale = append(stale, item.instance)
@@ -676,6 +685,10 @@ func (m *Manager) sessionObserver(ownerID, fingerprint string) func(SessionCapab
 	}
 }
 
+func (i *instance) reloadableBy(clientScope string) bool {
+	return i.clientScope == clientScope && i.capabilities.Load && i.sessionID != ""
+}
+
 // At capacity a fresh turn or an explicit restore can replace the oldest
 // idle process for this exact thread, workspace, model and generation.
 // Session ownership stays with the backend. Only adapters advertising load
@@ -696,7 +709,7 @@ func (m *Manager) takeIdleSessionLocked(scope, fingerprint, clientScope string) 
 			parts[2] != target[2] || parts[4] != target[4] || m.active.IsActive(candidate) {
 			continue
 		}
-		if item.instance.clientScope != clientScope || !item.instance.capabilities.Load || item.instance.sessionID == "" {
+		if !item.instance.reloadableBy(clientScope) {
 			continue
 		}
 		if victim == nil || item.lastUsed.Before(victim.lastUsed) {
