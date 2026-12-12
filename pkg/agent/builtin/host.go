@@ -212,7 +212,7 @@ func (h *Host) ExpirePermission(agentID, requestID string) bool {
 	if !ok {
 		return false
 	}
-	_ = h.checkpoints.Delete(context.Background(), p.requestID)
+	_ = h.checkpoints.Delete(context.Background(), p.checkpointID)
 	h.sessions.unpin(p)
 	h.recordPermissionExpiry(p)
 	return true

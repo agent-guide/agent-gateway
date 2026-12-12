@@ -821,7 +821,9 @@ its usage span, including custom factory calls.
 Admin rejects null bodies and unknown or
 repeated decision fields before contacting the broker. AT checks duplicate
 fields across the builtin turn envelope and in ACP permission decisions.
-
+The Host owns private ADK checkpoints and pins
+sessions by approval round. Public request and action IDs rotate at each
+interrupt.
 
 ## Linked module configuration
 

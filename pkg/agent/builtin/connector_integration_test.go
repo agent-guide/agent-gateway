@@ -47,14 +47,14 @@ func TestPermissionResumeRejectsReplacementConnectorGraph(t *testing.T) {
 	// Publish a replacement after the initial resume check has sampled the old
 	// generation, before materialization selects the graph used for resumption.
 	tools.afterRead = func() { tools.generation = "replacement" }
-	err := host.ServeTurn(t.Context(), a.ID, TurnRequest{SessionID: session, Permission: &TurnPermission{RequestID: payload.RequestID, Decisions: []TurnPermissionDecision{{CallID: payload.Calls[0].CallID, Outcome: "allow"}}}}, (&collectedEvents{}).sink)
+	err := host.ServeTurn(t.Context(), a.ID, TurnRequest{SessionID: session, Permission: &TurnPermission{RequestID: payload.RequestID, Decisions: []TurnPermissionDecision{{ActionID: payload.Calls[0].ActionID, Outcome: "allow"}}}}, (&collectedEvents{}).sink)
 	if !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("replacement graph resumed old approval: %v", err)
 	}
 	if tools.calls != 0 {
 		t.Fatal("old approval executed replacement tools")
 	}
-	if _, ok, _ := host.checkpoints.Get(t.Context(), payload.RequestID); ok {
+	if len(host.checkpoints.data) != 0 {
 		t.Fatal("rejected permission retained its checkpoint")
 	}
 	if _, ok := host.permissions.byRequest[payload.RequestID]; ok {
@@ -81,7 +81,7 @@ func TestPermissionSuspensionKeepsExecutingGraphGeneration(t *testing.T) {
 			defer host.CloseContext(context.Background())
 			session, payload := suspendOneTurn(t, host, a.ID)
 			resume := func(out *collectedEvents) error {
-				return host.ServeTurn(t.Context(), a.ID, TurnRequest{SessionID: session, Permission: &TurnPermission{RequestID: payload.RequestID, Decisions: []TurnPermissionDecision{{CallID: payload.Calls[0].CallID, Outcome: "allow"}}}}, out.sink)
+				return host.ServeTurn(t.Context(), a.ID, TurnRequest{SessionID: session, Permission: &TurnPermission{RequestID: payload.RequestID, Decisions: []TurnPermissionDecision{{ActionID: payload.Calls[0].ActionID, Outcome: "allow"}}}}, out.sink)
 			}
 			if rotateAt == 2 {
 				out := &collectedEvents{}
@@ -103,7 +103,7 @@ func TestPermissionSuspensionKeepsExecutingGraphGeneration(t *testing.T) {
 			if tools.calls != rotateAt-1 {
 				t.Fatalf("stale approval executed a tool: calls=%d", tools.calls)
 			}
-			if _, ok, _ := host.checkpoints.Get(t.Context(), payload.RequestID); ok {
+			if len(host.checkpoints.data) != 0 {
 				t.Fatal("rejected approval retained its checkpoint")
 			}
 		})
@@ -160,7 +160,7 @@ func TestHTTPConnectorApprovalAndObservation(t *testing.T) {
 				t.Fatal("approval interrupt sent HTTP request")
 			}
 			out := &collectedEvents{}
-			if err := host.ServeTurn(t.Context(), a.ID, TurnRequest{SessionID: session, Permission: &TurnPermission{RequestID: payload.RequestID, Decisions: []TurnPermissionDecision{{CallID: payload.Calls[0].CallID, Outcome: decision}}}}, out.sink); err != nil {
+			if err := host.ServeTurn(t.Context(), a.ID, TurnRequest{SessionID: session, Permission: &TurnPermission{RequestID: payload.RequestID, Decisions: []TurnPermissionDecision{{ActionID: payload.Calls[0].ActionID, Outcome: decision}}}}, out.sink); err != nil {
 				t.Fatal(err)
 			}
 			expected := int32(0)
@@ -199,6 +199,7 @@ func TestBuiltinDefinitionRetiresGraphsAndOnlyOldPermissions(t *testing.T) {
 	defer host.CloseContext(context.Background())
 	host.PrepareDefinitions(t.Context(), []agent.Agent{a})()
 	_, old := suspendOneTurn(t, host, a.ID)
+	oldID := host.permissions.byRequest[old.RequestID].checkpointID
 	a.UpdatedAt = a.UpdatedAt.Add(time.Second)
 	source.agents[a.ID] = a
 	cleanup := host.PrepareDefinitions(t.Context(), []agent.Agent{a})()
@@ -206,11 +207,12 @@ func TestBuiltinDefinitionRetiresGraphsAndOnlyOldPermissions(t *testing.T) {
 		t.Fatal("old graph remains cached")
 	}
 	_, next := suspendOneTurn(t, host, a.ID)
+	nextID := host.permissions.byRequest[next.RequestID].checkpointID
 	cleanup(t.Context())
 	if _, ok := host.permissions.byRequest[old.RequestID]; ok {
 		t.Fatal("old checkpoint survives definition cleanup")
 	}
-	if _, ok := host.checkpoints.data[old.RequestID]; ok {
+	if _, ok := host.checkpoints.data[oldID]; ok {
 		t.Fatal("old ADK checkpoint retained")
 	}
 	if _, ok := host.permissions.byRequest[next.RequestID]; !ok {
@@ -226,7 +228,7 @@ func TestBuiltinDefinitionRetiresGraphsAndOnlyOldPermissions(t *testing.T) {
 	if _, ok := host.permissions.byRequest[last.RequestID]; !ok {
 		t.Fatal("older cleanup discarded newest permission")
 	}
-	if _, ok := host.checkpoints.data[next.RequestID]; ok {
+	if _, ok := host.checkpoints.data[nextID]; ok {
 		t.Fatal("intermediate checkpoint retained")
 	}
 	stale := a

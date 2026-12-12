@@ -28,13 +28,14 @@
 # Legacy Provider-only targets require offline conversion with an explicit model list.
 # Agent.runtime selects acp/http/builtin execution in Agent Bundles; it is not
 # a Caddyfile directive.
-# For builtin Agents, use a distinct VirtualKey per caller.
-# Configure tools on workflow children in the Bundle. Plain loop defaults to 10 rounds.
 # VirtualKey POST and PUT require JSON objects with known fields.
 # Do not repeat a field, even with different capitalization. Use
 # allowed_route_ids to restrict access. Deleting a stored route also revokes
 # its VirtualKey grants. A key that loses its last grant stays disabled until
 # an existing route is explicitly assigned.
+# For builtin Agents, use a distinct VirtualKey per caller. Resume on the same
+# AgentRoute with the latest request_id and decisions[].action_id. Configure
+# tools on workflow children in the Bundle. Plain loop defaults to 10 rounds.
 # Admin and Agent route permission decisions require known, unique fields.
 # SSE terminal errors retain session_id and any resume request_id.
 # Count the root and implicit leaves in the four-level limit. Include

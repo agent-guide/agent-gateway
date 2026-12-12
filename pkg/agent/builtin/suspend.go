@@ -19,7 +19,10 @@ func (h *Host) suspendTurn(ctx context.Context, a agent.Agent, entry *hostEntry,
 	if checkpointID == "" || len(calls) == 0 {
 		return fmt.Errorf("builtin agent produced an unsupported interrupt")
 	}
-	requestID := checkpointID
+	requestID, err := newPermissionRequestID()
+	if err != nil {
+		return err
+	}
 	perms := a.Runtime.Builtin.Permissions
 	now := time.Now()
 	dims, _ := usage.DimensionsFromContext(ctx)
@@ -35,6 +38,7 @@ func (h *Host) suspendTurn(ctx context.Context, a agent.Agent, entry *hostEntry,
 		virtualKeyID:     dims.VirtualKeyID,
 		agentDepth:       dims.AgentDepth,
 		version:          entry.version,
+		checkpointID:     checkpointID,
 		owner:            handle.sess.owner,
 		connectorVersion: entry.connectorVersion,
 		createdAt:        now,
@@ -72,7 +76,7 @@ func (h *Host) suspendTurn(ctx context.Context, a agent.Agent, entry *hostEntry,
 		EventCounts:         result.eventCounts,
 	})
 	view := pendingView(pending)
-	err := emit(TurnEvent{Event: EventPermission, RequestID: requestID, Permission: &view, Data: permissionEventData(view)})
+	err = emit(TurnEvent{Event: EventPermission, RequestID: requestID, Permission: &view, Data: permissionEventData(view)})
 	if err == nil {
 		err = emit(TurnEvent{Event: EventDone, RequestID: requestID, StopReason: StopReasonPermissionRequired})
 	}
@@ -119,9 +123,13 @@ func pendingCallsFromInterrupt(info *adk.InterruptInfo) []pendingCall {
 			return nil
 		}
 		seen[ic.ID] = true
+		actionID, err := newOpaqueID("action-")
+		if err != nil {
+			return nil
+		}
 		calls = append(calls, pendingCall{
 			targetID: ic.ID,
-			PendingPermissionCall: PendingPermissionCall{
+			PendingPermissionCall: PendingPermissionCall{ActionID: actionID,
 				CallID:      pi.CallID,
 				ConnectorID: pi.ConnectorID,
 				ToolName:    pi.ToolName,

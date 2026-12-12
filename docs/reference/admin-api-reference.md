@@ -345,6 +345,8 @@ Logical run cancellation and permission decisions use the common Agent
 endpoints. The builtin runtime family is diagnostic only; it does not expose a
 second session-keyed control operation.
 
+A builtin permission round has one `request_id` and a distinct `action_id`
+for each pending call. The model's `call_id` is for correlation only.
 Submit an Admin decision as a JSON object. A null body or unknown or
 duplicate field returns HTTP 400 and leaves the request open for correction.
 

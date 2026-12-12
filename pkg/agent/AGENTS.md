@@ -122,6 +122,7 @@ merge them or extend the Agent policy to other runtimes in this refactoring.
   Nonempty overrides require llm_route_id. Keep offline replacement validation aligned.
 - `ClientScope` binds trusted route, VirtualKey, Agent and runtime.
 - The AT transport rejects duplicate permission fields before claim.
+  Use unique action and round IDs independently of model call IDs and private checkpoints.
 - `manager.go`: Agent CRUD, AgentRoute deletion guards, and the in-memory
   exclusive MCP-route attribution index. Unified ingress ownership is one-way from
   `AgentRoute.agent_id`; Agent persistence contains no ACP/builtin ingress ids.

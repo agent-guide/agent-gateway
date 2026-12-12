@@ -153,7 +153,7 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 			return fmt.Errorf("%w: permission request not found or expired", ErrInvalidRequest)
 		}
 		h.sessions.unpin(pending)
-		checkpointID = pending.requestID
+		checkpointID = pending.checkpointID
 		ext.LinkTraceID, ext.LinkSpanID = pending.linkTraceID, pending.linkSpanID
 		span.AddAnnotation("permission_request_id", requestID)
 		if req.Permission.Outcome == "cancel" {
@@ -198,7 +198,7 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 		result.transcript = []*schema.Message{user}
 		input = append(history, user)
 		if def.Permissions.Interactive() {
-			checkpointID, err = newPermissionRequestID()
+			checkpointID, err = h.checkpoints.reserve()
 			if err != nil {
 				return err
 			}

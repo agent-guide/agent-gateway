@@ -74,7 +74,7 @@ func (h *Host) PrepareDefinitions(_ context.Context, agents []agent.Agent) agent
 		h.mu.Unlock()
 		return func(context.Context) {
 			for _, p := range retired {
-				_ = h.checkpoints.Delete(context.Background(), p.requestID)
+				_ = h.checkpoints.Delete(context.Background(), p.checkpointID)
 				h.recordPermissionExpiry(p)
 			}
 		}

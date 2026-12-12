@@ -17,6 +17,7 @@ new definitions. Registration uses the Host definition guard to prevent late
 old turns from registering after retirement. HTTP common turns and native A2A proxy
 share one HTTPRuntimeManager, Card generation and credential listener.
 
+Use the Host action ID for each builtin approval decision. Model call IDs may repeat.
 Trusted client scope includes Route, VirtualKey, Agent ID and runtime definition.
 Do not derive ownership from caller-supplied session or permission identifiers.
 ACP's process-local native ownership proof remains separate from HTTP context/task

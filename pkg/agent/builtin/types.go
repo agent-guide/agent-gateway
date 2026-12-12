@@ -59,8 +59,8 @@ type TurnPermission struct {
 // TurnPermissionDecision resolves one gated tool call: outcome "allow" or
 // "deny".
 type TurnPermissionDecision struct {
-	CallID  string `json:"call_id"`
-	Outcome string `json:"outcome"`
+	ActionID string `json:"action_id"`
+	Outcome  string `json:"outcome"`
 }
 
 // ContinuationCursor is opaque common event-ordering state stored beside a

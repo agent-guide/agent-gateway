@@ -73,19 +73,21 @@ func checkPermission(ctx context.Context, connectorID, toolName, arguments strin
 	return true, nil
 }
 
-func (p TurnPermission) allowedCalls(known map[string]struct{}) (map[string]bool, error) {
+// AllowedActions checks the same decision rules before a broker claim and
+// when a direct Host caller resumes a checkpoint. Missing actions are denied.
+func (p TurnPermission) AllowedActions(known map[string]struct{}) (map[string]bool, error) {
 	if p.Outcome != "" && (p.Outcome != "cancel" || len(p.Decisions) > 0) {
 		return nil, fmt.Errorf("%w: invalid permission outcome", ErrInvalidRequest)
 	}
 	allowed := make(map[string]bool, len(p.Decisions))
 	for _, d := range p.Decisions {
-		if _, ok := known[d.CallID]; !ok || d.CallID == "" {
+		if _, ok := known[d.ActionID]; !ok || d.ActionID == "" {
 			return nil, fmt.Errorf("%w: unknown permission action", ErrInvalidRequest)
 		}
-		if _, dup := allowed[d.CallID]; dup || d.Outcome != "allow" && d.Outcome != "deny" {
+		if _, dup := allowed[d.ActionID]; dup || d.Outcome != "allow" && d.Outcome != "deny" {
 			return nil, fmt.Errorf("%w: invalid permission decision", ErrInvalidRequest)
 		}
-		allowed[d.CallID] = d.Outcome == "allow"
+		allowed[d.ActionID] = d.Outcome == "allow"
 	}
 	return allowed, nil
 }
@@ -93,15 +95,15 @@ func (p TurnPermission) allowedCalls(known map[string]struct{}) (map[string]bool
 func (p *pendingPermission) resumeTargets(perm *TurnPermission) (map[string]any, error) {
 	known := make(map[string]struct{}, len(p.calls))
 	for _, c := range p.calls {
-		known[c.CallID] = struct{}{}
+		known[c.ActionID] = struct{}{}
 	}
-	allowed, err := perm.allowedCalls(known)
+	allowed, err := perm.AllowedActions(known)
 	if err != nil {
 		return nil, err
 	}
 	targets := make(map[string]any, len(p.calls))
 	for _, c := range p.calls {
-		targets[c.targetID] = &permissionDecision{Allow: allowed[c.CallID], call: c}
+		targets[c.targetID] = &permissionDecision{Allow: allowed[c.ActionID], call: c}
 	}
 	return targets, nil
 }
@@ -119,16 +121,32 @@ func newMemCheckPointStore() *memCheckPointStore {
 	return &memCheckPointStore{data: map[string][]byte{}}
 }
 
+// Reserve before starting the asynchronous Runner. Deletion also revokes
+// permission to save, even if an interrupt is still being encoded.
+func (s *memCheckPointStore) reserve() (string, error) {
+	id, err := newOpaqueID("checkpoint-")
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data[id] = nil
+	return id, nil
+}
+
 func (s *memCheckPointStore) Get(_ context.Context, checkPointID string) ([]byte, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, ok := s.data[checkPointID]
-	return data, ok, nil
+	data := s.data[checkPointID]
+	return data, data != nil, nil
 }
 
 func (s *memCheckPointStore) Set(_ context.Context, checkPointID string, checkPoint []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, live := s.data[checkPointID]; !live {
+		return fmt.Errorf("builtin checkpoint retired")
+	}
 	s.data[checkPointID] = checkPoint
 	return nil
 }
@@ -147,13 +165,16 @@ type pendingCall struct {
 	PendingPermissionCall
 }
 
+// A private checkpoint can span multiple distinct public approval rounds.
+// Each entry carries the entire exchange to commit on final success.
 type pendingPermission struct {
-	requestID   string
-	owner       string
-	agentID     string
-	sessionID   string
-	runID       string
-	eventCursor ContinuationCursor
+	requestID    string
+	checkpointID string
+	owner        string
+	agentID      string
+	sessionID    string
+	runID        string
+	eventCursor  ContinuationCursor
 	// link* is the interaction span that produced this checkpoint. A resume
 	// starts a new trace and links back to this asynchronous predecessor.
 	linkTraceID   string
@@ -268,6 +289,7 @@ type PendingPermissionView struct {
 
 // PendingPermissionCall is the admin/SSE view of one gated tool call.
 type PendingPermissionCall struct {
+	ActionID    string `json:"action_id"`
 	CallID      string `json:"call_id"`
 	ConnectorID string `json:"connector_id"`
 	ToolName    string `json:"name"`

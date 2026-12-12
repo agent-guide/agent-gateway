@@ -331,53 +331,40 @@ A suspended turn holds no execution slot, open stream or waiting worker.
   `tool_search`) are always exempt: they have no external side effects, and
   gating them would interrupt on bookkeeping.
 
-**Agent Turn Protocol.** The event vocabulary gains `permission` (still a marked
-subset of the ACP vocabulary). When a gated call interrupts:
+**Agent Turn Protocol**
 
-1. every event in the streamed segment carries the stable logical `run_id`
-   and `session_id`; the turn stream emits one `permission` event additionally
-   carrying the top-level `request_id` (the checkpoint id, generated per turn),
-   while its `data` contains `expires_at` and the pending tool calls — each
-   with `call_id` (the model's tool-call id), `connector_id`, `name`, and
-   `arguments`; parallel tool calls in one assistant step interrupt together
-   and appear as one list;
-2. the stream then ends with `done`, `stop_reason: "permission_required"`
-   (the turn is suspended, not failed);
-3. the client resumes with `POST /<agent-route>/turn` carrying
-   `session_id` and a `permission` field instead of `input`:
+1. The `permission` event carries a stable `run_id` and `session_id`.
+   Its top-level `request_id` identifies this approval round. Each new
+   interrupt issues a fresh request ID, even during a resume.
+2. Read `data.expires_at` and `data.calls[]`. Each call contains
+   `action_id`, `call_id`, `connector_id`, `name` and `arguments`.
+   Use the opaque `action_id` to decide. Model-generated `call_id` values
+   are for correlation and can repeat across parallel nodes.
+3. After `done` with `stop_reason` set to `permission_required`, send
+   the following body to `POST /<agent-route>/turn` using the original
+   route and VirtualKey. Substitute the current request and action IDs.
 
 ```json
 {
   "session_id": "s-1",
   "permission": {
-    "request_id": "...",
+    "request_id": "perm-...",
     "decisions": [
-      {"call_id": "...", "outcome": "allow"},
-      {"call_id": "...", "outcome": "deny"}
+      {"action_id": "action-1", "outcome": "allow"},
+      {"action_id": "action-2", "outcome": "deny"}
     ]
   }
 }
 ```
 
-   The response is a new SSE stream continuing the turn to completion.
-   Outcomes are `allow` and `deny`; a pending call absent from `decisions`
-   is denied (fail-closed). `outcome: "cancel"` on the request level discards
-   the checkpoint and ends the turn with `done`, `stop_reason: "cancelled"`,
-   committing nothing.
-
-There is no separate builtin `POST /<agent-route>/permission` operation: for ACP that
-endpoint delivers a decision into a still-open stream, but for builtin the
-decision *is* the continuation request and produces the continuation stream.
-Reusing `/turn` keeps one ingress per route; `input` and `permission` are
-mutually exclusive in one request.
+Omitted actions are denied. Sending `permission.outcome` set to `cancel`
+without decisions discards the turn. A request must supply exactly one of
+`input` and `permission`. A suspended session rejects fresh input.
 
 **Pending-permission lifecycle (all in-memory, all fail-closed).**
 
-- The checkpoint store is an in-process `adk.CheckPointStore` (map keyed by
-  `request_id`, with `CheckPointDeleter` for cleanup). This is transient
-  interrupt state with the same restart-loss semantics as sessions — it is
-  *not* a hand-rolled durable checkpoint store; a stable Runner persistence
-  implementation can replace it at this seam.
+- The Host keeps the ADK checkpoint key private across approval rounds.
+  It rejects delayed writes after the checkpoint has been retired.
 - Alongside the checkpoint the host keeps the turn's commit set (user
   message, partial transcript, event counts) so the resumed completion can
   commit the full exchange; an interrupted turn commits nothing.

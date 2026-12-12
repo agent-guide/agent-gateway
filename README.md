@@ -228,7 +228,10 @@ when the JSON body exceeds 4 MiB.
 
 Builtin sessions belong to the original Agent runtime, route and VirtualKey.
 Use separate keys to isolate callers. A keyless route shares one caller scope.
-Admin and Agent routes reject unknown or duplicate
+For interactive tools, read `request_id` and `data.calls[].action_id` from
+the latest permission event. Resume on the same `POST /<agent-route>/turn`
+using `permission.request_id` and `permission.decisions[].action_id`.
+Model call IDs can repeat. Admin and Agent routes reject unknown or duplicate
 decision fields without consuming the approval. Admin also rejects null bodies.
 Topologies support four levels including the root and implicit leaves.
 At runtime, `policy.max_agent_depth` also applies to the default

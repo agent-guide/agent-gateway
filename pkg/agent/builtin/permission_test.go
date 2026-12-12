@@ -183,7 +183,7 @@ func TestPermissionResumePropagatesRunToInnerUsage(t *testing.T) {
 	err := host.ServeTurn(resumeCtx, "gated", TurnRequest{
 		SessionID: sessionID,
 		Permission: &TurnPermission{RequestID: payload.RequestID, Decisions: []TurnPermissionDecision{{
-			CallID: payload.Calls[0].CallID, Outcome: "allow",
+			ActionID: payload.Calls[0].ActionID, Outcome: "allow",
 		}}},
 	}, (&collectedEvents{}).sink)
 	if err != nil {
@@ -276,7 +276,7 @@ func TestServeTurnInteractiveInterruptAndResumeAllow(t *testing.T) {
 		SessionID: sessionID,
 		Permission: &TurnPermission{
 			RequestID: payload.RequestID,
-			Decisions: []TurnPermissionDecision{{CallID: call.CallID, Outcome: "allow"}},
+			Decisions: []TurnPermissionDecision{{ActionID: call.ActionID, Outcome: "allow"}},
 		},
 	}, resume.sink)
 	if err != nil {
@@ -303,7 +303,7 @@ func TestServeTurnInteractiveInterruptAndResumeAllow(t *testing.T) {
 	if view := host.Runtime(); len(view.PendingPermissions) != 0 {
 		t.Fatalf("pending after resume = %+v, want none", view.PendingPermissions)
 	}
-	if _, ok, _ := host.checkpoints.Get(t.Context(), payload.RequestID); ok {
+	if len(host.checkpoints.data) != 0 {
 		t.Fatal("checkpoint survived a completed resume")
 	}
 
@@ -368,7 +368,7 @@ func TestServeTurnInteractiveDenyAndUnansweredAreRefused(t *testing.T) {
 		SessionID: sessionID,
 		Permission: &TurnPermission{
 			RequestID: payload.RequestID,
-			Decisions: []TurnPermissionDecision{{CallID: payload.Calls[0].CallID, Outcome: "deny"}},
+			Decisions: []TurnPermissionDecision{{ActionID: payload.Calls[0].ActionID, Outcome: "deny"}},
 		},
 	}, resume.sink)
 	if err != nil {
@@ -414,7 +414,7 @@ func TestServeTurnPermissionCancelDiscardsTheTurn(t *testing.T) {
 	if len(dones) != 1 || dones[0].StopReason != StopReasonCancelled {
 		t.Fatalf("cancel done = %+v, want stop_reason cancelled", dones)
 	}
-	if _, ok, _ := host.checkpoints.Get(t.Context(), payload.RequestID); ok {
+	if len(host.checkpoints.data) != 0 {
 		t.Fatal("checkpoint survived a cancel")
 	}
 	// Nothing was committed: the next turn's model input carries no history
@@ -454,7 +454,7 @@ func TestServeTurnPermissionExpiryFailsClosed(t *testing.T) {
 	if !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "not found or expired") {
 		t.Fatalf("expired resume error = %v, want not-found-or-expired rejection", err)
 	}
-	if _, ok, _ := host.checkpoints.Get(t.Context(), payload.RequestID); ok {
+	if len(host.checkpoints.data) != 0 {
 		t.Fatal("checkpoint survived expiry")
 	}
 	var expired usage.BuiltinUsageEvent
@@ -499,7 +499,7 @@ func TestServeTurnPermissionDefinitionUpdateInvalidates(t *testing.T) {
 	if !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "definition changed") {
 		t.Fatalf("resume after definition update error = %v, want invalidation", err)
 	}
-	if _, ok, _ := host.checkpoints.Get(t.Context(), payload.RequestID); ok {
+	if len(host.checkpoints.data) != 0 {
 		t.Fatal("checkpoint survived definition-update invalidation")
 	}
 }
@@ -547,5 +547,43 @@ func TestServeTurnAutoApproveToolsBypassTheGate(t *testing.T) {
 	}
 	if perms := sink.byName(EventPermission); len(perms) != 0 {
 		t.Fatalf("permission events = %d, want 0 for an allowlisted tool", len(perms))
+	}
+}
+
+func TestPermissionActionRules(t *testing.T) {
+	known := map[string]struct{}{"read": {}, "write": {}}
+	read := TurnPermissionDecision{ActionID: "read", Outcome: "allow"}
+	for _, invalid := range []TurnPermission{
+		{Outcome: "allow"},
+		{Outcome: "cancel", Decisions: []TurnPermissionDecision{read}},
+		{Decisions: []TurnPermissionDecision{read, read}},
+		{Decisions: []TurnPermissionDecision{{ActionID: "other", Outcome: "allow"}}},
+		{Decisions: []TurnPermissionDecision{{ActionID: "read", Outcome: "maybe"}}},
+	} {
+		if _, err := invalid.AllowedActions(known); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("decision %+v: %v", invalid, err)
+		}
+	}
+	decision := TurnPermission{Decisions: []TurnPermissionDecision{read}}
+	if grants, err := decision.AllowedActions(known); err != nil || !grants["read"] || grants["write"] {
+		t.Fatalf("grants=%v err=%v", grants, err)
+	}
+}
+
+func TestRetiredCheckpointRejectsLateSave(t *testing.T) {
+	a := interactiveAgent("gated")
+	host := regressionHost(a, &fakeModelResolver{model: gatedToolModel()}, fetchDocResolver("ok"))
+	_, p := suspendOneTurn(t, host, a.ID)
+	id := host.permissions.byRequest[p.RequestID].checkpointID
+	if !host.ExpirePermission(a.ID, p.RequestID) {
+		t.Fatal("permission not retired")
+	}
+	// The ADK runner writes asynchronously. Simulate a save finishing
+	// after a failed stream has already released its checkpoint.
+	if err := host.checkpoints.Set(t.Context(), id, []byte("late")); err == nil {
+		t.Error("late save succeeded")
+	}
+	if _, found, err := host.checkpoints.Get(t.Context(), id); err != nil || found {
+		t.Fatalf("retired checkpoint restored: found=%t err=%v", found, err)
 	}
 }

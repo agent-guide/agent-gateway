@@ -208,7 +208,7 @@ func (h *checkpointBuiltinHost) ServeDefinition(ctx context.Context, a agent.Age
 		if err := emit(builtinhost.TurnEvent{Event: builtinhost.EventSession, SessionID: "session-1"}); err != nil {
 			return err
 		}
-		if err := emit(builtinhost.TurnEvent{Event: builtinhost.EventPermission, RequestID: "perm-1", Data: json.RawMessage(`{"calls":[{"call_id":"call-1","name":"fetch_doc"}]}`)}); err != nil {
+		if err := emit(builtinhost.TurnEvent{Event: builtinhost.EventPermission, RequestID: "perm-1", SessionID: "session-1", Permission: &builtinhost.PendingPermissionView{Calls: []builtinhost.PendingPermissionCall{{ActionID: "call-1", ToolName: "fetch_doc"}}, ExpiresAt: time.Now().Add(time.Minute)}}); err != nil {
 			return err
 		}
 		return emit(builtinhost.TurnEvent{Event: builtinhost.EventDone, RequestID: "perm-1", StopReason: builtinhost.StopReasonPermissionRequired})
@@ -690,7 +690,7 @@ func TestBuiltinBackendRealCheckpointResumePreservesCommonSequenceAndSpanLink(t 
 	}
 	var payload struct {
 		Calls []struct {
-			CallID string `json:"call_id"`
+			ActionID string `json:"action_id"`
 		} `json:"calls"`
 	}
 	if err := json.Unmarshal(permission.Data, &payload); err != nil || len(payload.Calls) != 1 {
@@ -711,7 +711,7 @@ func TestBuiltinBackendRealCheckpointResumePreservesCommonSequenceAndSpanLink(t 
 		RouteID: "builtin:gated:turn", RouteKind: "builtin", AgentID: a.ID, RuntimeType: agent.RuntimeTypeBuiltin,
 	})
 	resume := agentexecution.TurnRequest{SessionID: permission.SessionID, Permission: &agentexecution.PermissionDecision{
-		RequestID: permission.RequestID, Decisions: []agentexecution.PermissionActionDecision{{ActionID: payload.Calls[0].CallID, Outcome: "allow"}},
+		RequestID: permission.RequestID, Decisions: []agentexecution.PermissionActionDecision{{ActionID: payload.Calls[0].ActionID, Outcome: "allow"}},
 	}}
 	restored, err := agentexecution.NewTurnSequencer(resumeCtx, backend, a, resume)
 	if err != nil {

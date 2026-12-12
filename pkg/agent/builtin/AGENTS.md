@@ -54,6 +54,8 @@ runtime structure belongs in `docs/architecture/architecture-overview.md`.
 - The common Agent permission broker is the sole expiry scheduler and atomic
   claim owner. The builtin permission registry is an opaque continuation store;
   it must not independently sweep expired checkpoints.
+- Public request IDs rotate per interrupt. Assign one opaque action ID per
+  target and keep the ADK checkpoint key private.
 - The approval gate wraps the Connector Lease before observation for
   declarative and factory tools, so
   denied or interrupted calls do not open MCP child spans. Builtin middleware

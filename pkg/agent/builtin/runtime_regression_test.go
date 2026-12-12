@@ -18,6 +18,7 @@ import (
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
 	"github.com/agent-guide/agent-gateway/pkg/agent"
 	"github.com/agent-guide/agent-gateway/pkg/connector/einotool"
+	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 )
 
@@ -182,7 +183,7 @@ func TestCustomToolApproval(t *testing.T) {
 		t.Fatalf("err=%v calls=%d events=%v", err, tools.calls, sink.names())
 	}
 	p := sink.byName(EventPermission)[0]
-	if err = h.ServeTurn(t.Context(), "a", TurnRequest{Permission: &TurnPermission{RequestID: p.RequestID, Decisions: []TurnPermissionDecision{{CallID: p.Permission.Calls[0].CallID, Outcome: "allow"}}}}, sink.sink); err != nil || tools.calls != 1 {
+	if err = h.ServeTurn(t.Context(), "a", TurnRequest{Permission: &TurnPermission{RequestID: p.RequestID, Decisions: []TurnPermissionDecision{{ActionID: p.Permission.Calls[0].ActionID, Outcome: "allow"}}}}, sink.sink); err != nil || tools.calls != 1 {
 		t.Fatalf("err=%v calls=%d", err, tools.calls)
 	}
 }
@@ -214,6 +215,93 @@ func TestConcurrentLimitAcrossDefinitions(t *testing.T) {
 	}
 }
 
+type countedTools struct {
+	*fakeToolResolver
+	calls atomic.Int32
+}
+type countedLease struct {
+	execution.Lease
+	r *countedTools
+}
+
+func (r *countedTools) Acquire(ctx context.Context, id string) (execution.Lease, error) {
+	l, err := r.fakeToolResolver.Acquire(ctx, id)
+	return countedLease{l, r}, err
+}
+func (l countedLease) CallTool(ctx context.Context, req execution.ToolCall) (execution.CallOutcome, error) {
+	l.r.calls.Add(1)
+	return execution.CallOutcome{Result: l.r.result}, nil
+}
+
+func TestDistinctActionsForParallelCalls(t *testing.T) {
+	a := interactiveAgent("a")
+	tools := a.Runtime.Builtin.Tools
+	a.Runtime.Builtin.Tools = nil
+	a.Runtime.Builtin.Topology = agent.BuiltinTopology{Kind: "parallel", SubAgents: []agent.BuiltinSubAgent{{Name: "alpha", SystemPrompt: "alpha", Tools: tools}, {Name: "beta", SystemPrompt: "beta", Tools: tools}}}
+	m := &fakeChatModel{script: func(in []*schema.Message) *schema.Message {
+		if in[len(in)-1].Role == schema.Tool {
+			return schema.AssistantMessage("final", nil)
+		}
+		return schema.AssistantMessage("", []schema.ToolCall{{ID: "same", Type: "function", Function: schema.FunctionCall{Name: "fetch_doc", Arguments: `{"id":"` + in[0].Content + `"}`}}})
+	}}
+	ts := fetchDocResolver("abc")
+	counter := &countedTools{fakeToolResolver: ts}
+	h := NewHost(Config{Agents: &fakeAgentSource{agents: map[string]agent.Agent{a.ID: a}}, Models: &fakeModelResolver{model: m}, Tools: counter})
+	sink := &collectedEvents{}
+	err := h.ServeTurn(t.Context(), "a", TurnRequest{Input: "hello", SessionID: "s"}, sink.sink)
+	if err != nil || len(sink.byName(EventPermission)) != 1 {
+		t.Fatalf("err=%v events=%v", err, sink.names())
+	}
+	ev := sink.byName(EventPermission)[0]
+	calls := ev.Permission.Calls
+	if len(calls) != 2 || calls[0].ActionID == calls[1].ActionID || calls[0].CallID != calls[1].CallID || calls[0].Arguments == calls[1].Arguments {
+		t.Fatalf("calls=%+v", calls)
+	}
+	err = h.ServeTurn(t.Context(), "a", TurnRequest{SessionID: "s", Permission: &TurnPermission{RequestID: ev.RequestID, Decisions: []TurnPermissionDecision{{ActionID: calls[0].ActionID, Outcome: "allow"}}}}, sink.sink)
+	if err != nil || counter.calls.Load() != 1 {
+		t.Fatalf("one approval executed %d calls, err=%v", counter.calls.Load(), err)
+	}
+}
+
+func TestReinterruptRotatesRequestAndAction(t *testing.T) {
+	a := interactiveAgent("a")
+	var n atomic.Int32
+	m := &fakeChatModel{script: func(in []*schema.Message) *schema.Message {
+		if n.Add(1) > 2 {
+			return schema.AssistantMessage("final", nil)
+		}
+		return schema.AssistantMessage("", []schema.ToolCall{{ID: "same", Type: "function", Function: schema.FunctionCall{Name: "fetch_doc", Arguments: `{"id":"ok"}`}}})
+	}}
+	ts := fetchDocResolver("abc")
+	h := regressionHost(a, &fakeModelResolver{model: m}, ts)
+	sink := &collectedEvents{}
+	err := h.ServeTurn(t.Context(), "a", TurnRequest{Input: "hello", SessionID: "s"}, sink.sink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := sink.byName(EventPermission)[0]
+	req := TurnRequest{SessionID: "s", Permission: &TurnPermission{RequestID: first.RequestID, Decisions: []TurnPermissionDecision{{ActionID: first.Permission.Calls[0].ActionID, Outcome: "allow"}}}}
+	err = h.ServeTurn(t.Context(), "a", req, sink.sink)
+	if err != nil || ts.calls != 1 || len(sink.byName(EventPermission)) != 2 {
+		t.Fatalf("err=%v calls=%d events=%v", err, ts.calls, sink.names())
+	}
+	next := sink.byName(EventPermission)[1]
+	if first.RequestID == next.RequestID || first.Permission.Calls[0].ActionID == next.Permission.Calls[0].ActionID {
+		t.Fatal("approval identity reused")
+	}
+	if err = h.ServeTurn(t.Context(), "a", req, sink.sink); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("replay=%v", err)
+	}
+	req.Permission.RequestID = next.RequestID
+	if err = h.ServeTurn(t.Context(), "a", req, sink.sink); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("stale action=%v", err)
+	}
+	req.Permission.Decisions[0].ActionID = next.Permission.Calls[0].ActionID
+	if err = h.ServeTurn(t.Context(), "a", req, sink.sink); err != nil || ts.calls != 2 || len(h.checkpoints.data) != 0 {
+		t.Fatalf("completion err=%v calls=%d", err, ts.calls)
+	}
+}
+
 func TestDepthBeforeResume(t *testing.T) {
 	a := interactiveAgent("a")
 	a.Policy.MaxAgentDepth = 1
@@ -228,7 +316,7 @@ func TestDepthBeforeResume(t *testing.T) {
 		t.Fatalf("fresh at limit=%v", err)
 	}
 	sid, p := suspendOneTurnContext(t, c(0), h, "a")
-	err = h.ServeTurn(c(1), "a", TurnRequest{SessionID: sid, Permission: &TurnPermission{RequestID: p.RequestID, Decisions: []TurnPermissionDecision{{CallID: p.Calls[0].CallID, Outcome: "allow"}}}}, sink.sink)
+	err = h.ServeTurn(c(1), "a", TurnRequest{SessionID: sid, Permission: &TurnPermission{RequestID: p.RequestID, Decisions: []TurnPermissionDecision{{ActionID: p.Calls[0].ActionID, Outcome: "allow"}}}}, sink.sink)
 	if !errors.Is(err, ErrInvalidRequest) || ts.calls != 0 || len(h.Runtime().PendingPermissions) != 1 {
 		t.Fatalf("resume at limit=%v calls=%d", err, ts.calls)
 	}
@@ -476,7 +564,7 @@ func TestSummarySurvivesApproval(t *testing.T) {
 		t.Fatalf("expected uncommitted approval, events=%v", sink.names())
 	}
 	p := sink.byName(EventPermission)[0]
-	decision := &TurnPermission{RequestID: p.RequestID, Decisions: []TurnPermissionDecision{{CallID: p.Permission.Calls[0].CallID, Outcome: "allow"}}}
+	decision := &TurnPermission{RequestID: p.RequestID, Decisions: []TurnPermissionDecision{{ActionID: p.Permission.Calls[0].ActionID, Outcome: "allow"}}}
 	if err := h.ServeTurn(t.Context(), a.ID, TurnRequest{SessionID: "s", Permission: decision}, sink.sink); err != nil {
 		t.Fatal(err)
 	}

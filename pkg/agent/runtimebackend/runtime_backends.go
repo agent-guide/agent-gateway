@@ -728,33 +728,25 @@ func (b *BuiltinBackend) ValidateContinuationDecision(token string, info agentex
 	if _, ok := b.builtinContinuation(token, false); !ok {
 		return agentexecution.NewError(agentexecution.ErrorPermissionNotFound, "permission continuation not found")
 	}
-	if strings.TrimSpace(d.OptionID) != "" {
+	if d.OptionID != "" {
 		return agentexecution.NewError(agentexecution.ErrorInvalidRequest, "builtin permission decisions do not accept option_id")
-	}
-	outcome := strings.TrimSpace(d.Outcome)
-	if outcome != "" && outcome != "cancel" {
-		return agentexecution.NewError(agentexecution.ErrorInvalidRequest, "invalid builtin permission outcome")
 	}
 	known := make(map[string]struct{}, len(info.Actions))
 	for _, action := range info.Actions {
 		known[action.ActionID] = struct{}{}
 	}
-	seen := make(map[string]struct{}, len(d.Decisions))
-	for _, decision := range d.Decisions {
-		actionID := strings.TrimSpace(decision.ActionID)
-		if actionID == "" || (decision.Outcome != "allow" && decision.Outcome != "deny") {
-			return agentexecution.NewError(agentexecution.ErrorInvalidRequest, "invalid builtin per-action permission decision")
-		}
-		if _, duplicate := seen[actionID]; duplicate {
-			return agentexecution.NewError(agentexecution.ErrorInvalidRequest, "duplicate builtin per-action permission decision")
-		}
-		if _, exists := known[actionID]; !exists {
-			return agentexecution.NewError(agentexecution.ErrorInvalidRequest, "builtin permission decision references an unknown action")
-		}
-		seen[actionID] = struct{}{}
-	}
-	return nil
+	_, err := builtinPermission(d).AllowedActions(known)
+	return mapBuiltinError(err)
 }
+
+func builtinPermission(d agentexecution.PermissionDecision) *builtinhost.TurnPermission {
+	p := &builtinhost.TurnPermission{RequestID: d.RequestID, Outcome: d.Outcome}
+	for _, action := range d.Decisions {
+		p.Decisions = append(p.Decisions, builtinhost.TurnPermissionDecision(action))
+	}
+	return p
+}
+
 func (b *BuiltinBackend) ExpireContinuation(_ context.Context, token string) error {
 	continuation, ok := b.builtinContinuation(token, true)
 	if !ok {
@@ -887,10 +879,7 @@ func (b *BuiltinBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req ag
 	}
 	nativeReq := builtinhost.TurnRequest{RunID: req.RunID, SessionID: req.SessionID, Input: strings.TrimSpace(req.Input)}
 	if req.Permission != nil {
-		nativeReq.Permission = &builtinhost.TurnPermission{RequestID: req.Permission.RequestID, Outcome: req.Permission.Outcome}
-		for _, decision := range req.Permission.Decisions {
-			nativeReq.Permission.Decisions = append(nativeReq.Permission.Decisions, builtinhost.TurnPermissionDecision{CallID: decision.ActionID, Outcome: decision.Outcome})
-		}
+		nativeReq.Permission = builtinPermission(*req.Permission)
 	}
 	ctx = bridgeRuntimeIdentities(ctx)
 	terminalState, stopReason, suspended := agentexecution.RunStateCompleted, "", false
@@ -933,16 +922,12 @@ func (b *BuiltinBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req ag
 			terminalState = agentexecution.RunStateFailed
 		}
 		if ev.Event == agentexecution.EventPermission && b.permissions != nil {
-			actions := []agentexecution.PermissionAction{}
-			var payload struct {
-				Calls []struct {
-					CallID string `json:"call_id"`
-					Name   string `json:"name"`
-				} `json:"calls"`
+			if ev.Permission == nil || len(ev.Permission.Calls) == 0 {
+				return agentexecution.NewError(agentexecution.ErrorTurnFailed, "missing builtin permission actions")
 			}
-			_ = json.Unmarshal(ev.Data, &payload)
-			for _, call := range payload.Calls {
-				actions = append(actions, agentexecution.PermissionAction{ActionID: call.CallID, Name: call.Name})
+			actions := make([]agentexecution.PermissionAction, 0, len(ev.Permission.Calls))
+			for _, call := range ev.Permission.Calls {
+				actions = append(actions, agentexecution.PermissionAction{ActionID: call.ActionID, Name: call.ToolName})
 			}
 			ttl := 10 * time.Minute
 			if permissions := a.Runtime.Builtin.Permissions; permissions != nil && permissions.TimeoutSeconds > 0 {
