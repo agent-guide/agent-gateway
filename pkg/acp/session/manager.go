@@ -109,9 +109,16 @@ func buildScope(ownerID, cwd, threadID, sessionID, model string) string {
 	return strings.Join([]string{ownerID, cwd, threadID, sessionID, model}, scopeSep)
 }
 
-func scopeMatchesThread(scope, ownerID, threadID string) bool {
-	parts := strings.Split(scope, scopeSep)
-	return len(parts) == 5 && parts[0] == ownerID && parts[2] == threadID
+// A thread can hold several session addresses. Share the same field
+// boundaries for admission, capacity accounting and operator diagnostics.
+type poolThread struct{ ownerID, cwd, threadID, model string }
+
+func threadFromScope(scope string) (poolThread, bool) {
+	parts := strings.SplitN(scope, scopeSep, 6)
+	if len(parts) != 5 {
+		return poolThread{}, false
+	}
+	return poolThread{parts[0], parts[1], parts[2], parts[4]}, true
 }
 
 // ScopeOwnerID extracts the Agent owner id encoded as the first segment of a
@@ -119,21 +126,15 @@ func scopeMatchesThread(scope, ownerID, threadID string) bool {
 // PooledInstanceInfo / InFlightTurn back to its owning Agent without exposing
 // the scope-encoding format.
 func ScopeOwnerID(scope string) string {
-	parts := strings.Split(scope, scopeSep)
-	if len(parts) == 5 {
-		return parts[0]
-	}
-	return ""
+	thread, _ := threadFromScope(scope)
+	return thread.ownerID
 }
 
 // ScopeThreadID returns the exact pool thread identifier accepted by CloseThread.
 // AgentRoute threads are namespaced by the authenticated client scope.
 func ScopeThreadID(scope string) string {
-	parts := strings.Split(scope, scopeSep)
-	if len(parts) != 5 {
-		return ""
-	}
-	return parts[2]
+	thread, _ := threadFromScope(scope)
+	return thread.threadID
 }
 
 // CloseScope tears down the pooled instance for an exact scope, returning
@@ -171,7 +172,7 @@ func (m *Manager) CloseThread(ownerID, threadID string) int {
 			delete(m.instances, scope)
 			continue
 		}
-		if scopeMatchesThread(scope, ownerID, threadID) {
+		if thread, ok := threadFromScope(scope); ok && thread.ownerID == ownerID && thread.threadID == threadID {
 			victims = append(victims, item.instance)
 			delete(m.instances, scope)
 		}
@@ -195,8 +196,7 @@ func (m *Manager) CloseOwner(ownerID string) int {
 			delete(m.instances, scope)
 			continue
 		}
-		parts := strings.Split(scope, scopeSep)
-		if len(parts) == 5 && parts[0] == ownerID {
+		if ScopeOwnerID(scope) == ownerID {
 			victims = append(victims, item.instance)
 			delete(m.instances, scope)
 		}
@@ -323,6 +323,9 @@ func (m *Manager) serveTurn(ctx context.Context, cfg Config, req TurnRequest, em
 		model = cfg.DefaultModel
 	}
 	scope := buildScope(cfg.OwnerID, cwd, req.ThreadID, req.SessionID, model)
+	if _, ok := threadFromScope(scope); !ok {
+		return fmt.Errorf("%w: ACP pool fields must not contain NUL", ErrInvalidRequest)
+	}
 	release, err := m.active.begin(scope, activeSessionKey{
 		ownerID: cfg.OwnerID, clientScope: req.ClientScope, sessionID: req.SessionID,
 	})
@@ -694,8 +697,8 @@ func (i *instance) reloadableBy(clientScope string) bool {
 // Session ownership stays with the backend. Only adapters advertising load
 // can restore the displaced session by its original wire ID.
 func (m *Manager) takeIdleSessionLocked(scope, fingerprint, clientScope string) *instance {
-	target := strings.Split(scope, scopeSep)
-	if len(target) != 5 {
+	target, ok := threadFromScope(scope)
+	if !ok {
 		return nil
 	}
 	var victim *managedInstance
@@ -704,9 +707,7 @@ func (m *Manager) takeIdleSessionLocked(scope, fingerprint, clientScope string) 
 		if item == nil || item.instance == nil || item.retired || item.fingerprint != fingerprint {
 			continue
 		}
-		parts := strings.Split(candidate, scopeSep)
-		if len(parts) != 5 || parts[0] != target[0] || parts[1] != target[1] ||
-			parts[2] != target[2] || parts[4] != target[4] || m.active.IsActive(candidate) {
+		if thread, ok := threadFromScope(candidate); !ok || thread != target || m.active.IsActive(candidate) {
 			continue
 		}
 		if !item.instance.reloadableBy(clientScope) {
@@ -729,8 +730,7 @@ func (m *Manager) ownerInstanceCountLocked(ownerID string) int {
 		if item == nil || item.instance == nil {
 			continue
 		}
-		parts := strings.Split(scope, scopeSep)
-		if len(parts) == 5 && parts[0] == ownerID {
+		if ScopeOwnerID(scope) == ownerID {
 			count++
 		}
 	}

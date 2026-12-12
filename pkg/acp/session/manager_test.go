@@ -894,6 +894,25 @@ func TestFullPoolPreservesIneligibleSessions(t *testing.T) {
 	}
 }
 
+func TestInvalidScopeCannotCreateUntrackedInstance(t *testing.T) {
+	m := newTestManager()
+	defer m.Close()
+	cfg := testRuntimeConfig(t)
+	cfg.MaxInstances = 1
+	cfg.Normalize()
+	for _, req := range []TurnRequest{
+		{ThreadID: "t", Model: "bad\x00model"},
+		{ThreadID: "t", SessionID: "bad\x00session"},
+		{ThreadID: "bad\x00thread"},
+	} {
+		req.Input = "hello"
+		err := m.serveTurn(t.Context(), cfg, req, nil, false)
+		if !errors.Is(err, ErrInvalidRequest) || len(m.ListInstances()) != 0 {
+			t.Fatalf("invalid scope was admitted: err=%v instances=%v", err, m.ListInstances())
+		}
+	}
+}
+
 func TestInvalidTurnCWDIsAClientError(t *testing.T) {
 	m := newTestManager()
 	defer m.Close()
