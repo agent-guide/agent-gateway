@@ -755,3 +755,44 @@ func TestFreshTurnDoesNotRedirectExplicitSession(t *testing.T) {
 		t.Fatalf("got %d pooled instances, want 2", n)
 	}
 }
+
+func TestInstanceLimitReservesCapacityDuringStartup(t *testing.T) {
+	m := newTestManager()
+	defer m.Close()
+	cfg := testRuntimeConfig(t)
+	cfg.MaxInstances = 1
+	entered, release := make(chan struct{}), make(chan struct{})
+	setupErr := errors.New("setup failed")
+	var starts atomic.Int32
+	cfg.factory = func(req acpclient.OpenRequest) (acpclient.Agent, error) {
+		if starts.Add(1) == 1 {
+			close(entered)
+			<-release
+			return nil, setupErr
+		}
+		return fakePoolFactory(req)
+	}
+	resolve := func(thread string) error {
+		_, err := m.resolveInstance(t.Context(), buildScope(cfg.OwnerID, cfg.CWD, thread, "", ""), cfg, TurnRequest{ThreadID: thread, Input: "test"})
+		return err
+	}
+	first := make(chan error, 1)
+	go func() { first <- resolve("first") }()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("first startup did not begin")
+	}
+	err := resolve("second")
+	close(release)
+	if got := <-first; !errors.Is(got, setupErr) {
+		t.Fatalf("first start: %v", got)
+	}
+	if !errors.Is(err, ErrCapacityExceeded) || starts.Load() != 1 {
+		t.Fatalf("concurrent start: err=%v attempts=%d", err, starts.Load())
+	}
+	if err := resolve("second"); err != nil {
+		t.Fatalf("failed start held the slot: %v", err)
+	}
+}

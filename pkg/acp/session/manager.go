@@ -40,6 +40,7 @@ type Manager struct {
 
 	mu        sync.Mutex
 	instances map[string]*managedInstance
+	starting  map[string]int // process slots reserved during setup, by owner
 	owners    map[string]ownerRuntime
 
 	closeOnce sync.Once
@@ -505,6 +506,7 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 	if err != nil {
 		return nil, err
 	}
+	var stale *instance
 	// ServeTurn holds the per-scope activity lock for the whole turn, so only one
 	// turn resolves a given scope at a time and the janitor skips active scopes;
 	// no other goroutine mutates this scope's pool entry while we are here.
@@ -525,28 +527,41 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 			return inst, nil
 		}
 		delete(m.instances, scope)
-		stale := item.instance
-		m.mu.Unlock()
-		_ = stale.close()
+		stale = item.instance
 	} else if inst := m.adoptSessionInstanceLocked(scope, fingerprint, cfg, req); inst != nil {
 		m.mu.Unlock()
 		diagnostic(ctx, "instance adopted", zap.String("session_id", inst.sessionID))
 		return inst, nil
-	} else {
-		if cfg.MaxInstances > 0 && m.ownerInstanceCountLocked(cfg.OwnerID) >= cfg.MaxInstances {
+	}
+	// Reserve capacity before dropping the lock. A handshake can take many
+	// seconds and other threads must see the slot until publication or failure.
+	if cfg.MaxInstances > 0 {
+		if m.ownerInstanceCountLocked(cfg.OwnerID)+m.starting[cfg.OwnerID] >= cfg.MaxInstances {
 			m.mu.Unlock()
+			_ = stale.close()
 			return nil, fmt.Errorf("%w: owner %q reached max_instances %d", ErrCapacityExceeded, cfg.OwnerID, cfg.MaxInstances)
 		}
-		m.mu.Unlock()
+		if m.starting == nil {
+			m.starting = make(map[string]int)
+		}
+		m.starting[cfg.OwnerID]++
 	}
+	m.mu.Unlock()
+	_ = stale.close()
 
 	diagnostic(ctx, "instance creating")
 	inst, err := newInstance(ctx, cfg, req, m.permissions, m.sessionObserver(cfg.OwnerID, fingerprint), m.notifyObserver)
+	m.mu.Lock()
+	if cfg.MaxInstances > 0 {
+		m.starting[cfg.OwnerID]--
+		if m.starting[cfg.OwnerID] == 0 {
+			delete(m.starting, cfg.OwnerID)
+		}
+	}
 	if err != nil {
+		m.mu.Unlock()
 		return nil, err
 	}
-
-	m.mu.Lock()
 	if m.closed() || enforceOwnerFingerprint && !m.ownerFingerprintCurrentLocked(cfg.OwnerID, fingerprint) {
 		m.mu.Unlock()
 		_ = inst.close()
