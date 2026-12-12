@@ -272,3 +272,26 @@ func TestConnectorToolCallClientErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectorRejectsGETBodyBeforePublication(t *testing.T) {
+	const prefix = `{"id":"orders","name":"Orders","type":"http_api","http_api":{"base_url":"https://example.com","tools":[{"name":"lookup","description":"Look up an order","input_schema":{"type":"object","properties":{},"additionalProperties":false},"request":{"method":"GET","path":"/orders"`
+	const suffix = `}}]}}`
+	store := &testConnectorStore{items: map[string]*connector.ConnectorConfig{}}
+	gateway := newTestAgentGateway(&testConfigStore{connectorStore: store}, nil, nil, nil, nil)
+	t.Cleanup(gateway.Close)
+	handler := NewHandler(gateway, nil)
+	for _, mapping := range []string{`,"body":{}`, `,"body":{"id":{"value":42}}`, `,"body":null`, ``} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/admin/connectors", bytes.NewBufferString(prefix+mapping+suffix)))
+		want := http.StatusBadRequest
+		if mapping == "" {
+			want = http.StatusCreated
+		}
+		if response.Code != want {
+			t.Fatalf("mapping %q: got %d want %d: %s", mapping, response.Code, want, response.Body.String())
+		}
+		if _, ok := store.items["orders"]; ok != (mapping == "") {
+			t.Fatalf("unexpected stored state for %q", mapping)
+		}
+	}
+}

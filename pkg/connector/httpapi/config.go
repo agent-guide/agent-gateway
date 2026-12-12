@@ -40,7 +40,7 @@ type Request struct {
 	Path       string             `json:"path"`
 	PathParams map[string]Binding `json:"path_params,omitempty"`
 	Query      map[string]Binding `json:"query,omitempty"`
-	Body       map[string]Binding `json:"body,omitempty"`
+	Body       map[string]Binding `json:"body,omitzero"` // Preserve {} through normalization so GET rejects it.
 	Headers    map[string]string  `json:"headers,omitempty"`
 }
 type Response struct {
