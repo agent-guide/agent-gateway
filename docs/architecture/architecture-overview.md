@@ -799,16 +799,19 @@ new approval ID supplied by the runtime.
 
 #### Builtin execution
 
-The Host counts active segments across graph generations for each Agent.
-Cold builders coalesce by Agent,
+The backend passes the admitted definition to `Host.ServeDefinition`.
+Each fresh or resumed segment has its own deadline. Both paths share
+session serialization,
+per-Agent concurrency accounting across graph generations, recursive ADK
+cancellation and terminal error mapping. Cold builders coalesce by Agent,
 canonical definition fingerprint and Connector generation. Each model call
 resolves the published route with its actual streaming and tool requirements.
 The Host retains the routing managers from bootstrap. It can finish a live
 lookup while gateway shutdown holds the lifecycle lock and waits for turns.
-
 The four-level topology limit includes the root and implicit single leaves.
 Child and role models inherit as a unit. Explicit overrides require a route
 ID. The ordinary loop default is 10 rounds.
+
 Admin rejects null bodies and unknown or
 repeated decision fields before contacting the broker. AT checks duplicate
 fields across the builtin turn envelope and in ACP permission decisions.

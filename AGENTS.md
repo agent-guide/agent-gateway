@@ -247,13 +247,13 @@ Cross-cutting invariants:
   blocks LLM routes and Provider credentials and atomically removes its
   ProviderModels; no sequential fallback or secret cascade is permitted.
 
-- Resolve live builtin model routes per call and keep shared target policies read-only.
-
-- Count implicit single nodes in the four-level builtin topology limit.
-  Nonempty nested model overrides require a declared llm_route_id.
+- Builtin turns execute the admitted snapshot. Resolve live model routes per
+  call and keep shared target policies read-only.
 - Reject malformed Admin decision bodies before claiming approvals.
   AT must reject duplicate permission fields before resolving or resuming a request.
   Synthesized terminal events retain the backend session and resume IDs.
+  Count implicit single nodes in the four-level topology limit. Nonempty
+  nested model overrides require a declared llm_route_id.
 - Admin VirtualKey creation and replacement reject null bodies, unknown
   fields and duplicate fields even when their case differs. A misspelled grant field must never grant unrestricted access.
   Deleting a stored route revokes that ID from every VirtualKey in the same

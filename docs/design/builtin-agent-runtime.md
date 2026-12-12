@@ -39,8 +39,8 @@ multi-agent topologies. Builtin remains the third runtime type behind the same
 - `builtin`: there is no separate process; the gateway materializes a
   persisted definition in-process.
 
-LLM and MCP remain agent resources, not runtime types. The builtin definition
-binds models through owned LLM routes and tools through declared MCP services.
+Builtin Agents use shared LLM routes for models and declared Connectors
+for tools. A Connector can expose MCP or HTTP API tools.
 Cross-runtime concepts and cardinality rules remain authoritative in
 [Agents Control Plane](agents-control-plane.md).
 
@@ -173,9 +173,9 @@ Schema rules:
     truncation/offload phase needs a file backend plus a `read_file` tool
     the agent does not have, so it stays disabled until a workspace design
     lands.
-  - `toolsearch` withholds the node's MCP tools from the model's tool list
+  - `toolsearch` withholds the node's Connector tools from the model's tool list
     and exposes a `tool_search` meta-tool that loads them on demand — for
-    definitions whose MCP services expose many tools. Requires the
+    definitions whose Connectors expose many tools. Requires the
     definition to declare `tools`. Client-side search only (the
     model-native variant needs deferred-tool support the gateway's
     providers do not expose), and the tool list changing between calls can
@@ -209,7 +209,7 @@ Schema rules:
     256 KiB per file, 1 MiB total)
     so a runaway model cannot grow it without bound. The task tools stay
     statically visible even under toolsearch, which only gates the node's
-    MCP tools.
+    Connector tools.
 
 ## 5. Escape hatch: compiled-in custom agents
 
@@ -225,28 +225,23 @@ contract `provider_type` has today.
 
 ## 6. Generic host and lifecycle
 
-Package: `pkg/agent/builtin`. The host owns:
+The host in `pkg/agent/builtin` executes the Agent snapshot admitted by the
+backend. Direct calls through the gateway read the same in-memory snapshot.
+The hot path requires no Agent ConfigStore lookup.
 
 - The cache keys graphs by Agent ID, canonical definition fingerprint
   (including timestamps) and Connector generation. Concurrent cold calls
   share one builder. Each waiter keeps its own deadline. A late builder
   cannot publish a retired definition. Existing runs drain on their graphs.
-- **Fault containment**: every turn runs under panic recovery — a panicking
-  agent fails that turn with a diagnosable error and must never take down the
-  gateway process. `limits.turn_timeout_seconds` bounds a turn;
-  `limits.max_concurrent_turns` bounds parallelism per Agent across graph
-  replacements. Capacity exhaustion returns 429.
-- **Disabled semantics**: a disabled agent rejects turns with a
-  client-correctable `400`, matching the disabled-ACP-service contract.
-- **Session state**: Runner interrupt/checkpoint state is in-memory with
-  documented restart-loss semantics. Durable checkpoints require a stable
-  eino persistence seam and must not be hand-rolled by the gateway.
-
-Dependency direction stays intact: `pkg/agent/builtin` depends on `eino/adk`,
-the two bridge adapters, and the runtime managers. The bridges themselves live
-in neutral packages (suggested: `pkg/llm/provider/einomodel` and
-`pkg/connector/einotool`) so they are reusable without importing `pkg/agent`, and the
-lower protocol layers still never import `pkg/agent`.
+- Each segment starts its deadline before session waiting and construction.
+  The default timeout is 600 seconds. Same-session requests serialize before
+  taking a slot. The default limit of four active segments applies across
+  graph replacements for the same Agent. Capacity exhaustion returns 429.
+- Sessions keep up to 200 messages. Task boards, conversations and Runner
+  checkpoints are process-local. Restart loses them.
+- The common sequencer maps errors to fixed public payloads. A synchronous
+  failure can set the HTTP status. A failure after streaming begins produces
+  a single terminal SSE error. Native exception text stays internal.
 
 ## 7. Execution surface
 
@@ -277,10 +272,8 @@ lower protocol layers still never import `pkg/agent`.
   `InteractionEvent` + extension pattern). Do not overload the
   ACP event family: the dimensions differ (no service id, no permission
   flow, topology/sub-agent step counts instead).
-- Depth governance: the host carries trace context and agent depth in the
-  turn context; nested topology steps and any outbound agent-to-agent calls
-  increment depth and are enforced against `policy.max_agent_depth`, the same
-  gate the dispatcher applies to inbound `X-Agent-Depth`.
+- Fresh requests check trusted inbound depth against the Agent's
+  `policy.max_agent_depth` before execution.
 
 ## 9. Interrupt and human-in-the-loop (tool permissions)
 
@@ -445,11 +438,10 @@ The builtin host uses the eino ADK
 Runner cancel primitive (`adk.WithCancel` → `AgentCancelFunc`, `CancelMode`;
 `eino-reuse.md` §5) for operator-initiated cancellation.
 
-**Mechanism.** Every turn — fresh (`ServeTurn`) or resumed
-(`servePermissionTurn`) — passes `adk.WithCancel()` to the Runner and
-registers the returned cancel func in an in-memory activity registry keyed by
-`(agent_id, session_id)`. Because turns on one session are serialized, that
-key uniquely identifies the running turn. The entry is removed when the run
+**Mechanism.** `Host.ServeDefinition` passes `adk.WithCancel()` to the Runner
+on both fresh and resumed segments. It registers the returned cancellation
+function in an in-memory activity registry keyed by
+`(agent_id, session_id)`. The entry is removed when the run
 returns. Two modes:
 
 - **force** (`CancelImmediate`, default): abort now — the in-flight model or

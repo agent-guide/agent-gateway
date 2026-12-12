@@ -180,8 +180,8 @@ func (h *checkpointBuiltinHost) ExpirePermission(agentID, requestID string) bool
 	return true
 }
 
-func (h *checkpointBuiltinHost) LoadContinuationCursor(agentID, requestID string) (builtinhost.ContinuationCursor, bool) {
-	return h.cursor, agentID == "a1" && requestID == "perm-1" && h.cursor.RunID != ""
+func (h *checkpointBuiltinHost) LoadContinuationCursor(a agent.Agent, requestID string) (builtinhost.ContinuationCursor, bool) {
+	return h.cursor, a.ID == "a1" && requestID == "perm-1" && h.cursor.RunID != ""
 }
 
 func (h *checkpointBuiltinHost) StoreContinuationCursor(agentID, requestID string, cursor builtinhost.ContinuationCursor) bool {
@@ -192,8 +192,9 @@ func (h *checkpointBuiltinHost) StoreContinuationCursor(agentID, requestID strin
 	return true
 }
 
-func (h *checkpointBuiltinHost) ServeTurn(ctx context.Context, agentID string, req builtinhost.TurnRequest, emit builtinhost.EventSink) error {
+func (h *checkpointBuiltinHost) ServeDefinition(ctx context.Context, a agent.Agent, req builtinhost.TurnRequest, emit builtinhost.EventSink) error {
 	h.t.Helper()
+	agentID := a.ID
 	ids, ok := agentexecution.IdentitiesFromContext(ctx)
 	if !ok || ids.AgentID != agentID || ids.RunID != req.RunID || ids.RuntimeType != agent.RuntimeTypeBuiltin {
 		h.t.Fatalf("runtime identities = %+v, request = %+v", ids, req)

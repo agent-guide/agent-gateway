@@ -74,16 +74,16 @@ type ContinuationCursor struct {
 
 // TurnEvent is one SSE event of a builtin turn. The vocabulary is a marked
 // subset of the ACP turn vocabulary: session, delta, content, tool_call,
-// usage, permission, done, error.
+// usage, permission, done. The shared sequencer emits sanitized errors.
 type TurnEvent struct {
-	Event      string          `json:"-"`
-	SessionID  string          `json:"session_id,omitempty"`
-	RunID      string          `json:"run_id,omitempty"`
-	RequestID  string          `json:"request_id,omitempty"`
-	Text       string          `json:"text,omitempty"`
-	StopReason string          `json:"stop_reason,omitempty"`
-	Message    string          `json:"message,omitempty"`
-	Data       json.RawMessage `json:"data,omitempty"`
+	Permission *PendingPermissionView `json:"-"`
+	Event      string                 `json:"-"`
+	SessionID  string                 `json:"session_id,omitempty"`
+	RunID      string                 `json:"run_id,omitempty"`
+	RequestID  string                 `json:"request_id,omitempty"`
+	Text       string                 `json:"text,omitempty"`
+	StopReason string                 `json:"stop_reason,omitempty"`
+	Data       json.RawMessage        `json:"data,omitempty"`
 }
 
 // Turn event names.
@@ -95,7 +95,6 @@ const (
 	EventUsage      = "usage"
 	EventPermission = "permission"
 	EventDone       = "done"
-	EventError      = "error"
 )
 
 // Done stop reasons beyond "end_turn".

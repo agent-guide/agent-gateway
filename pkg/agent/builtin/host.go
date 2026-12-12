@@ -11,6 +11,7 @@ import (
 	"github.com/cloudwego/eino/adk"
 
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
+	"github.com/agent-guide/agent-gateway/pkg/agent"
 	"github.com/agent-guide/agent-gateway/pkg/connector/execution"
 )
 
@@ -125,14 +126,13 @@ func (h *Host) StoreContinuationCursor(agentID, requestID string, cursor Continu
 	return h.permissions.storeCursor(agentID, requestID, cursor)
 }
 
-// LoadContinuationCursor reads, but does not consume, the cursor attached to
-// a pending permission. The Host's one-shot checkpoint take owns deletion, so
-// a request rejected before take may be corrected and retried.
-func (h *Host) LoadContinuationCursor(agentID, requestID string) (ContinuationCursor, bool) {
-	if h == nil || h.permissions == nil {
+// LoadContinuationCursor checks the admitted definition before returning run identity.
+func (h *Host) LoadContinuationCursor(a agent.Agent, requestID string) (ContinuationCursor, bool) {
+	p, ok := h.permissions.lookup(a.ID, requestID)
+	if !ok || p.version != Version(a) || p.eventCursor.RunID == "" {
 		return ContinuationCursor{}, false
 	}
-	return h.permissions.loadCursor(agentID, requestID)
+	return p.eventCursor, true
 }
 
 // RuntimeView is the /admin/builtin/runtime payload: per-agent
@@ -207,12 +207,12 @@ func (h *Host) ExpirePermission(agentID, requestID string) bool {
 	if h == nil || h.permissions == nil {
 		return false
 	}
-	p, ok := h.permissions.discard(agentID, requestID)
+	p, ok := h.permissions.take(agentID, requestID)
 	if !ok {
 		return false
 	}
-	_ = h.checkpoints.Delete(context.Background(), requestID)
-	h.sessions.setPendingPermission(p.agentID, p.sessionID, false)
+	_ = h.checkpoints.Delete(context.Background(), p.requestID)
+	h.sessions.unpin(p)
 	h.recordPermissionExpiry(p)
 	return true
 }

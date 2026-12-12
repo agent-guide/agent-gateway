@@ -30,9 +30,12 @@ runtime structure belongs in `docs/architecture/architecture-overview.md`.
   Both force and graceful cancellation must propagate recursively into nested
   topology nodes; cancelling only the outer Runner leaves child model calls alive.
 
-- Coalesce cold builds and fence publication with the full definition
-  fingerprint and Connector generation. Start the deadline before construction.
-  Count active segments across graph replacements.
+- Execute the admitted snapshot. Coalesce cold builds and fence publication
+  with the full definition fingerprint and Connector generation. Start the
+  deadline before queueing or construction. Count active segments across
+  graph replacements. Resolve published LLM routes per call.
+- Ordinary loops default to 10 rounds.
+- Let the public sequencer emit sanitized terminal errors.
 - Use ADK `ShouldRetry` only for `provider.UpstreamError` with status 429
   or 5xx. Skip local HTTP errors.
 

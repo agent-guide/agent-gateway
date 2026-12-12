@@ -4,34 +4,24 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/cloudwego/eino/adk"
-	"github.com/cloudwego/eino/schema"
 
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
 	"github.com/agent-guide/agent-gateway/pkg/agent"
 )
 
 // suspendTurn parks an interrupted interactive turn: it registers the pending
-// permission (fail-closed on capacity), releases the session, and tells the
-// client what needs deciding. priorTranscript carries messages accumulated by
-// earlier segments of the same suspended turn.
-func (h *Host) suspendTurn(ctx context.Context, a agent.Agent, entry *hostEntry, handle *sessionHandle, runID, requestID string, userMsg *schema.Message, priorTranscript []*schema.Message, result turnResult, emit EventSink) error {
+// permission, pins the session and tells the client what needs deciding.
+func (h *Host) suspendTurn(ctx context.Context, a agent.Agent, entry *hostEntry, handle *sessionHandle, runID, checkpointID string, result turnResult, emit EventSink) error {
 	calls := pendingCallsFromInterrupt(result.interrupt)
-	if requestID == "" || len(calls) == 0 {
-		// Only the approval gate interrupts in a builtin graph; anything else
-		// (or an interrupt without a checkpoint id) is unresumable.
-		if requestID != "" {
-			_ = h.checkpoints.Delete(context.Background(), requestID)
-		}
-		handle.release()
-		usage.SpanFromContext(ctx).SetExtension(usage.BuiltinExtension{ResultStatus: "error"})
-		err := fmt.Errorf("builtin agent produced an unsupported interrupt")
-		_ = emit(TurnEvent{Event: EventError, Message: err.Error()})
-		return err
+	if checkpointID == "" || len(calls) == 0 {
+		return fmt.Errorf("builtin agent produced an unsupported interrupt")
 	}
+	requestID := checkpointID
 	perms := a.Runtime.Builtin.Permissions
-	now := nowFunc()
+	now := time.Now()
 	dims, _ := usage.DimensionsFromContext(ctx)
 	pending := &pendingPermission{
 		requestID:        requestID,
@@ -49,29 +39,28 @@ func (h *Host) suspendTurn(ctx context.Context, a agent.Agent, entry *hostEntry,
 		createdAt:        now,
 		expiresAt:        now.Add(permissionTimeout(perms)),
 		calls:            calls,
-		userMsg:          userMsg,
-		transcript:       append(priorTranscript, result.transcript...),
+		transcript:       result.transcript,
 	}
 	h.mu.Lock()
 	if h.closed || h.tracked && h.versions[a.ID] != entry.version {
 		h.mu.Unlock()
-		_ = h.checkpoints.Delete(context.Background(), requestID)
-		handle.release()
 		return fmt.Errorf("%w: builtin definition retired", ErrInvalidRequest)
 	}
 	capReached := h.permissions.register(pending, permissionMaxPending(perms))
 	if !capReached {
-		h.sessions.setPendingPermission(a.ID, handle.sessionID(), true)
+		handle.pin(requestID)
 	}
 	h.mu.Unlock()
 	if capReached {
-		_ = h.checkpoints.Delete(context.Background(), requestID)
-		handle.release()
 		usage.SpanFromContext(ctx).SetExtension(usage.BuiltinExtension{ResultStatus: "error"})
-		_ = emit(TurnEvent{Event: EventError, Message: ErrPermissionCapacity.Error()})
 		return ErrPermissionCapacity
 	}
-	handle.release()
+	delivered := false
+	defer func() {
+		if !delivered {
+			h.ExpirePermission(a.ID, requestID)
+		}
+	}()
 	span := usage.SpanFromContext(ctx)
 	span.AddAnnotation("permission_request_id", requestID)
 	result.eventCounts[EventPermission]++
@@ -81,11 +70,13 @@ func (h *Host) suspendTurn(ctx context.Context, a agent.Agent, entry *hostEntry,
 		ResultStatus:        "interrupted",
 		EventCounts:         result.eventCounts,
 	})
-	if err := emit(TurnEvent{Event: EventPermission, RequestID: requestID, Data: permissionEventData(pending)}); err != nil {
-		h.ExpirePermission(a.ID, requestID)
-		return err
+	view := pendingView(pending)
+	err := emit(TurnEvent{Event: EventPermission, RequestID: requestID, Permission: &view, Data: permissionEventData(view)})
+	if err == nil {
+		err = emit(TurnEvent{Event: EventDone, RequestID: requestID, StopReason: StopReasonPermissionRequired})
 	}
-	return emit(TurnEvent{Event: EventDone, RequestID: requestID, StopReason: StopReasonPermissionRequired})
+	delivered = err == nil
+	return err
 }
 
 func (h *Host) recordPermissionExpiry(p *pendingPermission) {
@@ -117,28 +108,30 @@ func withBuiltinRunDimensions(ctx context.Context, agentID, runID string) contex
 // points; other interrupt sources yield nothing and fail the turn upstream.
 func pendingCallsFromInterrupt(info *adk.InterruptInfo) []pendingCall {
 	var calls []pendingCall
+	seen := map[string]bool{}
 	for _, ic := range info.InterruptContexts {
 		if ic == nil || !ic.IsRootCause {
 			continue
 		}
 		pi, ok := ic.Info.(*permissionInterruptInfo)
-		if !ok {
-			continue
+		if !ok || pi == nil || ic.ID == "" || seen[ic.ID] {
+			return nil
 		}
+		seen[ic.ID] = true
 		calls = append(calls, pendingCall{
-			targetID:    ic.ID,
-			CallID:      pi.CallID,
-			ConnectorID: pi.ConnectorID,
-			ToolName:    pi.ToolName,
-			Arguments:   pi.Arguments,
+			targetID: ic.ID,
+			PendingPermissionCall: PendingPermissionCall{
+				CallID:      pi.CallID,
+				ConnectorID: pi.ConnectorID,
+				ToolName:    pi.ToolName,
+				Arguments:   pi.Arguments},
 		})
 	}
 	return calls
 }
 
 // permissionEventData is the permission SSE event payload.
-func permissionEventData(p *pendingPermission) json.RawMessage {
-	view := pendingView(p)
+func permissionEventData(view PendingPermissionView) json.RawMessage {
 	raw, err := json.Marshal(map[string]any{
 		"expires_at": view.ExpiresAt,
 		"calls":      view.Calls,

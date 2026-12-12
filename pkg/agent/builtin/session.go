@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -20,9 +21,8 @@ var ErrSessionBusy = errors.New("builtin session has a turn in flight")
 // never queued.
 var ErrSessionLimitExceeded = errors.New("builtin agent session limit exceeded")
 
-// Sessions are in-memory conversation histories. eino v0.9.x has no durable
-// Runner session persistence, so PB1 ships documented restart-loss semantics:
-// a gateway restart (or eviction pressure) drops histories.
+// Sessions are in-memory conversation histories. A gateway restart or
+// eviction drops the conversation.
 //
 // Turns on the SAME session are serialized: each session carries a serial
 // slot held for the whole turn, so a later turn always sees the earlier
@@ -48,7 +48,7 @@ type session struct {
 	// pendingPermission pins a suspended interactive turn's session while no
 	// turn holds serial. Without this pin the TTL/cap evictors can delete the
 	// history and task board before the checkpoint is resumed.
-	pendingPermission bool
+	pendingPermission string
 
 	messages   []*schema.Message
 	lastAccess time.Time
@@ -57,8 +57,7 @@ type session struct {
 	taskBoard *planTaskBoard
 }
 
-// sessionStore keys sessions by agent id then session id. It survives
-// definition updates (histories are graph-independent) but not restarts.
+// sessionStore keys sessions by agent id then session id.
 type sessionStore struct {
 	mu     sync.Mutex
 	agents map[string]map[string]*session
@@ -68,87 +67,76 @@ func newSessionStore() *sessionStore {
 	return &sessionStore{agents: map[string]map[string]*session{}}
 }
 
-// sessionHandle is one turn's exclusive hold on a session. Exactly one of
-// commit or release must be called.
+// sessionHandle is one turn's exclusive hold on a session. Always release
+// it after the turn, including when the final event cannot be delivered.
 type sessionHandle struct {
-	store   *sessionStore
-	agentID string
-	sess    *session
+	store *sessionStore
+	sess  *session
 }
 
-// waitCtx is the subset of context.Context begin needs; a parameter type so
-// the wait is explicitly cancellation-driven.
-type waitCtx interface {
-	Done() <-chan struct{}
-	Err() error
+// Serialize each session before competing for agent capacity.
+func (h *Host) beginSession(ctx context.Context, agentID, sessionID string, version DefinitionVersion, limit int) (*sessionHandle, []*schema.Message, error) {
+	h.mu.Lock()
+	if h.closed || h.tracked && h.versions[agentID] != version {
+		h.mu.Unlock()
+		return nil, nil, fmt.Errorf("%w: builtin definition retired", ErrInvalidRequest)
+	}
+	sess, created, err := h.sessions.reserve(agentID, sessionID)
+	h.mu.Unlock()
+	if err != nil {
+		return nil, nil, err
+	}
+	handle := &sessionHandle{store: h.sessions, sess: sess}
+	if !created {
+		select {
+		case sess.serial <- struct{}{}:
+		case <-ctx.Done():
+			h.sessions.mu.Lock()
+			sess.busy--
+			h.sessions.mu.Unlock()
+			return nil, nil, fmt.Errorf("%w: %v", ErrSessionBusy, ctx.Err())
+		}
+	}
+	if limit > 0 && !h.admit(agentID, limit) {
+		handle.release()
+		return nil, nil, ErrTurnLimitExceeded
+	}
+	return handle, append([]*schema.Message(nil), sess.messages...), nil
 }
 
-// begin resolves (or creates) the session and waits for its serial slot. The
-// wait aborts when ctx is cancelled (client disconnect, turn timeout) and
-// releases the busy marker, returning ErrSessionBusy. Creating a session
-// beyond the per-agent cap fails with ErrSessionLimitExceeded when nothing is
-// evictable.
-func (s *sessionStore) begin(ctx waitCtx, agentID, sessionID string) (*sessionHandle, []*schema.Message, error) {
+func (s *sessionStore) reserve(agentID, sessionID string) (*session, bool, error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	byID := s.agents[agentID]
+	s.evictExpiredLocked(byID)
+	if sess := byID[sessionID]; sess != nil {
+		sess.busy++
+		return sess, false, nil
+	}
 	if byID == nil {
 		byID = map[string]*session{}
 		s.agents[agentID] = byID
 	}
-	sess, ok := byID[sessionID]
-	if ok {
-		// Mark the reused session busy before any eviction sweep so the
-		// TTL/cap evictors can never drop the session this turn is about to
-		// continue (evictors skip busy sessions).
-		sess.busy++
+	s.evictForCapLocked(byID)
+	if len(byID) >= maxSessionsPerAgent {
+		return nil, false, ErrSessionLimitExceeded
 	}
-	s.evictExpiredLocked(byID)
-	if !ok {
-		s.evictForCapLocked(byID)
-		if len(byID) >= maxSessionsPerAgent {
-			s.mu.Unlock()
-			return nil, nil, ErrSessionLimitExceeded
-		}
-		if sessionID == "" {
-			sessionID = uuid.NewString()
-		}
-		sess = &session{id: sessionID, serial: make(chan struct{}, 1), lastAccess: time.Now()}
-		byID[sessionID] = sess
-		sess.busy++
+	if sessionID == "" {
+		sessionID = uuid.NewString()
 	}
-	s.mu.Unlock()
-
-	select {
-	case sess.serial <- struct{}{}:
-	case <-ctx.Done():
-		s.mu.Lock()
-		sess.busy--
-		s.mu.Unlock()
-		return nil, nil, fmt.Errorf("%w: %v", ErrSessionBusy, ctx.Err())
-	}
-	s.mu.Lock()
-	sess.lastAccess = time.Now()
-	history := make([]*schema.Message, len(sess.messages))
-	copy(history, sess.messages)
-	s.mu.Unlock()
-	return &sessionHandle{store: s, agentID: agentID, sess: sess}, history, nil
+	sess := &session{id: sessionID, serial: make(chan struct{}, 1), busy: 1, lastAccess: time.Now()}
+	sess.serial <- struct{}{}
+	byID[sessionID] = sess
+	return sess, true, nil
 }
 
-// commit appends the turn's messages and releases the session.
 func (h *sessionHandle) commit(msgs []*schema.Message) {
-	h.store.mu.Lock()
 	h.sess.messages = append(h.sess.messages, msgs...)
 	if over := len(h.sess.messages) - maxSessionMessages; over > 0 {
 		h.sess.messages = append([]*schema.Message(nil), h.sess.messages[over:]...)
 	}
-	h.sess.lastAccess = time.Now()
-	h.sess.busy--
-	h.store.mu.Unlock()
-	<-h.sess.serial
 }
 
-// release ends the turn without appending (failed turns leave the history
-// untouched).
 func (h *sessionHandle) release() {
 	h.store.mu.Lock()
 	h.sess.lastAccess = time.Now()
@@ -171,14 +159,29 @@ func (h *sessionHandle) board() *planTaskBoard {
 	return h.sess.taskBoard
 }
 
-// setPendingPermission pins or unpins a session while an interactive turn is
-// suspended. The session is guaranteed to exist when it is first pinned; an
-// absent session during cleanup is harmless.
-func (s *sessionStore) setPendingPermission(agentID, sessionID string, pending bool) {
+// Pin by request identity. Late cleanup of one approval must never unpin
+// a later round on the same session.
+func (h *sessionHandle) pin(id string) {
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	h.sess.pendingPermission = id
+}
+
+func (h *sessionHandle) pendingID() string {
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	return h.sess.pendingPermission
+}
+
+func (s *sessionStore) unpin(p *pendingPermission) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if sess := s.agents[agentID][sessionID]; sess != nil {
-		sess.pendingPermission = pending
+	s.unpinLocked(p)
+}
+
+func (s *sessionStore) unpinLocked(p *pendingPermission) {
+	if sess := s.agents[p.agentID][p.sessionID]; sess != nil && sess.pendingPermission == p.requestID {
+		sess.pendingPermission = ""
 	}
 }
 
@@ -187,7 +190,7 @@ func (s *sessionStore) setPendingPermission(agentID, sessionID string, pending b
 func (s *sessionStore) evictExpiredLocked(byID map[string]*session) {
 	now := time.Now()
 	for id, sess := range byID {
-		if sess.busy == 0 && !sess.pendingPermission && now.Sub(sess.lastAccess) > sessionIdleTTL {
+		if sess.busy == 0 && sess.pendingPermission == "" && now.Sub(sess.lastAccess) > sessionIdleTTL {
 			delete(byID, id)
 		}
 	}
@@ -202,7 +205,7 @@ func (s *sessionStore) evictForCapLocked(byID map[string]*session) {
 		oldestID := ""
 		var oldest time.Time
 		for id, sess := range byID {
-			if sess.busy > 0 || sess.pendingPermission {
+			if sess.busy > 0 || sess.pendingPermission != "" {
 				continue
 			}
 			if oldestID == "" || sess.lastAccess.Before(oldest) {

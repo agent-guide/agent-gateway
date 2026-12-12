@@ -525,7 +525,9 @@ func TestSessionWaitIsCancellableAndHoldsNoConcurrencySlot(t *testing.T) {
 	waiterDone := make(chan error, 1)
 	go func() {
 		s := &collectedEvents{}
-		waiterDone <- host.ServeTurn(context.Background(), "waiter", TurnRequest{SessionID: sessionID, Input: "queued"}, s.sink)
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		defer cancel()
+		waiterDone <- host.ServeTurn(ctx, "waiter", TurnRequest{SessionID: sessionID, Input: "queued"}, s.sink)
 	}()
 
 	// While the slow turn runs and the same-session turn waits, a DIFFERENT

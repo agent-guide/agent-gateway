@@ -38,6 +38,16 @@ type Set struct {
 	err     error
 }
 
+type publishedAgents struct{ manager *agentpkg.Manager }
+
+func (p publishedAgents) Get(_ context.Context, id string) (agentpkg.Agent, error) {
+	a, ok := p.manager.GetSnapshot(id)
+	if !ok {
+		return agentpkg.Agent{}, agentpkg.ErrAgentNotConfigured
+	}
+	return a, p.manager.CheckExecution(a)
+}
+
 func Assemble(ctx context.Context, opts AssemblyOptions) (_ *Set, result error) {
 	set := &Set{ACP: acpsession.NewManager(), HTTP: NewHTTPRuntimeManager(opts.Agents, opts.Credentials, nil, opts.Controls.Logger)}
 	defer func() {
@@ -46,7 +56,7 @@ func Assemble(ctx context.Context, opts AssemblyOptions) (_ *Set, result error) 
 		}
 	}()
 	if opts.Agents != nil {
-		opts.Builtin.Agents = opts.Agents
+		opts.Builtin.Agents = publishedAgents{opts.Agents}
 		set.Builtin = builtinhost.NewHost(opts.Builtin)
 		opts.Controls.CheckExecution = opts.Agents.CheckExecution
 	}

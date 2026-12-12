@@ -1,7 +1,6 @@
 package builtin
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,47 +13,17 @@ type turnResult struct {
 	modelSteps  int
 	toolSteps   int
 	eventCounts map[string]int
-	transcript  []*schema.Message
+	// Complete exchange from the initial user message through all segments.
+	transcript []*schema.Message
 	// interrupt is set when the run suspended on a checkpoint interrupt
 	// instead of completing (§5.7.7).
 	interrupt *adk.InterruptInfo
 }
 
-// runTurn drives one ADK run and maps agent events onto the turn event
-// vocabulary. A panicking agent fails the turn, never the gateway process.
-func (h *Host) runTurn(ctx context.Context, entry *hostEntry, input []*schema.Message, emit EventSink, opts ...adk.AgentRunOption) (result turnResult, err error) {
-	result.eventCounts = map[string]int{}
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("builtin agent panicked: %v", r)
-		}
-	}()
-	iter := entry.runner.Run(ctx, input, opts...)
-	err = h.driveIter(iter, emit, &result)
-	return result, err
-}
-
-// resumeTurn continues a checkpointed run with per-interrupt-point resume
-// targets.
-func (h *Host) resumeTurn(ctx context.Context, entry *hostEntry, requestID string, targets map[string]any, emit EventSink, opts ...adk.AgentRunOption) (result turnResult, err error) {
-	result.eventCounts = map[string]int{}
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("builtin agent panicked: %v", r)
-		}
-	}()
-	iter, err := entry.runner.ResumeWithParams(ctx, requestID, &adk.ResumeParams{Targets: targets}, opts...)
-	if err != nil {
-		return result, fmt.Errorf("resume builtin turn: %w", err)
-	}
-	err = h.driveIter(iter, emit, &result)
-	return result, err
-}
-
 // driveIter consumes one run's event stream. Interrupt actions are recorded
 // on the result rather than treated as errors — the runner has already saved
 // the checkpoint by the time the event surfaces.
-func (h *Host) driveIter(iter *adk.AsyncIterator[*adk.AgentEvent], emit EventSink, result *turnResult) error {
+func driveIter(iter *adk.AsyncIterator[*adk.AgentEvent], emit EventSink, result *turnResult) error {
 	countingEmit := func(ev TurnEvent) error {
 		result.eventCounts[ev.Event]++
 		return emit(ev)
@@ -77,7 +46,7 @@ func (h *Host) driveIter(iter *adk.AsyncIterator[*adk.AgentEvent], emit EventSin
 		if event.Output == nil || event.Output.MessageOutput == nil {
 			continue
 		}
-		msg, emitErr := h.emitMessageOutput(event.Output.MessageOutput, countingEmit, result)
+		msg, emitErr := emitMessageOutput(event.Output.MessageOutput, countingEmit, result)
 		if emitErr != nil {
 			return emitErr
 		}
@@ -90,7 +59,7 @@ func (h *Host) driveIter(iter *adk.AsyncIterator[*adk.AgentEvent], emit EventSin
 
 // emitMessageOutput maps one agent message (streaming or complete) onto turn
 // events and returns the complete message for the session transcript.
-func (h *Host) emitMessageOutput(out *adk.MessageVariant, emit EventSink, result *turnResult) (*schema.Message, error) {
+func emitMessageOutput(out *adk.MessageVariant, emit EventSink, result *turnResult) (*schema.Message, error) {
 	msg := out.Message
 	if out.IsStreaming {
 		var chunks []*schema.Message

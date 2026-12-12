@@ -63,9 +63,7 @@ func (h *Host) PrepareDefinitions(_ context.Context, agents []agent.Agent) agent
 		h.permissions.mu.Unlock()
 		h.sessions.mu.Lock()
 		for _, p := range retired {
-			if session := h.sessions.agents[p.agentID][p.sessionID]; session != nil {
-				session.pendingPermission = false
-			}
+			h.sessions.unpinLocked(p)
 		}
 		for _, id := range removed {
 			delete(h.sessions.agents, id)

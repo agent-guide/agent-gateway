@@ -23,9 +23,6 @@ const (
 	defaultMaxPending        = 32
 )
 
-// nowFunc is the permission clock; tests override it to drive TTL expiry.
-var nowFunc = time.Now
-
 // permissionInterruptInfo is the user-facing payload the approval gate
 // attaches to its interrupt. It travels inside the checkpoint (gob), so the
 // type is registered for serialization.
@@ -95,6 +92,39 @@ func (t *gatedTool) InvokableRun(ctx context.Context, argumentsInJSON string, op
 	})
 }
 
+func (p TurnPermission) allowedCalls(known map[string]struct{}) (map[string]bool, error) {
+	if p.Outcome != "" && (p.Outcome != "cancel" || len(p.Decisions) > 0) {
+		return nil, fmt.Errorf("%w: invalid permission outcome", ErrInvalidRequest)
+	}
+	allowed := make(map[string]bool, len(p.Decisions))
+	for _, d := range p.Decisions {
+		if _, ok := known[d.CallID]; !ok || d.CallID == "" {
+			return nil, fmt.Errorf("%w: unknown permission action", ErrInvalidRequest)
+		}
+		if _, dup := allowed[d.CallID]; dup || d.Outcome != "allow" && d.Outcome != "deny" {
+			return nil, fmt.Errorf("%w: invalid permission decision", ErrInvalidRequest)
+		}
+		allowed[d.CallID] = d.Outcome == "allow"
+	}
+	return allowed, nil
+}
+
+func (p *pendingPermission) resumeTargets(perm *TurnPermission) (map[string]any, error) {
+	known := make(map[string]struct{}, len(p.calls))
+	for _, c := range p.calls {
+		known[c.CallID] = struct{}{}
+	}
+	allowed, err := perm.allowedCalls(known)
+	if err != nil {
+		return nil, err
+	}
+	targets := make(map[string]any, len(p.calls))
+	for _, c := range p.calls {
+		targets[c.targetID] = &permissionDecision{Allow: allowed[c.CallID]}
+	}
+	return targets, nil
+}
+
 // memCheckPointStore is the in-process ADK checkpoint store. Entries are
 // transient interrupt state with the same restart-loss semantics as sessions;
 // durable Runner persistence waits for eino v0.10 and this store is the swap
@@ -132,16 +162,10 @@ func (s *memCheckPointStore) Delete(_ context.Context, checkPointID string) erro
 // pendingCall is one gated tool call awaiting a decision.
 type pendingCall struct {
 	// targetID is the InterruptCtx address id — the ResumeParams.Targets key.
-	targetID    string
-	CallID      string `json:"call_id"`
-	ConnectorID string `json:"connector_id"`
-	ToolName    string `json:"name"`
-	Arguments   string `json:"arguments,omitempty"`
+	targetID string
+	PendingPermissionCall
 }
 
-// pendingPermission is one suspended turn: the checkpoint id doubles as the
-// request id, and the entry carries everything the resumed completion needs
-// to commit the full exchange.
 type pendingPermission struct {
 	requestID   string
 	agentID     string
@@ -164,7 +188,6 @@ type pendingPermission struct {
 	expiresAt        time.Time
 	createdAt        time.Time
 	calls            []pendingCall
-	userMsg          *schema.Message
 	transcript       []*schema.Message
 }
 
@@ -208,28 +231,26 @@ func (r *permissionRegistry) register(p *pendingPermission, maxPending int) bool
 			live++
 		}
 	}
-	// A re-interrupt re-registers under its original request id; replacing an
-	// entry never counts against the cap.
-	if _, replacing := r.byRequest[p.requestID]; !replacing && live >= maxPending {
+	if live >= maxPending || r.byRequest[p.requestID] != nil {
 		return true
 	}
 	r.byRequest[p.requestID] = p
 	return false
 }
 
-// take removes and returns the pending permission (one-shot, fail-closed:
-// whatever happens next, the entry cannot resolve twice).
-func (r *permissionRegistry) take(requestID string) (*pendingPermission, bool) {
+// Return a copy while the registry may still update its cursor.
+func (r *permissionRegistry) lookup(agentID, requestID string) (*pendingPermission, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	p, ok := r.byRequest[requestID]
-	if ok {
-		delete(r.byRequest, requestID)
+	p := r.byRequest[requestID]
+	if p == nil || p.agentID != agentID {
+		return nil, false
 	}
-	return p, ok
+	copy := *p
+	return &copy, true
 }
 
-func (r *permissionRegistry) discard(agentID, requestID string) (*pendingPermission, bool) {
+func (r *permissionRegistry) take(agentID, requestID string) (*pendingPermission, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p := r.byRequest[requestID]
@@ -249,28 +270,6 @@ func (r *permissionRegistry) storeCursor(agentID, requestID string, cursor Conti
 	}
 	p.eventCursor = cursor
 	return true
-}
-
-func (r *permissionRegistry) loadCursor(agentID, requestID string) (ContinuationCursor, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	p := r.byRequest[requestID]
-	if p == nil || p.agentID != agentID || p.eventCursor.RunID == "" {
-		return ContinuationCursor{}, false
-	}
-	return p.eventCursor, true
-}
-
-// liveForSession returns the live pending request id bound to a session.
-func (r *permissionRegistry) liveForSession(agentID, sessionID string) (string, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for id, p := range r.byRequest {
-		if p.agentID == agentID && p.sessionID == sessionID {
-			return id, true
-		}
-	}
-	return "", false
 }
 
 // PendingPermissionView is the admin runtime view of one suspended turn.
@@ -313,12 +312,7 @@ func pendingView(p *pendingPermission) PendingPermissionView {
 		Calls:     make([]PendingPermissionCall, 0, len(p.calls)),
 	}
 	for _, c := range p.calls {
-		view.Calls = append(view.Calls, PendingPermissionCall{
-			CallID:      c.CallID,
-			ConnectorID: c.ConnectorID,
-			ToolName:    c.ToolName,
-			Arguments:   c.Arguments,
-		})
+		view.Calls = append(view.Calls, c.PendingPermissionCall)
 	}
 	return view
 }

@@ -790,8 +790,8 @@ func (b *BuiltinBackend) storeBuiltinContinuation(token string, continuation bui
 }
 
 type builtinTurnServer interface {
-	ServeTurn(context.Context, string, builtinhost.TurnRequest, builtinhost.EventSink) error
-	LoadContinuationCursor(string, string) (builtinhost.ContinuationCursor, bool)
+	ServeDefinition(context.Context, agentpkg.Agent, builtinhost.TurnRequest, builtinhost.EventSink) error
+	LoadContinuationCursor(agentpkg.Agent, string) (builtinhost.ContinuationCursor, bool)
 	StoreContinuationCursor(string, string, builtinhost.ContinuationCursor) bool
 }
 
@@ -946,7 +946,7 @@ func (b *BuiltinBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req ag
 			}
 		}()
 	}
-	err := b.host.ServeTurn(ctx, a.ID, nativeReq, func(ev builtinhost.TurnEvent) error {
+	err := b.host.ServeDefinition(ctx, a, nativeReq, func(ev builtinhost.TurnEvent) error {
 		registeredPermission := false
 		if ev.SessionID != "" && b.runs != nil {
 			b.runs.SetSession(a.ID, req.RunID, ev.SessionID)
@@ -1173,8 +1173,8 @@ func (b *BuiltinBackend) Health(_ context.Context, a agentpkg.Agent) (agentexecu
 	return agentexecution.Health{Healthy: true, State: agentexecution.RuntimeStateReady, CheckedAt: time.Now().UTC()}, nil
 }
 
-func (b *BuiltinBackend) LoadContinuationCursor(_ context.Context, a agentpkg.Agent, requestID string) (agentexecution.EventCursor, error) {
-	cursor, ok := b.host.LoadContinuationCursor(a.ID, strings.TrimSpace(requestID))
+func (b *BuiltinBackend) LoadContinuationCursor(ctx context.Context, a agentpkg.Agent, requestID string) (agentexecution.EventCursor, error) {
+	cursor, ok := b.host.LoadContinuationCursor(a, strings.TrimSpace(requestID))
 	if !ok {
 		return agentexecution.EventCursor{}, agentexecution.NewError(agentexecution.ErrorPermissionNotFound, "permission continuation not found")
 	}
@@ -1263,11 +1263,10 @@ func commonACPEvent(ev acpsession.TurnEvent) agentexecution.TurnEvent {
 
 func commonBuiltinEvent(ev builtinhost.TurnEvent) agentexecution.TurnEvent {
 	data := ev.Data
-	if len(data) == 0 && (ev.StopReason != "" || ev.Message != "") {
+	if ev.StopReason != "" {
 		data, _ = json.Marshal(struct {
-			StopReason string `json:"stop_reason,omitempty"`
-			Message    string `json:"message,omitempty"`
-		}{ev.StopReason, ev.Message})
+			StopReason string `json:"stop_reason"`
+		}{ev.StopReason})
 	}
 	return agentexecution.TurnEvent{Event: ev.Event, RunID: ev.RunID, SessionID: ev.SessionID, RequestID: ev.RequestID, Text: ev.Text, Data: data}
 }

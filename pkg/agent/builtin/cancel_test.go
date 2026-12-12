@@ -124,8 +124,8 @@ func TestServeTurnForceCancel(t *testing.T) {
 			if inflight[0].Operation != "turn" {
 				t.Fatalf("in-flight operation = %q, want %q", inflight[0].Operation, "turn")
 			}
-			if !strings.HasPrefix(inflight[0].RunID, "run-") || !strings.HasPrefix(inflight[0].RequestID, "perm-") {
-				t.Fatalf("in-flight correlation = %+v, want allocated run and permission request ids", inflight[0])
+			if !strings.HasPrefix(inflight[0].RunID, "run-") || inflight[0].RequestID != "" {
+				t.Fatalf("in-flight correlation = %+v, want run ID only before an interrupt", inflight[0])
 			}
 			break
 		}
