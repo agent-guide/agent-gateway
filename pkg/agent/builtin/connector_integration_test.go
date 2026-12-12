@@ -231,9 +231,7 @@ func TestBuiltinDefinitionRetiresGraphsAndOnlyOldPermissions(t *testing.T) {
 	if _, ok := host.checkpoints.data[nextID]; ok {
 		t.Fatal("intermediate checkpoint retained")
 	}
-	stale := a
-	stale.UpdatedAt = stale.UpdatedAt.Add(-time.Second)
-	if err := host.GuardContinuation(a.ID, Version(stale), func() error { t.Fatal("stale definition registered continuation"); return nil }); err == nil {
+	if err := host.GuardContinuation(a.ID, old.RequestID, "retired-token", func() error { t.Fatal("stale definition registered continuation"); return nil }); err == nil {
 		t.Fatal("stale registration accepted")
 	}
 	cleanup = host.PrepareDefinitions(t.Context(), nil)()

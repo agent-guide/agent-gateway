@@ -12,12 +12,15 @@ ACP, builtin and HTTP adapters share injected RunRegistry, PermissionBroker and
 CheckExecution admission. They do not create private copies of shared controls.
 Agent definition listeners prepare off-lock, commit bounded in-memory changes,
 and retire external resources in cleanup. Builtin definition commits claim only
-old broker/decided continuations; delayed cleanup must preserve permissions from
+old broker continuations, including staged Admin decisions. The broker keeps
+their original expiry until the owning route, VirtualKey, Agent runtime and
+run claim the resume. Pass the claimed opaque token only to the Host that
+bound it. Validate options and action IDs before consumption.
+Delayed cleanup must preserve permissions from
 new definitions. Registration uses the Host definition guard to prevent late
 old turns from registering after retirement. HTTP common turns and native A2A proxy
 share one HTTPRuntimeManager, Card generation and credential listener.
 
-Use the Host action ID for each builtin approval decision. Model call IDs may repeat.
 Trusted client scope includes Route, VirtualKey, Agent ID and runtime definition.
 Do not derive ownership from caller-supplied session or permission identifiers.
 ACP's process-local native ownership proof remains separate from HTTP context/task

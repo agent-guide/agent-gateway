@@ -240,18 +240,10 @@ func (g *AgentGateway) CloseContext(ctx context.Context) (result error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	// Stop new permission publications and drain every pending continuation
-	// before tearing down either native runtime. Claimed builtin decisions live
-	// outside the pending broker and are discarded explicitly as well.
+	// The broker drains both undecided and Admin-decided continuations
+	// before either native runtime is torn down.
 	if g.permissionBroker != nil {
 		g.permissionBroker.Close(agentexecution.WithPermissionSource(context.Background(), "process_shutdown"))
-	}
-	if g.runtimeRegistry != nil {
-		if backend, err := g.runtimeRegistry.Resolve(agentpkg.RuntimeTypeBuiltin); err == nil {
-			if discarder, ok := backend.(interface{ DiscardAllContinuations() }); ok {
-				discarder.DiscardAllContinuations()
-			}
-		}
 	}
 
 	if g.virtualKeyManager != nil {

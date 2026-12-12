@@ -37,7 +37,8 @@ type PendingPermission struct {
 	ResumeMode  PermissionResumeMode `json:"resume_mode"`
 	// TTL is an internal registration hint. When ExpiresAt is omitted, the
 	// broker derives it from its injectable clock and this duration.
-	TTL time.Duration `json:"-"`
+	TTL         time.Duration `json:"-"`
+	ClientScope string        `json:"-"`
 }
 
 // ContinuationResolver resolves an opaque token through a backend-owned store.
@@ -47,13 +48,19 @@ type ContinuationResolver interface {
 	// ValidateContinuationDecision must be pure. The broker invokes it while
 	// holding the claim lock so invalid input cannot consume a one-shot claim.
 	ValidateContinuationDecision(string, PendingPermission, PermissionDecision) error
-	ResolveContinuation(context.Context, string, PermissionDecision, time.Time) error
 	ExpireContinuation(context.Context, string) error
 }
 
+type immediateResolver interface {
+	ResolveContinuation(context.Context, string, PermissionDecision, time.Time) error
+}
+
 type permissionEntry struct {
-	info  PendingPermission
-	token string
+	// An Admin decision for a new stream remains subject to the original
+	// expiry, cancellation and definition drain until the stream claims it.
+	decision *PermissionDecision
+	info     PendingPermission
+	token    string
 }
 
 // PermissionBroker is the sole owner of pending/claimable permission state.
@@ -143,6 +150,9 @@ func (b *PermissionBroker) Register(info PendingPermission, token string, resolv
 	if b == nil || resolver == nil || strings.TrimSpace(token) == "" || strings.TrimSpace(info.AgentID) == "" || strings.TrimSpace(info.RuntimeType) == "" || !ValidRunID(strings.TrimSpace(info.RunID)) {
 		return "", NewError(ErrorInvalidRequest, "invalid permission registration")
 	}
+	if _, ok := resolver.(immediateResolver); info.ResumeMode != PermissionResumeNewStream && !ok {
+		return "", NewError(ErrorInvalidRequest, "active-stream permissions require an immediate resolver")
+	}
 	now := b.now().UTC()
 	if info.CreatedAt.IsZero() {
 		info.CreatedAt = now
@@ -178,7 +188,7 @@ func (b *PermissionBroker) Register(info PendingPermission, token string, resolv
 		return "", NewError(ErrorInvalidRequest, "permission request is already registered")
 	}
 	b.resolvers[info.RuntimeType] = resolver
-	b.pending[requestID] = &permissionEntry{info: info, token: strings.TrimSpace(token)}
+	b.pending[requestID] = &permissionEntry{info: clonePendingPermission(info), token: strings.TrimSpace(token)}
 	delete(b.claimed, requestID)
 	delete(b.expired, requestID)
 	// Gateway reset installs an idle broker for possible reuse. Start the
@@ -201,8 +211,10 @@ func (b *PermissionBroker) List(agentID string) []PendingPermission {
 	defer b.mu.Unlock()
 	out := []PendingPermission{}
 	for _, e := range b.pending {
-		if e.info.AgentID == strings.TrimSpace(agentID) && now.Before(e.info.ExpiresAt) {
-			out = append(out, clonePendingPermission(e.info))
+		if e.decision == nil && e.info.AgentID == strings.TrimSpace(agentID) && now.Before(e.info.ExpiresAt) {
+			info := clonePendingPermission(e.info)
+			info.ClientScope = ""
+			out = append(out, info)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].RequestID < out[j].RequestID })
@@ -238,13 +250,17 @@ func (b *PermissionBroker) LookupPermission(requestID string) (PermissionCorrela
 }
 
 func (b *PermissionBroker) Resolve(ctx context.Context, agentID string, decision PermissionDecision) error {
-	e, err := b.claim(strings.TrimSpace(agentID), strings.TrimSpace(decision.RequestID), false, &decision)
+	e, err := b.claim(strings.TrimSpace(agentID), strings.TrimSpace(decision.RequestID), &decision, nil)
 	if err != nil {
 		b.audit(agentID, decision.RequestID, permissionSource(ctx), string(PublicError(err).ErrorType))
 		return err
 	}
-	resolver := b.resolver(e.info.RuntimeType)
-	if resolver == nil {
+	if e.info.ResumeMode == PermissionResumeNewStream {
+		b.audit(agentID, decision.RequestID, permissionSource(ctx), "resolved")
+		return nil
+	}
+	resolver, ok := b.resolver(e.info.RuntimeType).(immediateResolver)
+	if !ok {
 		err = NewError(ErrorPermissionNotFound, "permission continuation not found")
 	} else {
 		err = resolver.ResolveContinuation(ctx, e.token, decision, e.info.ExpiresAt)
@@ -258,7 +274,7 @@ func (b *PermissionBroker) Resolve(ctx context.Context, agentID string, decision
 }
 
 func (b *PermissionBroker) Expire(ctx context.Context, agentID, requestID string) error {
-	e, err := b.claim(strings.TrimSpace(agentID), strings.TrimSpace(requestID), true, nil)
+	e, err := b.claim(strings.TrimSpace(agentID), strings.TrimSpace(requestID), nil, nil)
 	if err != nil {
 		return err
 	}
@@ -422,19 +438,52 @@ func (b *PermissionBroker) Close(ctx context.Context) {
 	})
 }
 
-func (b *PermissionBroker) claim(agentID, requestID string, expiry bool, decision *PermissionDecision) (*permissionEntry, error) {
+// ResumeBinding comes from the admitted Agent and the restored run cursor.
+type ResumeBinding struct {
+	AgentID, RunID, SessionID, ClientScope string
+}
+
+// ClaimResume validates and removes one new-stream decision atomically. An
+// existing operator decision is authoritative and cannot be overwritten.
+func (b *PermissionBroker) ClaimResume(ctx context.Context, binding ResumeBinding, decision PermissionDecision) (string, PermissionDecision, error) {
+	decision.RequestID = strings.TrimSpace(decision.RequestID)
+	e, err := b.claim(binding.AgentID, decision.RequestID, &decision, &binding)
+	if err != nil {
+		b.audit(binding.AgentID, decision.RequestID, permissionSource(ctx), string(PublicError(err).ErrorType))
+		return "", PermissionDecision{}, err
+	}
+	if e.decision != nil {
+		decision = *e.decision
+	} else {
+		b.audit(binding.AgentID, decision.RequestID, permissionSource(ctx), "resolved")
+	}
+	return e.token, decision, nil
+}
+
+func (b *PermissionBroker) claim(agentID, requestID string, decision *PermissionDecision, resume *ResumeBinding) (*permissionEntry, error) {
 	if b == nil || requestID == "" {
 		return nil, NewError(ErrorPermissionNotFound, "permission request not found")
 	}
-	now := b.now().UTC()
 	b.mu.Lock()
+	now := b.now().UTC()
 	b.sweepExpiredLocked(now)
 	e := b.pending[requestID]
 	if e != nil && e.info.AgentID != agentID {
 		e = nil
 	}
+	if e != nil && resume != nil && (e.info.ResumeMode != PermissionResumeNewStream || e.info.RunID != resume.RunID || e.info.ClientScope != resume.ClientScope || resume.SessionID != "" && e.info.SessionID != resume.SessionID) {
+		e = nil
+	}
 	expiredNow := e != nil && !now.Before(e.info.ExpiresAt)
 	if e != nil && !expiredNow && decision != nil {
+		if resume != nil && e.decision != nil && (decision.Outcome != "" || len(decision.Decisions) != 0) {
+			b.mu.Unlock()
+			return nil, NewError(ErrorInvalidRequest, "resume an existing decision with only the request id")
+		}
+		if resume == nil && e.decision != nil {
+			b.mu.Unlock()
+			return nil, NewError(ErrorPermissionNotFound, "permission already decided")
+		}
 		resolver := b.resolvers[e.info.RuntimeType]
 		if resolver == nil {
 			b.mu.Unlock()
@@ -444,11 +493,19 @@ func (b *PermissionBroker) claim(agentID, requestID string, expiry bool, decisio
 			b.mu.Unlock()
 			return nil, err
 		}
+		if resume == nil && e.info.ResumeMode == PermissionResumeNewStream {
+			copy := *decision
+			copy.RequestID = requestID
+			copy.Decisions = append([]PermissionActionDecision(nil), decision.Decisions...)
+			e.decision = &copy
+			b.mu.Unlock()
+			return e, nil
+		}
 	}
 	if e != nil {
 		delete(b.pending, requestID)
 		b.claimed[requestID] = claimedPermissionFrom(e.info, now)
-		if expiry || expiredNow {
+		if decision == nil || expiredNow {
 			b.expired[requestID] = expiredPermission{agentID: e.info.AgentID, at: now}
 		}
 	}

@@ -38,8 +38,15 @@ func (h *Host) PrepareDefinitions(_ context.Context, agents []agent.Agent) agent
 			return nil
 		}
 		var removed []string
+		var cleanups []agent.DefinitionCleanup
 		for id, old := range h.versions {
-			if v, ok := next[id]; !ok || v.runtime != old.runtime {
+			v, ok := next[id]
+			if h.claimPermissions != nil && (!ok || old != v) {
+				if cleanup := h.claimPermissions(id); cleanup != nil {
+					cleanups = append(cleanups, cleanup)
+				}
+			}
+			if !ok || v.runtime != old.runtime {
 				removed = append(removed, id)
 			}
 		}
@@ -72,7 +79,10 @@ func (h *Host) PrepareDefinitions(_ context.Context, agents []agent.Agent) agent
 		h.versions = next
 		h.tracked = true
 		h.mu.Unlock()
-		return func(context.Context) {
+		return func(ctx context.Context) {
+			for _, cleanup := range cleanups {
+				cleanup(ctx)
+			}
 			for _, p := range retired {
 				_ = h.checkpoints.Delete(context.Background(), p.checkpointID)
 				h.recordPermissionExpiry(p)
@@ -115,11 +125,17 @@ func (h *Host) CloseContext(ctx context.Context) error {
 
 // GuardContinuation registers bounded permission state atomically with definition
 // retirement. The callback must perform only in-memory work.
-func (h *Host) GuardContinuation(id string, version DefinitionVersion, register func() error) error {
+func (h *Host) GuardContinuation(agentID, requestID, token string, register func() error) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.closed || h.tracked && h.versions[id] != version {
-		return fmt.Errorf("%w: builtin definition retired", ErrInvalidRequest)
+	h.permissions.mu.Lock()
+	p := h.permissions.byRequest[requestID]
+	if h.closed || token == "" || p == nil || p.agentID != agentID ||
+		p.brokerToken != "" || (h.tracked && h.versions[agentID] != p.version) {
+		h.permissions.mu.Unlock()
+		return fmt.Errorf("%w: builtin permission unavailable", ErrInvalidRequest)
 	}
+	p.brokerToken = token
+	h.permissions.mu.Unlock()
 	return register()
 }

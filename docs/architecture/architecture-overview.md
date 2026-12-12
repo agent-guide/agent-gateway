@@ -817,8 +817,8 @@ Sessions bind the route, VirtualKey, Agent and runtime. Metadata edits retain
 history. Runtime changes retire it. The root ADK history after summarization
 is committed on successful completion. History retains whole turns within
 200 messages and 4 MiB. Each Connector Lease gates execution before opening
-its usage span, including custom factory calls.
-Admin rejects null bodies and unknown or
+its usage span, including custom factory calls. The broker owns decisions,
+expiry and one-shot resume. Admin rejects null bodies and unknown or
 repeated decision fields before contacting the broker. AT checks duplicate
 fields across the builtin turn envelope and in ACP permission decisions.
 The Host owns private ADK checkpoints and pins

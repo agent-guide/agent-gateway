@@ -57,6 +57,12 @@ func Assemble(ctx context.Context, opts AssemblyOptions) (_ *Set, result error) 
 	}()
 	if opts.Agents != nil {
 		opts.Builtin.Agents = publishedAgents{opts.Agents}
+		if broker := opts.Controls.Permissions; broker != nil {
+			opts.Builtin.ClaimPermissions = func(id string) agentpkg.DefinitionCleanup {
+				expire := broker.ClaimAgent(id)
+				return func(ctx context.Context) { expire(agentexecution.WithPermissionSource(ctx, "definition_update")) }
+			}
+		}
 		set.Builtin = builtinhost.NewHost(opts.Builtin)
 		opts.Controls.CheckExecution = opts.Agents.CheckExecution
 	}
@@ -64,7 +70,6 @@ func Assemble(ctx context.Context, opts AssemblyOptions) (_ *Set, result error) 
 	if opts.ACPRuntime != nil {
 		server = opts.ACPRuntime
 	}
-	var builtinBackend *BuiltinBackend
 	acp := NewACPBackend(server, opts.Controls)
 	set.acp = acp
 	if opts.ACPLaunchers != nil {
@@ -72,7 +77,7 @@ func Assemble(ctx context.Context, opts AssemblyOptions) (_ *Set, result error) 
 	}
 	backends := []agentexecution.Backend{acp}
 	if set.Builtin != nil {
-		builtinBackend = NewBuiltinBackend(set.Builtin, opts.Controls)
+		builtinBackend := NewBuiltinBackend(set.Builtin, opts.Controls)
 		backends = append(backends, builtinBackend)
 	}
 	http := agentexecution.Backend(NewHTTPBackend(set.HTTP, opts.Controls))
@@ -88,52 +93,8 @@ func Assemble(ctx context.Context, opts AssemblyOptions) (_ *Set, result error) 
 	}
 	if opts.Agents != nil {
 		if set.Builtin != nil {
-			previous := opts.Agents.Snapshot()
-			listener := func(ctx context.Context, agents []agentpkg.Agent) agentpkg.DefinitionCommit {
-				commit := set.Builtin.PrepareDefinitions(ctx, agents)
-				var changed []string
-				for _, old := range previous {
-					if old.Runtime.Type != agentpkg.RuntimeTypeBuiltin {
-						continue
-					}
-					same := false
-					for _, next := range agents {
-						if next.ID == old.ID && next.Runtime.Type == agentpkg.RuntimeTypeBuiltin && !next.Disabled && next.UpdatedAt.Equal(old.UpdatedAt) {
-							same = true
-							break
-						}
-					}
-					if !same {
-						changed = append(changed, old.ID)
-					}
-				}
-				return func() agentpkg.DefinitionCleanup {
-					cleanup := commit()
-					var claimed []func(context.Context) int
-					var continuations []func()
-					for _, id := range changed {
-						if opts.Controls.Permissions != nil {
-							claimed = append(claimed, opts.Controls.Permissions.ClaimAgent(id))
-						}
-						continuations = append(continuations, builtinBackend.claimAgentContinuations(id))
-					}
-					previous = agents
-					return func(ctx context.Context) {
-						for _, expire := range claimed {
-							expire(agentexecution.WithPermissionSource(ctx, "definition_update"))
-						}
-						for _, expire := range continuations {
-							expire()
-						}
-
-						if cleanup != nil {
-							cleanup(ctx)
-						}
-					}
-				}
-			}
-			opts.Agents.AddDefinitionListener(listener)
-			cleanup := listener(ctx, previous)()
+			opts.Agents.AddDefinitionListener(set.Builtin.PrepareDefinitions)
+			cleanup := set.Builtin.PrepareDefinitions(ctx, opts.Agents.Snapshot())()
 			if cleanup != nil {
 				cleanup(ctx)
 			}

@@ -548,13 +548,15 @@ or trace-link data. Gateway shutdown closes the broker first, rejects late
 publications, drains pending continuations, and then tears down the runtimes.
 
 ACP advertises `resume_mode=active_stream` and delivers a claimed decision to
-its live waiter. Builtin advertises `resume_mode=new_stream`: an Admin decision
-stores a validated, decided continuation without running it, and a later
-AgentRoute `POST /turn` consumes it while owning the continuation SSE stream.
-A decision submitted on builtin `POST /turn` claims and consumes in that same
-request. The Admin endpoint never starts a builtin continuation in the
-background because the gateway has no caller-independent business execution
-owner or headless event sink.
+its live waiter. Builtin advertises `resume_mode=new_stream`. The broker
+keeps a validated Admin decision until the owning client resumes or the
+original deadline expires. The Admin response sets `resume_required`.
+An AgentRoute `POST /turn` with just the permission request ID consumes
+that stored decision. An undecided approval can instead be decided and
+consumed in the same request. Both paths validate the trusted client scope,
+run and session first. Each new interrupt rotates the public request ID
+and assigns distinct opaque action IDs to individual ADK interrupt targets.
+See [builtin tool permissions](builtin-agent-runtime.md#9-interrupt-and-human-in-the-loop-tool-permissions).
 
 ### 5.5 Agent Policy
 
@@ -562,7 +564,8 @@ Agent policy is external governance. It should control the resources and
 operator boundaries around the agent, not the internal reasoning algorithm.
 
 `policy.max_agent_depth` is checked by the builtin host against trusted
-execution dimensions. It is not currently enforced by the ACP or HTTP backend.
+execution dimensions before a fresh or resumed turn and on nested declared
+model and tool calls. ACP and HTTP do not currently enforce the Agent policy.
 The independent process-level `metrics.max_agent_depth` limit checks incoming
 `X-Agent-Depth` at the dispatcher across ingress routes. These limits have
 different owners and are not merged or expanded to other runtimes.

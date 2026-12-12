@@ -698,15 +698,6 @@ type BuiltinBackend struct {
 	permissions    *agentexecution.PermissionBroker
 	continuationMu sync.Mutex
 	continuations  map[string]builtinPermissionContinuation
-	decidedMu      sync.Mutex
-	decided        map[string]decidedPermission
-}
-
-type decidedPermission struct {
-	decision  agentexecution.PermissionDecision
-	agentID   string
-	runID     string
-	expiresAt time.Time
 }
 
 type builtinPermissionContinuation struct {
@@ -714,16 +705,6 @@ type builtinPermissionContinuation struct {
 	requestID      string
 }
 
-func (b *BuiltinBackend) ResolveContinuation(_ context.Context, token string, d agentexecution.PermissionDecision, expiresAt time.Time) error {
-	continuation, ok := b.builtinContinuation(token, true)
-	if !ok {
-		return agentexecution.NewError(agentexecution.ErrorPermissionNotFound, "permission continuation not found")
-	}
-	b.decidedMu.Lock()
-	b.decided[continuation.requestID] = decidedPermission{decision: d, agentID: continuation.agentID, runID: continuation.runID, expiresAt: expiresAt}
-	b.decidedMu.Unlock()
-	return nil
-}
 func (b *BuiltinBackend) ValidateContinuationDecision(token string, info agentexecution.PendingPermission, d agentexecution.PermissionDecision) error {
 	if _, ok := b.builtinContinuation(token, false); !ok {
 		return agentexecution.NewError(agentexecution.ErrorPermissionNotFound, "permission continuation not found")
@@ -747,20 +728,17 @@ func builtinPermission(d agentexecution.PermissionDecision) *builtinhost.TurnPer
 	return p
 }
 
-func (b *BuiltinBackend) ExpireContinuation(_ context.Context, token string) error {
+// Exact cancellation owns its own terminal transition in RunRegistry.
+type cancellingBuiltinRun struct{}
+
+func (b *BuiltinBackend) ExpireContinuation(ctx context.Context, token string) error {
 	continuation, ok := b.builtinContinuation(token, true)
 	if !ok {
 		return agentexecution.NewError(agentexecution.ErrorPermissionNotFound, "permission continuation not found")
 	}
-	removed := false
-	if host, ok := b.host.(interface{ ExpirePermission(string, string) bool }); ok {
-		removed = host.ExpirePermission(continuation.agentID, continuation.requestID)
-	}
-	b.decidedMu.Lock()
-	delete(b.decided, continuation.requestID)
-	b.decidedMu.Unlock()
-	if !removed {
-		return agentexecution.NewError(agentexecution.ErrorPermissionNotFound, "permission continuation not found")
+	b.host.ExpirePermission(continuation.agentID, continuation.requestID)
+	if ctx.Value(cancellingBuiltinRun{}) == nil {
+		b.runs.Complete(continuation.agentID, continuation.runID, agentexecution.RunStateCancelled, agentexecution.StopReasonCancelled)
 	}
 	return nil
 }
@@ -782,13 +760,15 @@ func (b *BuiltinBackend) storeBuiltinContinuation(token string, continuation bui
 }
 
 type builtinTurnServer interface {
+	GuardContinuation(agentID, requestID, token string, register func() error) error
 	ServeDefinition(context.Context, agentpkg.Agent, builtinhost.TurnRequest, builtinhost.EventSink) error
+	ExpirePermission(string, string) bool
 	LoadContinuationCursor(context.Context, agentpkg.Agent, string) (builtinhost.ContinuationCursor, bool)
 	StoreContinuationCursor(string, string, builtinhost.ContinuationCursor) bool
 }
 
 func NewBuiltinBackend(host builtinTurnServer, controls ...RuntimeControls) *BuiltinBackend {
-	b := &BuiltinBackend{host: host, continuations: map[string]builtinPermissionContinuation{}, decided: map[string]decidedPermission{}}
+	b := &BuiltinBackend{host: host, continuations: map[string]builtinPermissionContinuation{}}
 	if len(controls) > 0 {
 		b.runs, b.permissions = controls[0].Runs, controls[0].Permissions
 		b.checkExecution = controls[0].CheckExecution
@@ -829,57 +809,37 @@ func (b *BuiltinBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req ag
 	if err := validateRuntimeOptionsVersion(req.Options); err != nil {
 		return err
 	}
-	if req.Permission != nil && b.permissions != nil {
-		now := time.Now().UTC()
-		b.decidedMu.Lock()
-		entry, already := b.decided[req.Permission.RequestID]
-		if already && entry.agentID == a.ID && entry.runID == req.RunID {
-			delete(b.decided, req.Permission.RequestID)
-		} else {
-			already = false
-		}
-		b.decidedMu.Unlock()
-		if already && !now.Before(entry.expiresAt) {
-			already = false
-			if host, ok := b.host.(interface{ ExpirePermission(string, string) bool }); ok {
-				host.ExpirePermission(a.ID, req.Permission.RequestID)
-			}
-			return agentexecution.NewError(agentexecution.ErrorPermissionExpired, "permission continuation expired")
-		}
-		decided := entry.decision
-		if !already {
-			if err := b.permissions.Resolve(agentexecution.WithPermissionSource(ctx, "builtin_route"), a.ID, *req.Permission); err != nil {
-				return err
-			}
-			b.decidedMu.Lock()
-			entry, already = b.decided[req.Permission.RequestID]
-			if already && entry.agentID == a.ID && entry.runID == req.RunID {
-				delete(b.decided, req.Permission.RequestID)
-			} else {
-				already = false
-			}
-			b.decidedMu.Unlock()
-			if already && !now.Before(entry.expiresAt) {
-				already = false
-				if host, ok := b.host.(interface{ ExpirePermission(string, string) bool }); ok {
-					host.ExpirePermission(a.ID, req.Permission.RequestID)
-				}
-				return agentexecution.NewError(agentexecution.ErrorPermissionExpired, "permission continuation expired")
-			}
-			decided = entry.decision
-		}
-		if !already {
-			return agentexecution.NewError(agentexecution.ErrorPermissionNotFound, "permission continuation not found")
-		}
-		req.Permission = &decided
-	}
 	var noOptions struct{}
 	if err := agentexecution.DecodeRuntimeOptions(req.Options.Runtime, &noOptions); err != nil {
 		return err
 	}
+	if err := builtinhost.CheckDepth(ctx, a); err != nil {
+		return mapBuiltinError(err)
+	}
+	req.SessionID = strings.TrimSpace(req.SessionID)
 	nativeReq := builtinhost.TurnRequest{RunID: req.RunID, SessionID: req.SessionID, Input: strings.TrimSpace(req.Input)}
 	if req.Permission != nil {
-		nativeReq.Permission = builtinPermission(*req.Permission)
+		if req.Input != "" {
+			return agentexecution.NewError(agentexecution.ErrorInvalidRequest, "input and permission are mutually exclusive")
+		}
+		if b.permissions == nil {
+			return agentexecution.NewError(agentexecution.ErrorBackendUnavailable, "permission broker unavailable")
+		}
+		token, decision, err := b.permissions.ClaimResume(agentexecution.WithPermissionSource(ctx, "builtin_route"), agentexecution.ResumeBinding{
+			AgentID: a.ID, RunID: req.RunID, SessionID: req.SessionID, ClientScope: agentpkg.ClientScope(ctx, a),
+		}, *req.Permission)
+		if err != nil {
+			return err
+		}
+		nativeReq.ContinuationToken = token
+		// Every failure after claim is terminal, including a failed rebind,
+		// admission, or transport write. A re-interrupt owns a different ID.
+		defer b.host.ExpirePermission(a.ID, decision.RequestID)
+		if _, ok := b.builtinContinuation(token, true); !ok {
+			b.runs.Complete(a.ID, req.RunID, agentexecution.RunStateFailed, "")
+			return agentexecution.NewError(agentexecution.ErrorPermissionNotFound, "permission continuation not found")
+		}
+		nativeReq.Permission = builtinPermission(decision)
 	}
 	ctx = bridgeRuntimeIdentities(ctx)
 	terminalState, stopReason, suspended := agentexecution.RunStateCompleted, "", false
@@ -889,10 +849,10 @@ func (b *BuiltinBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req ag
 			bindRun = b.runs.Rebind
 		}
 		if err := bindRun(a.ID, a.Runtime.Type, req.RunID, req.SessionID, b.cancelBinding(a.ID, req.RunID)); err != nil {
+			if req.Permission != nil {
+				b.runs.Complete(a.ID, req.RunID, agentexecution.RunStateFailed, "")
+			}
 			if req.Permission != nil && errors.Is(err, agentexecution.ErrRunNotFound) {
-				if host, ok := b.host.(interface{ ExpirePermission(string, string) bool }); ok {
-					host.ExpirePermission(a.ID, req.Permission.RequestID)
-				}
 				if b.permissions != nil {
 					b.permissions.RecordContinuationLost(agentexecution.WithPermissionSource(ctx, "builtin_resume"), a.ID, req.Permission.RequestID)
 				}
@@ -906,8 +866,8 @@ func (b *BuiltinBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req ag
 			}
 		}()
 	}
+	registeredPermission := ""
 	err := b.host.ServeDefinition(ctx, a, nativeReq, func(ev builtinhost.TurnEvent) error {
-		registeredPermission := false
 		if ev.SessionID != "" && b.runs != nil {
 			b.runs.SetSession(a.ID, req.RunID, ev.SessionID)
 		}
@@ -919,63 +879,26 @@ func (b *BuiltinBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req ag
 			}
 		}
 		if ev.Event == agentexecution.EventError {
-			terminalState = agentexecution.RunStateFailed
+			return agentexecution.NewError(agentexecution.ErrorTurnFailed, "unexpected native terminal")
 		}
-		if ev.Event == agentexecution.EventPermission && b.permissions != nil {
-			if ev.Permission == nil || len(ev.Permission.Calls) == 0 {
-				return agentexecution.NewError(agentexecution.ErrorTurnFailed, "missing builtin permission actions")
-			}
-			actions := make([]agentexecution.PermissionAction, 0, len(ev.Permission.Calls))
-			for _, call := range ev.Permission.Calls {
-				actions = append(actions, agentexecution.PermissionAction{ActionID: call.ActionID, Name: call.ToolName})
-			}
-			ttl := 10 * time.Minute
-			if permissions := a.Runtime.Builtin.Permissions; permissions != nil && permissions.TimeoutSeconds > 0 {
-				seconds := permissions.TimeoutSeconds
-				ttl = time.Duration(seconds) * time.Second
-			}
-			token, tokenErr := agentexecution.NewContinuationToken()
-			if tokenErr != nil {
-				b.expireBuiltinRequests(a.ID, []string{ev.RequestID})
-				return agentexecution.WrapError(agentexecution.ErrorTurnFailed, "generate permission continuation token", tokenErr)
-			}
-			register := func() error {
-				b.storeBuiltinContinuation(token, builtinPermissionContinuation{agentID: a.ID, runID: req.RunID, requestID: ev.RequestID})
-				_, err := b.permissions.Register(agentexecution.PendingPermission{RequestID: ev.RequestID, AgentID: a.ID, RuntimeType: a.Runtime.Type, RunID: req.RunID, SessionID: ev.SessionID, TTL: ttl, Actions: actions, ResumeMode: agentexecution.PermissionResumeNewStream}, token, b)
-				if err != nil {
-					b.builtinContinuation(token, true)
-				}
+		if ev.Event == agentexecution.EventPermission {
+			if err := b.registerPermission(ctx, a, req.RunID, ev); err != nil {
+				b.host.ExpirePermission(a.ID, ev.RequestID)
 				return err
 			}
-			var regErr error
-			if b.checkExecution != nil {
-				regErr = b.checkExecution(a)
-			}
-			if regErr == nil {
-				if guard, ok := b.host.(interface {
-					GuardContinuation(string, builtinhost.DefinitionVersion, func() error) error
-				}); ok {
-					regErr = guard.GuardContinuation(a.ID, builtinhost.Version(a), register)
-				} else {
-					regErr = register()
-				}
-			}
-			if regErr != nil {
-				b.expireBuiltinRequests(a.ID, []string{ev.RequestID})
-				return regErr
-			}
-			registeredPermission = true
+			registeredPermission = ev.RequestID
 		}
-		if emitErr := emit(commonBuiltinEvent(ev)); emitErr != nil {
-			if registeredPermission {
-				_ = b.permissions.Expire(agentexecution.WithPermissionSource(context.Background(), "permission_delivery_failed"), a.ID, ev.RequestID)
-			}
-			return emitErr
-		}
-		return nil
+		return emit(commonBuiltinEvent(ev))
 	})
-	if err != nil && terminalState != agentexecution.RunStateCancelled {
-		terminalState = agentexecution.RunStateFailed
+	if err != nil {
+		suspended = false
+		if terminalState != agentexecution.RunStateCancelled {
+			terminalState = agentexecution.RunStateFailed
+		}
+		if registeredPermission != "" {
+			b.runs.Complete(a.ID, req.RunID, terminalState, "")
+			_ = b.permissions.Expire(agentexecution.WithPermissionSource(context.Background(), "permission_delivery_failed"), a.ID, registeredPermission)
+		}
 	}
 	return mapBuiltinError(err)
 }
@@ -998,10 +921,9 @@ func (b *BuiltinBackend) cancelBinding(agentID, runID string) func(context.Conte
 		}
 		drained := 0
 		if b.permissions != nil {
-			drainCtx := context.Background()
+			drainCtx := context.WithValue(context.Background(), cancellingBuiltinRun{}, true)
 			drained = b.permissions.DrainRun(agentexecution.WithPermissionSource(drainCtx, "run_cancel"), agentID, runID)
 		}
-		drained += b.discardRunContinuations(agentID, runID)
 		cancelled, err := c.CancelRun(agentID, runID, nativeMode)
 		if err != nil {
 			return mapBuiltinError(err)
@@ -1011,6 +933,41 @@ func (b *BuiltinBackend) cancelBinding(agentID, runID string) func(context.Conte
 		}
 		return nil
 	}
+}
+
+func (b *BuiltinBackend) registerPermission(ctx context.Context, a agentpkg.Agent, runID string, ev builtinhost.TurnEvent) error {
+	if b.permissions == nil {
+		return agentexecution.NewError(agentexecution.ErrorBackendUnavailable, "permission broker unavailable")
+	}
+	if ev.Permission == nil || len(ev.Permission.Calls) == 0 {
+		return agentexecution.NewError(agentexecution.ErrorTurnFailed, "missing builtin permission actions")
+	}
+	actions := make([]agentexecution.PermissionAction, 0, len(ev.Permission.Calls))
+	for _, call := range ev.Permission.Calls {
+		actions = append(actions, agentexecution.PermissionAction{ActionID: call.ActionID, Name: call.ToolName})
+	}
+	token, tokenErr := agentexecution.NewContinuationToken()
+	if tokenErr != nil {
+		return agentexecution.WrapError(agentexecution.ErrorTurnFailed, "generate permission continuation token", tokenErr)
+	}
+	register := func() error {
+		b.storeBuiltinContinuation(token, builtinPermissionContinuation{agentID: a.ID, runID: runID, requestID: ev.RequestID})
+		_, err := b.permissions.Register(agentexecution.PendingPermission{RequestID: ev.RequestID, AgentID: a.ID, RuntimeType: a.Runtime.Type,
+			RunID: runID, SessionID: ev.SessionID, ClientScope: agentpkg.ClientScope(ctx, a),
+			CreatedAt: ev.Permission.CreatedAt, ExpiresAt: ev.Permission.ExpiresAt,
+			Actions: actions, ResumeMode: agentexecution.PermissionResumeNewStream,
+		}, token, b)
+		if err != nil {
+			b.builtinContinuation(token, true)
+		}
+		return err
+	}
+	if b.checkExecution != nil {
+		if err := b.checkExecution(a); err != nil {
+			return err
+		}
+	}
+	return b.host.GuardContinuation(a.ID, ev.RequestID, token, register)
 }
 
 func acpPermissionActions(data json.RawMessage) []agentexecution.PermissionAction {
@@ -1067,72 +1024,6 @@ func (b *BuiltinBackend) ResolvePermission(ctx context.Context, a agentpkg.Agent
 	return b.permissions.Resolve(ctx, a.ID, decision)
 }
 
-// DiscardAgentContinuations removes Admin-decided new-stream continuations
-// when an Agent definition is updated or deleted. Pending broker entries are
-// drained separately; these entries have already been claimed by Admin.
-func (b *BuiltinBackend) DiscardAgentContinuations(agentID string) {
-	b.claimAgentContinuations(agentID)()
-}
-
-// Claim only the continuations present at definition commit. Cleanup must not
-// discard permissions created by a subsequent definition.
-func (b *BuiltinBackend) claimAgentContinuations(agentID string) func() {
-	if b == nil {
-		return func() {}
-	}
-	var requestIDs []string
-	b.decidedMu.Lock()
-	for requestID, entry := range b.decided {
-		if entry.agentID == strings.TrimSpace(agentID) {
-			delete(b.decided, requestID)
-			requestIDs = append(requestIDs, requestID)
-		}
-	}
-	b.decidedMu.Unlock()
-	return func() { b.expireBuiltinRequests(agentID, requestIDs) }
-}
-
-// DiscardAllContinuations removes every Admin-decided continuation during
-// gateway shutdown after the common broker has drained still-pending records.
-func (b *BuiltinBackend) DiscardAllContinuations() {
-	if b == nil {
-		return
-	}
-	byAgent := map[string][]string{}
-	b.decidedMu.Lock()
-	for requestID, entry := range b.decided {
-		delete(b.decided, requestID)
-		byAgent[entry.agentID] = append(byAgent[entry.agentID], requestID)
-	}
-	b.decidedMu.Unlock()
-	for agentID, requestIDs := range byAgent {
-		b.expireBuiltinRequests(agentID, requestIDs)
-	}
-}
-
-func (b *BuiltinBackend) discardRunContinuations(agentID, runID string) int {
-	var requestIDs []string
-	b.decidedMu.Lock()
-	for requestID, entry := range b.decided {
-		if entry.agentID == strings.TrimSpace(agentID) && entry.runID == strings.TrimSpace(runID) {
-			delete(b.decided, requestID)
-			requestIDs = append(requestIDs, requestID)
-		}
-	}
-	b.decidedMu.Unlock()
-	b.expireBuiltinRequests(agentID, requestIDs)
-	return len(requestIDs)
-}
-
-func (b *BuiltinBackend) expireBuiltinRequests(agentID string, requestIDs []string) {
-	host, ok := b.host.(interface{ ExpirePermission(string, string) bool })
-	if !ok {
-		return
-	}
-	for _, requestID := range requestIDs {
-		host.ExpirePermission(agentID, requestID)
-	}
-}
 func (b *BuiltinBackend) RuntimeSummary(_ context.Context, a agentpkg.Agent) (agentexecution.RuntimeSummary, error) {
 	stateProvider, ok := b.host.(interface {
 		State(string) builtinhost.EntryState

@@ -180,6 +180,10 @@ func (h *checkpointBuiltinHost) ExpirePermission(agentID, requestID string) bool
 	return true
 }
 
+func (h *checkpointBuiltinHost) GuardContinuation(_, _, _ string, register func() error) error {
+	return register()
+}
+
 func (h *checkpointBuiltinHost) LoadContinuationCursor(_ context.Context, a agent.Agent, requestID string) (builtinhost.ContinuationCursor, bool) {
 	return h.cursor, a.ID == "a1" && requestID == "perm-1" && h.cursor.RunID != ""
 }
@@ -307,23 +311,15 @@ func TestBuiltinExactRunCancelDrainsPermissionBeforeNativeCancel(t *testing.T) {
 	}
 }
 
-func TestBuiltinAdminDecisionKeepsExpiryAndFailsClosed(t *testing.T) {
-	backend := NewBuiltinBackend(&checkpointBuiltinHost{t: t}, RuntimeControls{Permissions: agentexecution.NewPermissionBroker()})
-	t.Cleanup(func() {
-		backend.permissions.Close(agentexecution.WithPermissionSource(context.Background(), "test_cleanup"))
-	})
-	a := agent.Agent{ID: "a1", Runtime: agent.Runtime{Type: agent.RuntimeTypeBuiltin, Builtin: &agent.BuiltinRuntime{}}}
-	decision := agentexecution.PermissionDecision{RequestID: "perm-expired", Decisions: []agentexecution.PermissionActionDecision{{ActionID: "call-1", Outcome: "allow"}}}
-	backend.storeBuiltinContinuation("cont-expired", builtinPermissionContinuation{agentID: a.ID, runID: "run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", requestID: decision.RequestID})
-	if err := backend.ResolveContinuation(t.Context(), "cont-expired", decision, time.Now().Add(-time.Second)); err != nil {
+func stageBuiltinDecision(t *testing.T, b *BuiltinBackend, id, runID string) {
+	t.Helper()
+	token := "token-" + id
+	b.storeBuiltinContinuation(token, builtinPermissionContinuation{agentID: "a1", runID: runID, requestID: id})
+	if _, err := b.permissions.Register(agentexecution.PendingPermission{AgentID: "a1", RunID: runID, RequestID: id, RuntimeType: "builtin", ResumeMode: agentexecution.PermissionResumeNewStream}, token, b); err != nil {
 		t.Fatal(err)
 	}
-	err := backend.ServeTurn(t.Context(), a, agentexecution.TurnRequest{RunID: "run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Permission: &agentexecution.PermissionDecision{RequestID: decision.RequestID}}, func(agentexecution.TurnEvent) error { return nil })
-	if !errors.Is(err, agentexecution.ErrPermissionExpired) {
-		t.Fatalf("expired decided continuation error=%v", err)
-	}
-	if len(backend.decided) != 0 {
-		t.Fatalf("expired decided entries=%+v", backend.decided)
+	if err := b.permissions.Resolve(t.Context(), "a1", agentexecution.PermissionDecision{RequestID: id, Outcome: "cancel"}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -335,7 +331,7 @@ func TestBuiltinPermissionShapeIsValidatedBeforeBrokerClaim(t *testing.T) {
 	runID := "run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	info := agentexecution.PendingPermission{
 		RequestID: "perm-1", AgentID: "a1", RuntimeType: agent.RuntimeTypeBuiltin, RunID: runID,
-		Actions: []agentexecution.PermissionAction{{ActionID: "call-1"}}, ExpiresAt: time.Now().Add(time.Minute),
+		ResumeMode: agentexecution.PermissionResumeNewStream, Actions: []agentexecution.PermissionAction{{ActionID: "call-1"}}, ExpiresAt: time.Now().Add(time.Minute),
 	}
 	backend.storeBuiltinContinuation("cont-1", builtinPermissionContinuation{agentID: info.AgentID, runID: runID, requestID: info.RequestID})
 	if _, err := broker.Register(info, "cont-1", backend); err != nil {
@@ -344,16 +340,16 @@ func TestBuiltinPermissionShapeIsValidatedBeforeBrokerClaim(t *testing.T) {
 	err := broker.Resolve(t.Context(), info.AgentID, agentexecution.PermissionDecision{
 		RequestID: info.RequestID, Decisions: []agentexecution.PermissionActionDecision{{ActionID: "unknown", Outcome: "allow"}},
 	})
-	if !errors.Is(err, agentexecution.ErrInvalidRequest) || len(broker.List(info.AgentID)) != 1 || len(backend.decided) != 0 {
-		t.Fatalf("invalid resolve: err=%v pending=%d decided=%+v", err, len(broker.List(info.AgentID)), backend.decided)
+	if !errors.Is(err, agentexecution.ErrInvalidRequest) || len(broker.List(info.AgentID)) != 1 || len(backend.continuations) != 1 {
+		t.Fatalf("invalid resolve: err=%v pending=%d continuations=%+v", err, len(broker.List(info.AgentID)), backend.continuations)
 	}
 	if err := broker.Resolve(t.Context(), info.AgentID, agentexecution.PermissionDecision{
 		RequestID: info.RequestID, Decisions: []agentexecution.PermissionActionDecision{{ActionID: "call-1", Outcome: "allow"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(broker.List(info.AgentID)) != 0 || backend.decided[info.RequestID].runID != runID {
-		t.Fatalf("valid resolve: pending=%d decided=%+v", len(broker.List(info.AgentID)), backend.decided)
+	if len(broker.List(info.AgentID)) != 0 || backend.continuations["cont-1"].runID != runID {
+		t.Fatalf("valid resolve: pending=%d continuations=%+v", len(broker.List(info.AgentID)), backend.continuations)
 	}
 }
 
@@ -363,17 +359,13 @@ func TestBuiltinDecidedPermissionIsScopedToRun(t *testing.T) {
 	t.Cleanup(func() { broker.Close(agentexecution.WithPermissionSource(context.Background(), "test_cleanup")) })
 	backend := NewBuiltinBackend(host, RuntimeControls{Permissions: broker})
 	a := agent.Agent{ID: "a1", Runtime: agent.Runtime{Type: agent.RuntimeTypeBuiltin, Builtin: &agent.BuiltinRuntime{}}}
-	backend.decided["perm-1"] = decidedPermission{
-		agentID: a.ID, runID: "run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		decision:  agentexecution.PermissionDecision{RequestID: "perm-1", Outcome: "cancel"},
-		expiresAt: time.Now().Add(time.Minute),
-	}
+	stageBuiltinDecision(t, backend, "perm-1", "run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	err := backend.ServeTurn(t.Context(), a, agentexecution.TurnRequest{
 		RunID:      "run-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 		Permission: &agentexecution.PermissionDecision{RequestID: "perm-1"},
 	}, func(agentexecution.TurnEvent) error { return nil })
-	if !errors.Is(err, agentexecution.ErrPermissionNotFound) || len(backend.decided) != 1 {
-		t.Fatalf("cross-run resume: err=%v decided=%+v", err, backend.decided)
+	if !errors.Is(err, agentexecution.ErrPermissionNotFound) || len(backend.continuations) != 1 {
+		t.Fatalf("cross-run resume: err=%v continuations=%+v", err, backend.continuations)
 	}
 }
 
@@ -382,11 +374,7 @@ func TestBuiltinResumeMapsMissingRunToPermissionNotFound(t *testing.T) {
 	backend := NewBuiltinBackend(host, RuntimeControls{Runs: agentexecution.NewRunRegistry(), Permissions: agentexecution.NewPermissionBroker()})
 	a := agent.Agent{ID: "a1", Runtime: agent.Runtime{Type: agent.RuntimeTypeBuiltin, Builtin: &agent.BuiltinRuntime{}}}
 	runID := "run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	backend.decided["perm-lost"] = decidedPermission{
-		agentID: a.ID, runID: runID,
-		decision:  agentexecution.PermissionDecision{RequestID: "perm-lost", Outcome: "cancel"},
-		expiresAt: time.Now().Add(time.Minute),
-	}
+	stageBuiltinDecision(t, backend, "perm-lost", runID)
 	err := backend.ServeTurn(t.Context(), a, agentexecution.TurnRequest{
 		RunID: runID, Permission: &agentexecution.PermissionDecision{RequestID: "perm-lost"},
 	}, func(agentexecution.TurnEvent) error { return nil })
@@ -397,7 +385,7 @@ func TestBuiltinResumeMapsMissingRunToPermissionNotFound(t *testing.T) {
 		t.Fatalf("expired continuations=%v", host.expired)
 	}
 	audits := backend.permissions.Audits(a.ID)
-	if len(audits) != 1 || audits[0].Result != "continuation_lost" || audits[0].Source != "builtin_resume" {
+	if len(audits) != 2 || audits[1].Result != "continuation_lost" || audits[1].Source != "builtin_resume" {
 		t.Fatalf("continuation audits=%+v", audits)
 	}
 }
@@ -480,25 +468,33 @@ func TestBuiltinPermissionRegistrationFailureRollsBackNativeContinuation(t *test
 }
 
 func TestBuiltinPermissionDeliveryFailureRollsBackBothStores(t *testing.T) {
-	host := &checkpointBuiltinHost{t: t}
-	broker := agentexecution.NewPermissionBroker()
-	t.Cleanup(func() { broker.Close(agentexecution.WithPermissionSource(context.Background(), "test_cleanup")) })
-	backend := NewBuiltinBackend(host, RuntimeControls{Permissions: broker})
-	a := agent.Agent{ID: "a1", Runtime: agent.Runtime{Type: agent.RuntimeTypeBuiltin, Builtin: &agent.BuiltinRuntime{}}}
-	runID := "run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	ctx := builtinBackendTestContext(t.Context(), a.ID, runID)
-	deliveryErr := errors.New("client disconnected")
-	err := backend.ServeTurn(ctx, a, agentexecution.TurnRequest{RunID: runID, SessionID: "session-1", Input: "hello"}, func(ev agentexecution.TurnEvent) error {
-		if ev.Event == agentexecution.EventPermission {
-			return deliveryErr
-		}
-		return nil
-	})
-	if !errors.Is(err, deliveryErr) {
-		t.Fatalf("delivery failure error = %v", err)
-	}
-	if len(host.expired) != 1 || len(broker.List(a.ID)) != 0 || len(backend.continuations) != 0 {
-		t.Fatalf("delivery rollback: expired=%v pending=%v continuations=%v", host.expired, broker.List(a.ID), backend.continuations)
+	for _, failedEvent := range []string{agentexecution.EventPermission, agentexecution.EventDone} {
+		t.Run(failedEvent, func(t *testing.T) {
+			runs := agentexecution.NewRunRegistry()
+			host := &checkpointBuiltinHost{t: t}
+			broker := agentexecution.NewPermissionBroker()
+			t.Cleanup(func() { broker.Close(agentexecution.WithPermissionSource(context.Background(), "test_cleanup")) })
+			backend := NewBuiltinBackend(host, RuntimeControls{Permissions: broker, Runs: runs})
+			a := agent.Agent{ID: "a1", Runtime: agent.Runtime{Type: agent.RuntimeTypeBuiltin, Builtin: &agent.BuiltinRuntime{}}}
+			runID := "run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+			ctx := builtinBackendTestContext(t.Context(), a.ID, runID)
+			deliveryErr := errors.New("client disconnected")
+			err := backend.ServeTurn(ctx, a, agentexecution.TurnRequest{RunID: runID, SessionID: "session-1", Input: "hello"}, func(ev agentexecution.TurnEvent) error {
+				if ev.Event == failedEvent {
+					return deliveryErr
+				}
+				return nil
+			})
+			if !errors.Is(err, deliveryErr) {
+				t.Fatalf("delivery failure error = %v", err)
+			}
+			if len(host.expired) != 1 || len(broker.List(a.ID)) != 0 || len(backend.continuations) != 0 {
+				t.Fatalf("delivery rollback: expired=%v pending=%v continuations=%v", host.expired, broker.List(a.ID), backend.continuations)
+			}
+			if got := runs.List(a.ID); len(got) != 1 || got[0].State != agentexecution.RunStateFailed {
+				t.Fatalf("delivery failure left runs=%+v", got)
+			}
+		})
 	}
 }
 
@@ -508,21 +504,19 @@ func TestBuiltinShutdownDrainsPendingAndDecidedPermissions(t *testing.T) {
 	backend := NewBuiltinBackend(host, RuntimeControls{Permissions: oldBroker})
 	runID := "run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	backend.storeBuiltinContinuation("cont-pending", builtinPermissionContinuation{agentID: "a1", runID: runID, requestID: "perm-pending"})
-	if _, err := oldBroker.Register(agentexecution.PendingPermission{RequestID: "perm-pending", AgentID: "a1", RuntimeType: agent.RuntimeTypeBuiltin, RunID: runID, ExpiresAt: time.Now().Add(time.Hour)}, "cont-pending", backend); err != nil {
+	if _, err := oldBroker.Register(agentexecution.PendingPermission{RequestID: "perm-pending", AgentID: "a1", RuntimeType: agent.RuntimeTypeBuiltin, ResumeMode: agentexecution.PermissionResumeNewStream, RunID: runID, ExpiresAt: time.Now().Add(time.Hour)}, "cont-pending", backend); err != nil {
 		t.Fatal(err)
 	}
-	backend.decided["perm-decided"] = decidedPermission{agentID: "a1", runID: runID, decision: agentexecution.PermissionDecision{RequestID: "perm-decided"}, expiresAt: time.Now().Add(time.Hour)}
-
+	stageBuiltinDecision(t, backend, "perm-decided", runID)
 	oldBroker.Close(agentexecution.WithPermissionSource(context.Background(), "process_shutdown"))
-	backend.DiscardAllContinuations()
 	if len(host.expired) != 2 || len(oldBroker.List("a1")) != 0 {
 		t.Fatalf("reset cleanup: expired=%v pending=%v", host.expired, oldBroker.List("a1"))
 	}
-	if _, err := oldBroker.Register(agentexecution.PendingPermission{RequestID: "perm-late", AgentID: "a1", RuntimeType: agent.RuntimeTypeBuiltin, RunID: runID, ExpiresAt: time.Now().Add(time.Hour)}, "cont-late", backend); !errors.Is(err, agentexecution.ErrBackendUnavailable) {
+	if _, err := oldBroker.Register(agentexecution.PendingPermission{RequestID: "perm-late", AgentID: "a1", RuntimeType: agent.RuntimeTypeBuiltin, ResumeMode: agentexecution.PermissionResumeNewStream, RunID: runID, ExpiresAt: time.Now().Add(time.Hour)}, "cont-late", backend); !errors.Is(err, agentexecution.ErrBackendUnavailable) {
 		t.Fatalf("old broker accepted late registration: %v", err)
 	}
 	audits := oldBroker.Audits("a1")
-	if len(audits) != 1 || audits[0].Source != "process_shutdown" || audits[0].Result != "cancelled" {
+	if len(audits) != 3 || audits[1].Source != "process_shutdown" || audits[1].Result != "cancelled" || audits[2].Result != "cancelled" {
 		t.Fatalf("reset audits = %+v", audits)
 	}
 }

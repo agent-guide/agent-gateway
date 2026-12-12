@@ -300,20 +300,24 @@ child span. Linked Go factories are trusted code. The gate covers calls
 through the supplied dependency and cannot mediate arbitrary Go side effects.
 
 On the first gated invocation, `compose.Interrupt` records the connector,
-tool name, model call ID and arguments. On `Runner.ResumeWithParams` the
-Lease verifies that the approved call matches all four fields and consumes
-that approval once. A refusal is a tool result that lets the model continue.
-A suspended turn holds no execution slot, open stream or waiting worker.
+tool name, model call ID and arguments. The Runner saves the graph under a
+private checkpoint key. Each root interrupt target receives a unique public
+action ID. On `Runner.ResumeWithParams` the Lease verifies that the approved
+call matches all four fields and consumes that approval once. A refusal is a
+tool result that lets the model continue. A suspended turn holds no execution
+slot, open stream or waiting worker.
 
 **Definition schema.** A root-level `permissions` block on `runtime.builtin`
 (applies to the whole topology; per-node modes are deliberately out of scope):
 
 ```json
-"permissions": {
-  "mode": "auto_approve",
-  "timeout_seconds": 600,
-  "max_pending": 32,
-  "auto_approve_tools": ["<connector_id>/<tool_name>", "..."]
+{
+  "permissions": {
+    "mode": "interactive",
+    "timeout_seconds": 600,
+    "max_pending": 32,
+    "auto_approve_tools": ["filesystem-tools/list_dir"]
+  }
 }
 ```
 
@@ -325,7 +329,7 @@ A suspended turn holds no execution slot, open stream or waiting worker.
   (default 32). Pending permissions hold no turn slots, so without a cap they
   could accumulate without bound.
 - `auto_approve_tools`: bypass list in `interactive` mode, entries fully
-  qualified as `service_id/tool_name` (bare names could collide across
+  qualified as `connector_id/tool_name` (bare names could collide across
   services). Validation requires every entry to resolve to a declared tool.
 - Gateway-local middleware tools (`skill`, the plantask task tools,
   `tool_search`) are always exempt: they have no external side effects, and
@@ -361,28 +365,29 @@ Omitted actions are denied. Sending `permission.outcome` set to `cancel`
 without decisions discards the turn. A request must supply exactly one of
 `input` and `permission`. A suspended session rejects fresh input.
 
-**Pending-permission lifecycle (all in-memory, all fail-closed).**
+**Approval lifecycle**
 
-- The Host keeps the ADK checkpoint key private across approval rounds.
-  It rejects delayed writes after the checkpoint has been retired.
-- Alongside the checkpoint the host keeps the turn's commit set (user
-  message, partial transcript, event counts) so the resumed completion can
-  commit the full exchange; an interrupted turn commits nothing.
-- A session with a pending permission rejects new `input` turns with a
-  client-correctable `permission_pending` error carrying the `request_id` —
-  resume or cancel explicitly. (Silently discarding the pending work on new
-  input was considered and rejected: fail-closed beats convenience here.)
-- TTL expiry and agent definition updates both invalidate pending
-  permissions: resume validates that the definition `updated_at` still
-  matches the one the checkpoint was taken under, since a checkpoint must
-  resume on the graph that produced it. An invalidated or unknown
-  `request_id` is a client-correctable error; the session unlocks and the
-  next `input` turn proceeds fresh.
-- When `max_pending` is reached, a new interrupt fails its turn with
-  `permission_capacity_exceeded` instead of storing a checkpoint.
-- A resume request re-enters the normal turn pipeline: it acquires the
-  session lock and a `max_concurrent_turns` slot exactly like an `input`
-  turn, and runs under `turn_timeout_seconds`.
+- The common broker is the sole expiry scheduler and atomic claim owner.
+  Admin decisions return `resume_required: true`. They disappear from the
+  undecided list, remain subject to the original deadline and retain their
+  Host checkpoint. The owning caller resumes by sending only `request_id`
+  inside `permission`. A second decision cannot replace the Admin decision.
+- The backend checks request shape, runtime options, depth, owner, run,
+  session and action IDs before consuming a decision. Invalid submissions
+  leave the approval available for correction. A successful claim is
+  one-shot. Omitted actions cannot authorize a tool.
+- The Host stores the private checkpoint, cursor and uncommitted history.
+  It binds the broker's private claim token to the approval round and
+  checks that token when taking the checkpoint. Direct in-process Host
+  callers cannot override a broker decision with public IDs. Standalone
+  Host calls without a broker check the deadline on resume.
+  A resume requires unchanged Agent and Connector generations.
+  Expiry, cancellation, definition retirement, failed
+  delivery and failures after claim clean up the checkpoint, session pin
+  and run. Each approval round pins its own request ID.
+- A suspended turn counts toward `max_pending` until claimed or retired.
+  A resume uses the same serialization, deadline, concurrency and
+  cancellation path as a new turn.
 
 **Observability.** The interrupted segment finishes its builtin turn span as
 `success` with `result_status: "interrupted"` and a `permission` entry in the
@@ -394,7 +399,7 @@ SQLite usage events, the Admin runtime view, and OTLP attributes. Because a
 resume is a new asynchronous HTTP request and therefore starts a new trace,
 its usage event persists the checkpoint-producing trace/span ids and the OTLP
 exporter reconstructs them as an OpenTelemetry Span Link. Cancellation keeps
-the same correlation ids; lazy TTL cleanup emits a linked
+the same correlation ids. Broker expiry emits a linked
 `permission_expire` builtin lifecycle event with `result_status: "expired"`.
 The expiry event remains available in builtin event and interaction listings,
 but request-oriented summaries exclude it so it cannot inflate request/success

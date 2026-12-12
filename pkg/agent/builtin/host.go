@@ -26,6 +26,9 @@ type Config struct {
 	Models   ChatModelResolver
 	Tools    execution.Resolver
 	Observer usage.InteractionObserver
+	// ClaimPermissions retires broker records during definition publication.
+	// Like DefinitionCommit, it must defer all external work to cleanup.
+	ClaimPermissions func(string) agent.DefinitionCleanup
 }
 
 // Host is the generic ADK host. One instance serves every builtin agent:
@@ -33,18 +36,19 @@ type Config struct {
 // canonical definition, so a definition update re-materializes on the next turn while
 // in-flight turns drain on the old graph.
 type Host struct {
-	ctx       context.Context
-	cancel    context.CancelFunc
-	closed    bool
-	tracked   bool
-	versions  map[string]DefinitionVersion
-	work      sync.WaitGroup
-	closeOnce sync.Once
-	closeDone chan struct{}
-	agents    AgentSource
-	models    ChatModelResolver
-	tools     execution.Resolver
-	observer  usage.InteractionObserver
+	ctx              context.Context
+	cancel           context.CancelFunc
+	closed           bool
+	tracked          bool
+	versions         map[string]DefinitionVersion
+	work             sync.WaitGroup
+	closeOnce        sync.Once
+	closeDone        chan struct{}
+	agents           AgentSource
+	models           ChatModelResolver
+	tools            execution.Resolver
+	observer         usage.InteractionObserver
+	claimPermissions func(string) agent.DefinitionCleanup
 
 	mu       sync.Mutex
 	entries  map[string]*hostEntry
@@ -72,21 +76,22 @@ type hostEntry struct {
 func NewHost(cfg Config) *Host {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Host{
-		ctx:         ctx,
-		cancel:      cancel,
-		versions:    map[string]DefinitionVersion{},
-		closeDone:   make(chan struct{}),
-		agents:      cfg.Agents,
-		models:      cfg.Models,
-		tools:       cfg.Tools,
-		observer:    cfg.Observer,
-		entries:     map[string]*hostEntry{},
-		active:      map[string]int{},
-		builds:      map[buildKey]*graphBuild{},
-		sessions:    newSessionStore(),
-		checkpoints: newMemCheckPointStore(),
-		permissions: newPermissionRegistry(),
-		activity:    newActivityRegistry(),
+		ctx:              ctx,
+		cancel:           cancel,
+		versions:         map[string]DefinitionVersion{},
+		closeDone:        make(chan struct{}),
+		agents:           cfg.Agents,
+		models:           cfg.Models,
+		tools:            cfg.Tools,
+		observer:         cfg.Observer,
+		claimPermissions: cfg.ClaimPermissions,
+		entries:          map[string]*hostEntry{},
+		active:           map[string]int{},
+		builds:           map[buildKey]*graphBuild{},
+		sessions:         newSessionStore(),
+		checkpoints:      newMemCheckPointStore(),
+		permissions:      newPermissionRegistry(),
+		activity:         newActivityRegistry(),
 	}
 }
 
@@ -208,7 +213,7 @@ func (h *Host) ExpirePermission(agentID, requestID string) bool {
 	if h == nil || h.permissions == nil {
 		return false
 	}
-	p, ok := h.permissions.take(agentID, requestID)
+	p, ok := h.permissions.take(agentID, requestID, nil)
 	if !ok {
 		return false
 	}

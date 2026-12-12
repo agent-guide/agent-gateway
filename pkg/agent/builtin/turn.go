@@ -149,11 +149,17 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 		}
 	}()
 	if pending != nil {
-		if _, ok := h.permissions.take(a.ID, requestID); !ok {
+		if _, ok := h.permissions.take(a.ID, requestID, &req.ContinuationToken); !ok {
 			return fmt.Errorf("%w: permission request not found or expired", ErrInvalidRequest)
 		}
 		h.sessions.unpin(pending)
 		checkpointID = pending.checkpointID
+		// The broker checks expiry at claim. A direct Host call has no
+		// broker or background expiry loop, so check the deadline here.
+		if req.ContinuationToken == "" && !time.Now().Before(pending.expiresAt) {
+			h.recordPermissionExpiry(pending)
+			return fmt.Errorf("%w: permission request not found or expired", ErrInvalidRequest)
+		}
 		ext.LinkTraceID, ext.LinkSpanID = pending.linkTraceID, pending.linkSpanID
 		span.AddAnnotation("permission_request_id", requestID)
 		if req.Permission.Outcome == "cancel" {

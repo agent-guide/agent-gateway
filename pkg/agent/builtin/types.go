@@ -41,10 +41,13 @@ var ErrAgentNotFound = errors.New("builtin agent not found")
 type TurnRequest struct {
 	// RunID is allocated by the Agent execution boundary for a fresh run. A
 	// permission resume preserves the pending checkpoint's logical run id.
-	RunID      string          `json:"-"`
-	SessionID  string          `json:"session_id,omitempty"`
-	Input      string          `json:"input,omitempty"`
-	Permission *TurnPermission `json:"permission,omitempty"`
+	RunID string `json:"-"`
+	// ContinuationToken is the broker's proof of claim for this segment.
+	// Direct Host turns without a broker leave it empty.
+	ContinuationToken string          `json:"-"`
+	SessionID         string          `json:"session_id,omitempty"`
+	Input             string          `json:"input,omitempty"`
+	Permission        *TurnPermission `json:"permission,omitempty"`
 }
 
 // TurnPermission answers a pending tool-permission request. Outcome is empty

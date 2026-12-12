@@ -120,9 +120,11 @@ merge them or extend the Agent policy to other runtimes in this refactoring.
   10 rounds. Count the root and implicit single leaves in the four-level
   limit. Empty child and role models inherit the complete parent model.
   Nonempty overrides require llm_route_id. Keep offline replacement validation aligned.
-- `ClientScope` binds trusted route, VirtualKey, Agent and runtime.
-- The AT transport rejects duplicate permission fields before claim.
-  Use unique action and round IDs independently of model call IDs and private checkpoints.
+- `ClientScope` binds trusted route, VirtualKey, Agent and runtime. The
+  AT transport rejects duplicate permission fields before claim. The
+  broker checks this identity before consuming new-stream decisions, keeping
+  decided approvals under their original TTL. Use unique action and round
+  IDs independently of model call IDs and private checkpoints.
 - `manager.go`: Agent CRUD, AgentRoute deletion guards, and the in-memory
   exclusive MCP-route attribution index. Unified ingress ownership is one-way from
   `AgentRoute.agent_id`; Agent persistence contains no ACP/builtin ingress ids.

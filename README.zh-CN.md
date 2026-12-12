@@ -193,14 +193,14 @@ LogicalModel（共享候选选择与 fallback）。同一路由不能混用两�
 Admin 和 Bundle 均将仅大小写不同的 VirtualKey 字段视为重复字段。
 
 Builtin 会话绑定 Agent 运行时、入口路由和 VirtualKey。不同调用方应使用各自的
+Agent Turn Protocol 的 `/turn` 和 `/permission` 请求体超过 4 MiB 时返回 HTTP 413。
+
 VirtualKey。无密钥路由上的调用方共享同一身份。交互式工具审批时，从最新的
 `permission` 事件读取 `request_id` 和 `data.calls[].action_id`，再向原来的
 `POST /<agent-route>/turn` 提交 `permission.request_id` 和
-`permission.decisions[].action_id`。模型生成的调用 ID 可能重复。
-Agent Turn Protocol 的 `/turn` 和 `/permission` 请求体超过 4 MiB 时返回 HTTP 413。
-
-Admin 和 Agent 路由拒绝含未知或
-重复字段的审批决定，Admin 也会拒绝 `null` 请求体。更正后可重新提交。
+`permission.decisions[].action_id`。模型生成的调用 ID 可能重复。Admin 和 Agent 路由拒绝含未知或
+重复字段的审批决定，Admin 也会拒绝 `null` 请求体。更正后可重新提交。管理员已完成
+审批时，恢复请求的 `permission` 中只需提供 `request_id`。会话和审批保存在进程内。
 拓扑最多四层，根节点和省略拓扑的叶节点都占一层。子节点或角色省略模型配置时
 继承父节点模型，覆盖模型时需指定 `llm_route_id`。
 普通 `loop` 默认最多运行 10 轮。启用重试的执行图会在当前消息生成成功后再发送增量。

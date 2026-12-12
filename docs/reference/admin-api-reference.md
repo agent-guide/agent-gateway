@@ -349,6 +349,10 @@ A builtin permission round has one `request_id` and a distinct `action_id`
 for each pending call. The model's `call_id` is for correlation only.
 Submit an Admin decision as a JSON object. A null body or unknown or
 duplicate field returns HTTP 400 and leaves the request open for correction.
+An accepted Admin decision sets `resume_required` to true. The original
+caller resumes on the same AgentRoute using `permission.request_id` alone.
+The original expiry applies until the resume is claimed. The Host diagnostic
+view includes checkpoints awaiting resume after an Admin decision.
 
 ## Metrics
 

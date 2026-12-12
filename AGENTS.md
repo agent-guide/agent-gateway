@@ -252,8 +252,8 @@ Cross-cutting invariants:
   trusted route, VirtualKey, Agent and runtime. Use a fresh request ID per
   approval round and one action ID per interrupt. Reject malformed Admin
   decision bodies before claiming approvals. AT must reject duplicate
-  permission fields before resolving or resuming a request.
-  Never expose private checkpoint keys.
+  permission fields before resolving or resuming a request. The broker retains expiry
+  for Admin decisions until resume. Never expose private checkpoint keys.
   Synthesized terminal events retain the backend session and resume IDs.
   Count implicit single nodes in the four-level topology limit. Nonempty
   nested model overrides require a declared llm_route_id.

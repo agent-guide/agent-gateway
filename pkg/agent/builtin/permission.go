@@ -170,6 +170,7 @@ type pendingCall struct {
 type pendingPermission struct {
 	requestID    string
 	checkpointID string
+	brokerToken  string
 	owner        string
 	agentID      string
 	sessionID    string
@@ -254,11 +255,14 @@ func (r *permissionRegistry) lookup(agentID, requestID, owner string) (*pendingP
 	return &copy, true
 }
 
-func (r *permissionRegistry) take(agentID, requestID string) (*pendingPermission, bool) {
+// A resume must present the exact claim token bound during registration.
+// Check at removal because the caller may have waited for the session while
+// the broker registration was still in progress. Only cleanup passes nil.
+func (r *permissionRegistry) take(agentID, requestID string, token *string) (*pendingPermission, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p := r.byRequest[requestID]
-	if p == nil || p.agentID != agentID {
+	if p == nil || p.agentID != agentID || token != nil && p.brokerToken != *token {
 		return nil, false
 	}
 	delete(r.byRequest, requestID)

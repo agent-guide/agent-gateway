@@ -233,6 +233,8 @@ the latest permission event. Resume on the same `POST /<agent-route>/turn`
 using `permission.request_id` and `permission.decisions[].action_id`.
 Model call IDs can repeat. Admin and Agent routes reject unknown or duplicate
 decision fields without consuming the approval. Admin also rejects null bodies.
+After an Admin decision send only the request ID
+inside `permission`. Sessions and approvals are process-local.
 Topologies support four levels including the root and implicit leaves.
 At runtime, `policy.max_agent_depth` also applies to the default
 `general-purpose` child in a `deep` topology.

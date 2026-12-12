@@ -172,7 +172,6 @@ func (h *Handler) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 	if h.permissionBroker != nil {
 		h.permissionBroker.DrainAgent(agentexecution.WithPermissionSource(context.Background(), "definition_update"), id)
 	}
-	h.discardAgentContinuations(previous)
 	if h.runRegistry != nil && previous.Runtime.Type != "" && previous.Runtime.Type != updated.Runtime.Type {
 		if err := h.runRegistry.CancelAgent(context.Background(), id); err != nil && h.logger != nil {
 			h.logger.Error("cancel Agent runs after runtime change", zap.String("agent_id", id), zap.Error(err))
@@ -188,7 +187,6 @@ func (h *Handler) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	current, getErr := manager.Get(r.Context(), id)
 	if err := manager.Delete(r.Context(), id); err != nil {
 		if writeControlPlaneError(w, err) {
 			return
@@ -207,28 +205,12 @@ func (h *Handler) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 	if h.permissionBroker != nil {
 		h.permissionBroker.DrainAgent(agentexecution.WithPermissionSource(context.Background(), "agent_delete"), id)
 	}
-	if getErr == nil {
-		h.discardAgentContinuations(current)
-	}
 	if h.runRegistry != nil {
 		if err := h.runRegistry.CancelAgent(context.Background(), id); err != nil && h.logger != nil {
 			h.logger.Error("cancel Agent runs after deletion", zap.String("agent_id", id), zap.Error(err))
 		}
 	}
 	_ = httpjson.Write(w, http.StatusOK, map[string]any{"status": "deleted", "id": id})
-}
-
-func (h *Handler) discardAgentContinuations(a agentpkg.Agent) {
-	if h == nil || h.runtimeRegistry == nil || strings.TrimSpace(a.Runtime.Type) == "" {
-		return
-	}
-	backend, err := h.runtimeRegistry.Resolve(a.Runtime.Type)
-	if err != nil {
-		return
-	}
-	if discarder, ok := backend.(interface{ DiscardAgentContinuations(string) }); ok {
-		discarder.DiscardAgentContinuations(a.ID)
-	}
 }
 
 // AgentWorkspace is the summary/index read model for the agent detail page. It

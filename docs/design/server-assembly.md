@@ -62,13 +62,14 @@ Concrete adapter ownership is separate from common control ownership. Gateway
 creates one RunRegistry, PermissionBroker and runtime Registry and injects them
 into `runtimebackend.Assemble`. That assembly creates the ACP process manager,
 builtin host, and HTTPRuntimeManager; registers the adapters; and attaches each
-ACP/HTTP definition listener once. It reclaims managers if registration fails.
+ACP, builtin and HTTP definition listener once. It reclaims managers if registration fails.
 The builtin host receives explicit model, tool and usage capabilities, without a
 reverse import of Gateway. HTTP's single manager also receives credential changes
 and serves both native proxy lookup and common turns.
 
-Gateway retirement first drains pending permissions and discards decided builtin
-continuations, then closes extensions and the owned runtime Set. HTTP closure stops
+Gateway retirement closes the shared permission broker, draining pending and
+Admin-decided builtin continuations before closing extensions and the owned
+runtime Set. HTTP closure stops
 Card retry timers and withdraws its published execution/proxy generation. A late
 prepared commit observes the closure fence, retires unused clients and cannot
 republish ready execution. Trusted client scopes include the runtime definition;

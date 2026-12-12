@@ -3,10 +3,8 @@ package gateway
 import (
 	"context"
 	"errors"
-	"reflect"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/agent-guide/agent-gateway/pkg/agent"
 	agentexecution "github.com/agent-guide/agent-gateway/pkg/agent/execution"
@@ -68,18 +66,14 @@ func TestAgentGatewayResetReplacesRuntimeRegistry(t *testing.T) {
 // inside runtimebackend without introducing a reverse dependency on this package.
 type shutdownBackend struct {
 	*executiontest.Backend
-	order []string
+	expired int
 }
 
-func (b *shutdownBackend) DiscardAllContinuations() { b.order = append(b.order, "discard") }
 func (*shutdownBackend) ValidateContinuationDecision(string, agentexecution.PendingPermission, agentexecution.PermissionDecision) error {
 	return nil
 }
-func (*shutdownBackend) ResolveContinuation(context.Context, string, agentexecution.PermissionDecision, time.Time) error {
-	return nil
-}
 func (b *shutdownBackend) ExpireContinuation(context.Context, string) error {
-	b.order = append(b.order, "expire")
+	b.expired++
 	return nil
 }
 
@@ -92,24 +86,30 @@ func TestAgentGatewayCloseLeavesNoExpiryWorker(t *testing.T) {
 	})
 }
 
-func TestAgentGatewayResetDrainsBeforeBackendDiscard(t *testing.T) {
+func TestAgentGatewayResetDrainsStagedDecision(t *testing.T) {
 	g := NewAgentGateway()
 	old := g.PermissionBroker()
 	backend := &shutdownBackend{Backend: executiontest.NewBackend(agent.RuntimeTypeBuiltin)}
 	if err := g.RuntimeRegistry().Register(backend); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := old.Register(agentexecution.PendingPermission{RequestID: "permission", AgentID: "a", RuntimeType: agent.RuntimeTypeBuiltin, RunID: "run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ExpiresAt: time.Now().Add(time.Hour)}, "continuation", backend); err != nil {
+	info := agentexecution.PendingPermission{RequestID: "permission", AgentID: "a", RuntimeType: agent.RuntimeTypeBuiltin,
+		RunID: "run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ResumeMode: agentexecution.PermissionResumeNewStream}
+	if _, err := old.Register(info, "continuation", backend); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Resolve(t.Context(), info.AgentID, agentexecution.PermissionDecision{RequestID: info.RequestID, Outcome: "cancel"}); err != nil {
 		t.Fatal(err)
 	}
 	g.Reset()
-	if !reflect.DeepEqual(backend.order, []string{"expire", "discard"}) {
-		t.Fatalf("shutdown order: %v", backend.order)
+	if backend.expired != 1 {
+		t.Fatalf("staged decision expired %d times", backend.expired)
 	}
 	if g.PermissionBroker() == old || len(old.List("a")) != 0 {
 		t.Fatal("broker ownership was not retired")
 	}
-	if _, err := old.Register(agentexecution.PendingPermission{RequestID: "late", AgentID: "a", RuntimeType: agent.RuntimeTypeBuiltin, RunID: "run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ExpiresAt: time.Now().Add(time.Hour)}, "late", backend); !errors.Is(err, agentexecution.ErrBackendUnavailable) {
+	info.RequestID = "late"
+	if _, err := old.Register(info, "late", backend); !errors.Is(err, agentexecution.ErrBackendUnavailable) {
 		t.Fatalf("old broker admitted continuation: %v", err)
 	}
 }

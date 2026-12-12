@@ -550,6 +550,21 @@ func TestServeTurnAutoApproveToolsBypassTheGate(t *testing.T) {
 	}
 }
 
+func TestDirectResumeRejectsExpiredPermission(t *testing.T) {
+	a := interactiveAgent("gated")
+	tools := fetchDocResolver("secret")
+	h := regressionHost(a, &fakeModelResolver{model: gatedToolModel()}, tools)
+	sid, p := suspendOneTurn(t, h, a.ID)
+	h.permissions.byRequest[p.RequestID].expiresAt = time.Now().Add(-time.Second)
+	req := TurnRequest{SessionID: sid, Permission: &TurnPermission{
+		RequestID: p.RequestID, Decisions: []TurnPermissionDecision{{ActionID: p.Calls[0].ActionID, Outcome: "allow"}},
+	}}
+	err := h.ServeTurn(t.Context(), a.ID, req, (&collectedEvents{}).sink)
+	if !errors.Is(err, ErrInvalidRequest) || tools.calls != 0 || len(h.checkpoints.data) != 0 || len(h.Runtime().PendingPermissions) != 0 || h.sessions.agents[a.ID][sid].pendingPermission != "" {
+		t.Fatalf("expired resume: err=%v calls=%d", err, tools.calls)
+	}
+}
+
 func TestPermissionActionRules(t *testing.T) {
 	known := map[string]struct{}{"read": {}, "write": {}}
 	read := TurnPermissionDecision{ActionID: "read", Outcome: "allow"}
