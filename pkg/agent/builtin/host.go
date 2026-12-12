@@ -34,14 +34,14 @@ type Config struct {
 
 // Host is the generic ADK host. One instance serves every builtin agent:
 // definitions are materialized lazily and cached keyed by agent id +
-// updated_at, so a definition update re-materializes on the next turn while
+// canonical definition, so a definition update re-materializes on the next turn while
 // in-flight turns drain on the old graph.
 type Host struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 	closed    bool
 	tracked   bool
-	versions  map[string]time.Time
+	versions  map[string]DefinitionVersion
 	work      sync.WaitGroup
 	closeOnce sync.Once
 	closeDone chan struct{}
@@ -52,6 +52,7 @@ type Host struct {
 
 	mu       sync.Mutex
 	entries  map[string]*hostEntry
+	builds   map[buildKey]*graphBuild
 	sessions *sessionStore
 	// checkpoints and permissions carry suspended interactive turns (§5.7.7).
 	// Both are in-memory with the same restart-loss semantics as sessions.
@@ -64,10 +65,11 @@ type Host struct {
 
 type hostEntry struct {
 	connectorVersion string
-	updatedAt        time.Time
+	version          DefinitionVersion
 	runner           *adk.Runner
 	topologyKind     string
-	turnSem          chan struct{}
+
+	turnSem chan struct{}
 
 	mu      sync.Mutex
 	turns   int
@@ -76,12 +78,13 @@ type hostEntry struct {
 
 func NewHost(cfg Config) *Host {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Host{ctx: ctx, cancel: cancel, versions: map[string]time.Time{}, closeDone: make(chan struct{}),
+	return &Host{ctx: ctx, cancel: cancel, versions: map[string]DefinitionVersion{}, closeDone: make(chan struct{}),
 		agents:      cfg.Agents,
 		models:      cfg.Models,
 		tools:       cfg.Tools,
 		observer:    cfg.Observer,
 		entries:     map[string]*hostEntry{},
+		builds:      map[buildKey]*graphBuild{},
 		sessions:    newSessionStore(),
 		checkpoints: newMemCheckPointStore(),
 		permissions: newPermissionRegistry(),
@@ -190,13 +193,12 @@ func (h *Host) ServeTurn(ctx context.Context, agentID string, req TurnRequest, e
 		}
 	}
 
-	entry, err := h.entry(ctx, a)
+	entry, err := h.entry(ctx, a, Version(a))
 	if err != nil {
 		return err
 	}
 
 	turnCtx := ctx
-
 	// begin serializes turns on the same session: a concurrent turn for this
 	// session id waits here until the in-flight one commits or releases, so
 	// histories never interleave or lose an exchange. The wait is
@@ -365,7 +367,7 @@ func (h *Host) suspendTurn(ctx context.Context, a agent.Agent, entry *hostEntry,
 		routeProtocol:    dims.RouteProtocol,
 		virtualKeyID:     dims.VirtualKeyID,
 		agentDepth:       dims.AgentDepth,
-		updatedAt:        a.UpdatedAt,
+		version:          entry.version,
 		connectorVersion: entry.connectorVersion,
 		createdAt:        now,
 		expiresAt:        now.Add(permissionTimeout(perms)),
@@ -374,7 +376,7 @@ func (h *Host) suspendTurn(ctx context.Context, a agent.Agent, entry *hostEntry,
 		transcript:       append(priorTranscript, result.transcript...),
 	}
 	h.mu.Lock()
-	if h.closed || h.tracked && !h.versions[a.ID].Equal(a.UpdatedAt) {
+	if h.closed || h.tracked && h.versions[a.ID] != entry.version {
 		h.mu.Unlock()
 		_ = h.checkpoints.Delete(context.Background(), requestID)
 		handle.release()
@@ -462,7 +464,7 @@ func (h *Host) servePermissionTurn(ctx context.Context, a agent.Agent, req TurnR
 		dropPending()
 		return fmt.Errorf("%w: permission request %q belongs to a different session", ErrInvalidRequest, requestID)
 	}
-	if !a.UpdatedAt.Equal(pending.updatedAt) || pending.connectorVersion != h.connectorVersion(a) {
+	if Version(a) != pending.version || pending.connectorVersion != h.connectorVersion(a) {
 		// A checkpoint must resume on the graph that produced it.
 		dropPending()
 		return fmt.Errorf("%w: agent definition changed; permission request %q is invalidated", ErrInvalidRequest, requestID)
@@ -485,7 +487,7 @@ func (h *Host) servePermissionTurn(ctx context.Context, a agent.Agent, req TurnR
 		return resumeEmit(TurnEvent{Event: EventDone, StopReason: StopReasonCancelled})
 	}
 
-	entry, err := h.entry(ctx, a)
+	entry, err := h.entry(ctx, a, Version(a))
 	if err != nil {
 		dropPending()
 		return err
@@ -726,65 +728,6 @@ func (h *Host) ExpirePermission(agentID, requestID string) bool {
 	return true
 }
 
-// entry returns the cached materialization for the agent, rebuilding when the
-// definition changed (updated_at differs). In-flight turns keep the old entry.
-func (h *Host) entry(ctx context.Context, a agent.Agent) (*hostEntry, error) {
-	connectorVersion := h.connectorVersion(a)
-	h.mu.Lock()
-	if h.closed || h.tracked && !h.versions[a.ID].Equal(a.UpdatedAt) {
-		h.mu.Unlock()
-		return nil, fmt.Errorf("builtin definition retired")
-	}
-	existing := h.entries[a.ID]
-	h.mu.Unlock()
-	if existing != nil && existing.updatedAt.Equal(a.UpdatedAt) && existing.connectorVersion == connectorVersion {
-		return existing, nil
-	}
-	root, err := h.buildNode(ctx, a.ID, rootSpec(a), &a.Runtime.Builtin.Model, a.Runtime.Builtin, true)
-	if err != nil {
-		return nil, fmt.Errorf("materialize builtin agent %q: %w", a.ID, err)
-	}
-	limits := a.Runtime.Builtin.Limits
-	maxTurns := defaultMaxConcurrentTurns
-	if limits != nil {
-		if limits.MaxConcurrentTurns > 0 {
-			maxTurns = limits.MaxConcurrentTurns
-		}
-
-	}
-	topologyKind := a.Runtime.Builtin.Topology.Kind
-	if topologyKind == "" {
-		topologyKind = agent.TopologyKindSingle
-	}
-	entry := &hostEntry{
-		updatedAt:        a.UpdatedAt,
-		connectorVersion: connectorVersion,
-		runner:           adk.NewRunner(ctx, adk.RunnerConfig{Agent: root, EnableStreaming: true, CheckPointStore: h.checkpoints}),
-		topologyKind:     topologyKind,
-		turnSem:          make(chan struct{}, maxTurns),
-		buildAt:          time.Now().UTC(),
-	}
-	h.mu.Lock()
-	// Re-check under the lock; a concurrent turn may have materialized the
-	// same definition already — prefer the existing entry so its semaphore
-	// stays authoritative.
-	if current := h.entries[a.ID]; current != nil && current.updatedAt.Equal(a.UpdatedAt) && current.connectorVersion == connectorVersion {
-		h.mu.Unlock()
-		return current, nil
-	}
-	if connectorVersion != h.connectorVersion(a) {
-		h.mu.Unlock()
-		return nil, fmt.Errorf("connector generation changed during materialization")
-	}
-	if h.closed || h.tracked && !h.versions[a.ID].Equal(a.UpdatedAt) {
-		h.mu.Unlock()
-		return nil, fmt.Errorf("builtin definition retired during materialization")
-	}
-	h.entries[a.ID] = entry
-	h.mu.Unlock()
-	return entry, nil
-}
-
 type turnResult struct {
 	modelSteps  int
 	toolSteps   int
@@ -969,11 +912,4 @@ func usageEventData(msg *schema.Message) json.RawMessage {
 		return nil
 	}
 	return raw
-}
-
-func (h *Host) connectorVersion(a agent.Agent) string {
-	if source, ok := h.tools.(interface{ GenerationVector([]string) string }); ok {
-		return source.GenerationVector(a.Resources.ConnectorIDs)
-	}
-	return ""
 }

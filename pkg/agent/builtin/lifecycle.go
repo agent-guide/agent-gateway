@@ -2,19 +2,33 @@ package builtin
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
-	"time"
 
 	"github.com/agent-guide/agent-gateway/pkg/agent"
 )
 
+// DefinitionVersion includes the canonical definition because timestamps
+// alone may collide on coarse-resolution stores.
+type DefinitionVersion struct{ definition, runtime [sha256.Size]byte }
+
+func Version(a agent.Agent) DefinitionVersion {
+	raw, err := json.Marshal(a)
+	if err != nil {
+		return DefinitionVersion{}
+	}
+	runtime, _ := json.Marshal(a.Runtime)
+	return DefinitionVersion{sha256.Sum256(raw), sha256.Sum256(runtime)}
+}
+
 // PrepareDefinitions retires caches in the existing Agent definition lifecycle.
 // Immutable graphs retained by already-running turns remain ordinary GC objects.
 func (h *Host) PrepareDefinitions(_ context.Context, agents []agent.Agent) agent.DefinitionCommit {
-	next := map[string]time.Time{}
+	next := map[string]DefinitionVersion{}
 	for _, a := range agents {
 		if !a.Disabled && a.Runtime.Type == agent.RuntimeTypeBuiltin {
-			next[a.ID] = a.UpdatedAt
+			next[a.ID] = Version(a)
 		}
 	}
 	return func() agent.DefinitionCleanup {
@@ -31,7 +45,7 @@ func (h *Host) PrepareDefinitions(_ context.Context, agents []agent.Agent) agent
 		}
 		for id, entry := range h.entries {
 			v, ok := next[id]
-			if !ok || !v.Equal(entry.updatedAt) {
+			if !ok || v != entry.version {
 				delete(h.entries, id)
 			}
 		}
@@ -41,7 +55,7 @@ func (h *Host) PrepareDefinitions(_ context.Context, agents []agent.Agent) agent
 		h.permissions.mu.Lock()
 		for request, p := range h.permissions.byRequest {
 			v, ok := next[p.agentID]
-			if !ok || !p.updatedAt.Equal(v) {
+			if !ok || p.version != v {
 				retired = append(retired, p)
 				delete(h.permissions.byRequest, request)
 			}
@@ -103,10 +117,10 @@ func (h *Host) CloseContext(ctx context.Context) error {
 
 // GuardContinuation registers bounded permission state atomically with definition
 // retirement. The callback must perform only in-memory work.
-func (h *Host) GuardContinuation(id string, version time.Time, register func() error) error {
+func (h *Host) GuardContinuation(id string, version DefinitionVersion, register func() error) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.closed || h.tracked && !h.versions[id].Equal(version) {
+	if h.closed || h.tracked && h.versions[id] != version {
 		return fmt.Errorf("%w: builtin definition retired", ErrInvalidRequest)
 	}
 	return register()

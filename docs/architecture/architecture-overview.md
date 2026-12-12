@@ -799,7 +799,9 @@ new approval ID supplied by the runtime.
 
 #### Builtin execution
 
-Each model call resolves the published route with its actual streaming and tool requirements.
+Cold builders coalesce by Agent,
+canonical definition fingerprint and Connector generation. Each model call
+resolves the published route with its actual streaming and tool requirements.
 The Host retains the routing managers from bootstrap. It can finish a live
 lookup while gateway shutdown holds the lifecycle lock and waits for turns.
 

@@ -226,11 +226,10 @@ contract `provider_type` has today.
 
 Package: `pkg/agent/builtin`. The host owns:
 
-- **Materialization cache**: the ADK object graph is built lazily on first
-  use and cached keyed by agent id + `updated_at`. A definition update
-  invalidates the cache and re-materializes on the next turn — config-driven,
-  no gateway restart. In-flight turns finish on the old graph (drain, not
-  cancel).
+- The cache keys graphs by Agent ID, canonical definition fingerprint
+  (including timestamps) and Connector generation. Concurrent cold calls
+  share one builder. Each waiter keeps its own deadline. A late builder
+  cannot publish a retired definition. Existing runs drain on their graphs.
 - **Fault containment**: every turn runs under panic recovery — a panicking
   agent fails that turn with a diagnosable error and must never take down the
   gateway process. `limits.turn_timeout_seconds` bounds a turn;

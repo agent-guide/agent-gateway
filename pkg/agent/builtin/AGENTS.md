@@ -5,8 +5,6 @@ Scope: the in-process eino ADK host for agents with
 design source of truth is `docs/design/builtin-agent-runtime.md`; current
 runtime structure belongs in `docs/architecture/architecture-overview.md`.
 
-- Start the turn deadline before graph construction.
-
 ## Runtime invariants
 
 - One host owned by `AgentGateway` serves all builtin agents. Materializations
@@ -31,6 +29,9 @@ runtime structure belongs in `docs/architecture/architecture-overview.md`.
   exchange and emits `done` with `stop_reason: "cancelled"`.
   Both force and graceful cancellation must propagate recursively into nested
   topology nodes; cancelling only the outer Runner leaves child model calls alive.
+
+- Coalesce cold builds and fence publication with the full definition
+  fingerprint and Connector generation. Start the deadline before construction.
 - Use ADK `ShouldRetry` only for `provider.UpstreamError` with status 429
   or 5xx. Skip local HTTP errors.
 

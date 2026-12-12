@@ -156,11 +156,11 @@ type pendingPermission struct {
 	routeProtocol string
 	virtualKeyID  string
 	agentDepth    int
-	// updatedAt guards materialization identity: a checkpoint must resume on
+	// version guards materialization identity: a checkpoint must resume on
 	// the graph that produced it, so a definition update invalidates the
 	// pending permission.
 	connectorVersion string
-	updatedAt        time.Time
+	version          DefinitionVersion
 	expiresAt        time.Time
 	createdAt        time.Time
 	calls            []pendingCall

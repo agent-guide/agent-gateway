@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	model "github.com/cloudwego/eino/components/model"
@@ -56,4 +57,133 @@ func TestColdBuildRespectsDeadline(t *testing.T) {
 	if !r.seen || !errors.Is(err, context.DeadlineExceeded) || h.State("a").Materialized {
 		t.Fatalf("deadline=%v total=%v err=%v", r.seen, time.Since(start), err)
 	}
+}
+
+func TestDefinitionFingerprintAtEqualTimestamp(t *testing.T) {
+	a := testAgent("a")
+	source := &fakeAgentSource{agents: map[string]agent.Agent{a.ID: a}}
+	m := replyModel("ok")
+	h := NewHost(Config{Agents: source, Models: &fakeModelResolver{model: m}})
+	for _, prompt := range []string{"old", "new"} {
+		def := *a.Runtime.Builtin
+		def.SystemPrompt = prompt
+		a.Runtime.Builtin = &def
+		source.agents[a.ID] = a
+		h.PrepareDefinitions(t.Context(), []agent.Agent{a})()
+		err := h.ServeTurn(t.Context(), "a", TurnRequest{Input: "hello"}, (&collectedEvents{}).sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := m.requests[len(m.requests)-1][0].Content; got != prompt {
+			t.Fatalf("configured=%s used=%s", prompt, got)
+		}
+	}
+}
+
+type blockingResolver struct {
+	err              error
+	calls            atomic.Int32
+	started, release chan struct{}
+}
+
+func (r *blockingResolver) ResolveChatModel(ctx context.Context, _, _ string, _ bool) (model.ToolCallingChatModel, error) {
+	if r.calls.Add(1) == 1 {
+		close(r.started)
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-r.release:
+		if r.err != nil {
+			return nil, r.err
+		}
+		return replyModel("ready"), nil
+	}
+}
+
+func TestColdBuildSharedAndWaiterCanCancel(t *testing.T) {
+	a := testAgent("a")
+	r := &blockingResolver{started: make(chan struct{}), release: make(chan struct{})}
+	h := NewHost(Config{Agents: &fakeAgentSource{agents: map[string]agent.Agent{"a": a}}, Models: r})
+	run := func(ctx context.Context) error {
+		return h.ServeTurn(ctx, "a", TurnRequest{Input: "hi"}, (&collectedEvents{}).sink)
+	}
+	done := make(chan error, 2)
+	go func() { done <- run(t.Context()) }()
+	<-r.started
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if err := run(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waiter err=%v", err)
+	}
+	go func() { done <- run(t.Context()) }()
+	close(r.release)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r.calls.Load() != 1 {
+		t.Fatalf("cold builds=%d", r.calls.Load())
+	}
+}
+
+func TestColdBuildFailureSharedOnlyByCurrentWaiters(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := testAgent("a")
+		r := &blockingResolver{started: make(chan struct{}), release: make(chan struct{}), err: errors.New("model route unavailable")}
+		h := NewHost(Config{Models: r})
+		defer h.CloseContext(context.Background())
+		build := func(ctx context.Context) error {
+			_, err := h.entry(ctx, a, Version(a))
+			return err
+		}
+		results := make(chan error, 4)
+		for range cap(results) {
+			go func() { results <- build(t.Context()) }()
+		}
+		<-r.started
+		synctest.Wait()
+		close(r.release)
+		for range cap(results) {
+			if err := <-results; !errors.Is(err, r.err) {
+				t.Fatalf("build error: %v", err)
+			}
+		}
+		if r.calls.Load() != 1 {
+			t.Fatalf("same failing graph rebuilt %d times", r.calls.Load())
+		}
+		r.err = nil
+		if err := build(t.Context()); err != nil || r.calls.Load() != 2 {
+			t.Fatalf("new request did not rebuild: calls=%d, err=%v", r.calls.Load(), err)
+		}
+	})
+}
+
+func TestColdBuildWaiterTakesOverCancelledBuilder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := testAgent("a")
+		r := &blockingResolver{started: make(chan struct{}), release: make(chan struct{})}
+		h := NewHost(Config{Models: r})
+		defer h.CloseContext(context.Background())
+		build := func(ctx context.Context) <-chan error {
+			done := make(chan error, 1)
+			go func() { _, err := h.entry(ctx, a, Version(a)); done <- err }()
+			return done
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		first := build(ctx)
+		<-r.started
+		second := build(t.Context())
+		synctest.Wait()
+		cancel()
+		if err := <-first; !errors.Is(err, context.Canceled) {
+			t.Fatalf("first builder: %v", err)
+		}
+		close(r.release)
+		if err := <-second; err != nil || r.calls.Load() != 2 {
+			t.Fatalf("waiter did not take over: calls=%d, err=%v", r.calls.Load(), err)
+		}
+	})
 }

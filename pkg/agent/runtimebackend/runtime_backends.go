@@ -997,9 +997,9 @@ func (b *BuiltinBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req ag
 			}
 			if regErr == nil {
 				if guard, ok := b.host.(interface {
-					GuardContinuation(string, time.Time, func() error) error
+					GuardContinuation(string, builtinhost.DefinitionVersion, func() error) error
 				}); ok {
-					regErr = guard.GuardContinuation(a.ID, a.UpdatedAt, register)
+					regErr = guard.GuardContinuation(a.ID, builtinhost.Version(a), register)
 				} else {
 					regErr = register()
 				}
