@@ -100,7 +100,8 @@ Schema rules:
 - **`model`** names an LLM route listed in `routes.llm_route_ids`.
   Each Generate or Stream call resolves its current published snapshot.
   Credential scheduling and candidate fallback use that snapshot for the
-  entire call. Shared routes retain usage
+  entire call. Streaming and tool requirements include bound options, role
+  tools and tools introduced by middleware. Shared routes retain usage
   attribution to the executing Agent. A child or planexecute role inherits
   the entire parent model when its model is omitted or empty. A nonempty
   override must specify its own `llm_route_id`. The root and implicit

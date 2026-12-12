@@ -147,7 +147,9 @@ func (h *Host) buildChildren(ctx context.Context, agentID string, spec nodeSpec,
 	return children, nil
 }
 
-func (h *Host) buildChatModelAgent(ctx context.Context, agentID string, spec nodeSpec, inheritModel *agent.BuiltinModel) (adk.Agent, error) {
+// chatConfig assembles the shared model, handlers and tool visibility for
+// single, supervisor and deep heads.
+func (h *Host) chatConfig(ctx context.Context, agentID string, spec nodeSpec, inheritModel *agent.BuiltinModel) (*adk.ChatModelAgentConfig, error) {
 	modelRef := spec.model.Effective(inheritModel)
 	if modelRef == nil || modelRef.LLMRouteID == "" {
 		return nil, fmt.Errorf("node %q has no model route to resolve", spec.name)
@@ -156,8 +158,11 @@ func (h *Host) buildChatModelAgent(ctx context.Context, agentID string, spec nod
 	// supervisor head transfers to sub-agents through tool calls, so it needs
 	// the capability even with no MCP tools configured.
 	requireTools := len(spec.tools) > 0
-	if spec.topology != nil && spec.topology.Kind == agent.TopologyKindSupervisor {
+	if spec.topology != nil && (spec.topology.Kind == agent.TopologyKindSupervisor || spec.topology.Kind == agent.TopologyKindDeep) {
 		requireTools = true
+	}
+	if mw := spec.middlewares; mw != nil {
+		requireTools = requireTools || mw.Skill != nil && mw.Skill.Enabled || mw.PlanTask != nil && mw.PlanTask.Enabled || mw.ToolSearch != nil && mw.ToolSearch.Enabled
 	}
 	chatModel, err := h.resolveModel(ctx, agentID, modelRef, spec.generation, requireTools)
 	if err != nil {
@@ -182,6 +187,14 @@ func (h *Host) buildChatModelAgent(ctx context.Context, agentID string, spec nod
 		cfg.ToolsConfig = adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: tools}}
 	}
 	cfg.Handlers = append(cfg.Handlers, handlers...)
+	return cfg, nil
+}
+
+func (h *Host) buildChatModelAgent(ctx context.Context, agentID string, spec nodeSpec, inheritModel *agent.BuiltinModel) (adk.Agent, error) {
+	cfg, err := h.chatConfig(ctx, agentID, spec, inheritModel)
+	if err != nil {
+		return nil, err
+	}
 	return adk.NewChatModelAgent(ctx, cfg)
 }
 
@@ -396,15 +409,7 @@ func (h *Host) buildPlanExecute(ctx context.Context, agentID string, spec nodeSp
 // head always resolves with RequireTools. Filesystem and shell backends stay
 // unset — a builtin agent has no workspace to hand out.
 func (h *Host) buildDeep(ctx context.Context, agentID string, spec nodeSpec, inheritModel *agent.BuiltinModel, def *agent.BuiltinRuntime) (adk.Agent, error) {
-	modelRef := spec.model.Effective(inheritModel)
-	if modelRef == nil || modelRef.LLMRouteID == "" {
-		return nil, fmt.Errorf("node %q has no model route to resolve", spec.name)
-	}
-	chatModel, err := h.resolveModel(ctx, agentID, modelRef, spec.generation, true)
-	if err != nil {
-		return nil, err
-	}
-	tools, err := h.resolveTools(ctx, agentID, spec.tools, spec.permissions)
+	head, err := h.chatConfig(ctx, agentID, spec, inheritModel)
 	if err != nil {
 		return nil, err
 	}
@@ -412,24 +417,11 @@ func (h *Host) buildDeep(ctx context.Context, agentID string, spec nodeSpec, inh
 	if err != nil {
 		return nil, err
 	}
-	cfg := &deep.Config{
-		Name:             spec.name,
-		Description:      spec.description,
-		ChatModel:        chatModel,
-		Instruction:      spec.systemPrompt,
-		SubAgents:        children,
-		MaxIteration:     spec.topology.MaxIterations,
-		ModelRetryConfig: modelRetryConfig(modelRef.Retry),
-	}
-	handlers, toolsDynamic, err := middlewareHandlers(ctx, spec.middlewares, chatModel, tools)
-	if err != nil {
-		return nil, err
-	}
-	if len(tools) > 0 && !toolsDynamic {
-		cfg.ToolsConfig = adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: tools}}
-	}
-	cfg.Handlers = append(cfg.Handlers, handlers...)
-	return deep.New(ctx, cfg)
+	return deep.New(ctx, &deep.Config{
+		Name: head.Name, Description: head.Description, ChatModel: head.Model, Instruction: head.Instruction,
+		SubAgents: children, MaxIteration: spec.topology.MaxIterations,
+		ModelRetryConfig: head.ModelRetryConfig, ToolsConfig: head.ToolsConfig, Handlers: head.Handlers,
+	})
 }
 
 func (h *Host) resolveModel(ctx context.Context, agentID string, ref *agent.BuiltinModel, gen *agent.BuiltinGeneration, requireTools bool) (einomodel.ToolCallingChatModel, error) {

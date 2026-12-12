@@ -18,6 +18,36 @@ func regressionHost(a agent.Agent, r *fakeModelResolver, tools *fakeToolResolver
 	return NewHost(Config{Agents: &fakeAgentSource{agents: map[string]agent.Agent{a.ID: a}}, Models: r, Tools: tools})
 }
 
+func TestMiddlewareCapabilities(t *testing.T) {
+	for _, which := range []string{"skill", "plantask", "summary"} {
+		a := testAgent("a")
+		mw := &agent.BuiltinMiddlewares{}
+		a.Runtime.Builtin.Middlewares = mw
+		switch which {
+		case "skill":
+			mw.Skill = &agent.BuiltinSkill{Enabled: true, Skills: []agent.BuiltinSkillDoc{{Name: "test", Description: "doc", Content: "test"}}}
+		case "plantask":
+			mw.PlanTask = &agent.BuiltinPlanTask{Enabled: true}
+		case "summary":
+			mw.Summarization = &agent.BuiltinSummarization{Enabled: true, TriggerTokens: 100}
+		}
+		var visible atomic.Int32
+		model := &fakeChatModel{toolAwareScript: func(in []*schema.Message, infos []*schema.ToolInfo) *schema.Message {
+			visible.Store(int32(len(infos)))
+			return schema.AssistantMessage("OK", nil)
+		}}
+		r := &fakeModelResolver{model: model}
+		h := regressionHost(a, r, nil)
+		if err := h.ServeTurn(t.Context(), "a", TurnRequest{SessionID: "s", Input: "q"}, (&collectedEvents{}).sink); err != nil {
+			t.Fatal(err)
+		}
+		want := which != "summary"
+		if len(r.requireToolsSeen) != 1 || r.requireToolsSeen[0] != want || (visible.Load() > 0) != want {
+			t.Fatalf("%s: required=%v visible=%d", which, r.requireToolsSeen, visible.Load())
+		}
+	}
+}
+
 func TestDefaultLoopLimit(t *testing.T) {
 	a := testAgent("a")
 	a.Runtime.Builtin.Topology = agent.BuiltinTopology{Kind: "loop", SubAgents: []agent.BuiltinSubAgent{{Name: "worker"}}}
