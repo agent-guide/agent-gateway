@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -33,6 +34,15 @@ func TestSessionReuseAtCapKeepsHistory(t *testing.T) {
 	}
 	if got := host.sessions.sessionCount("triage"); got != maxSessionsPerAgent {
 		t.Fatalf("sessionCount = %d, want %d", got, maxSessionsPerAgent)
+	}
+
+	// A disconnected caller must not evict the oldest session before
+	// construction notices the cancellation.
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	err = host.ServeDefinition(cancelled, testAgent("triage"), TurnRequest{SessionID: "abandoned", Input: "ignored"}, (&collectedEvents{}).sink)
+	if !errors.Is(err, context.Canceled) || host.sessions.agents["triage"]["abandoned"] != nil {
+		t.Fatalf("cancelled turn reserved a session or returned the wrong error: %v", err)
 	}
 
 	h2, history, err := host.beginSession(ctx, "triage", "first", "", DefinitionVersion{}, 0)

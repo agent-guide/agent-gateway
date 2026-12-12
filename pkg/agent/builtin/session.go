@@ -76,28 +76,35 @@ type sessionHandle struct {
 	sess  *session
 }
 
-// Serialize each session before competing for agent capacity.
+// Fence creation with definition publication and admission. A rejected new
+// turn must never reserve an ID or evict a conversation. Existing sessions
+// wait for their serial slot before competing for agent capacity.
 func (h *Host) beginSession(ctx context.Context, agentID, sessionID, owner string, version DefinitionVersion, limit int) (*sessionHandle, []*schema.Message, error) {
 	h.mu.Lock()
 	if h.closed || h.tracked && h.versions[agentID] != version {
 		h.mu.Unlock()
 		return nil, nil, fmt.Errorf("%w: builtin definition retired", ErrInvalidRequest)
 	}
-	sess, created, err := h.sessions.reserve(agentID, sessionID, owner)
+	canCreate := limit == 0 || h.active[agentID] < limit
+	sess, created, err := h.sessions.reserve(ctx, agentID, sessionID, owner, canCreate)
+	if created && limit > 0 {
+		h.active[agentID]++
+	}
 	h.mu.Unlock()
 	if err != nil {
 		return nil, nil, err
 	}
 	handle := &sessionHandle{store: h.sessions, sess: sess}
-	if !created {
-		select {
-		case sess.serial <- struct{}{}:
-		case <-ctx.Done():
-			h.sessions.mu.Lock()
-			sess.busy--
-			h.sessions.mu.Unlock()
-			return nil, nil, fmt.Errorf("%w: %v", ErrSessionBusy, ctx.Err())
-		}
+	if created {
+		return handle, nil, nil
+	}
+	select {
+	case sess.serial <- struct{}{}:
+	case <-ctx.Done():
+		h.sessions.mu.Lock()
+		sess.busy--
+		h.sessions.mu.Unlock()
+		return nil, nil, fmt.Errorf("%w: %v", ErrSessionBusy, ctx.Err())
 	}
 	if limit > 0 && !h.admit(agentID, limit) {
 		handle.release()
@@ -106,9 +113,12 @@ func (h *Host) beginSession(ctx context.Context, agentID, sessionID, owner strin
 	return handle, append([]*schema.Message(nil), sess.messages...), nil
 }
 
-func (s *sessionStore) reserve(agentID, sessionID, owner string) (*session, bool, error) {
+func (s *sessionStore) reserve(ctx context.Context, agentID, sessionID, owner string, canCreate bool) (*session, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	byID := s.agents[agentID]
 	s.evictExpiredLocked(byID)
 	if sess := byID[sessionID]; sess != nil {
@@ -117,6 +127,9 @@ func (s *sessionStore) reserve(agentID, sessionID, owner string) (*session, bool
 		}
 		sess.busy++
 		return sess, false, nil
+	}
+	if !canCreate {
+		return nil, false, ErrTurnLimitExceeded
 	}
 	if byID == nil {
 		byID = map[string]*session{}

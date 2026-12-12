@@ -299,6 +299,7 @@ func TestServeTurnConcurrencyLimitFailsClosed(t *testing.T) {
 	blocked := make(chan struct{})
 	model := replyModel("x")
 	model.block = blocked
+	model.started = make(chan struct{}, 1)
 	a := testAgent("busy")
 	a.Runtime.Builtin.Limits = &agent.BuiltinLimits{MaxConcurrentTurns: 1}
 	host := NewHost(Config{
@@ -307,32 +308,25 @@ func TestServeTurnConcurrencyLimitFailsClosed(t *testing.T) {
 	})
 
 	firstDone := make(chan error, 1)
-	started := make(chan struct{})
 	go func() {
 		sink := &collectedEvents{}
-		close(started)
-		firstDone <- host.ServeTurn(context.Background(), "busy", TurnRequest{Input: "one"}, sink.sink)
+		firstDone <- host.ServeTurn(t.Context(), "busy", TurnRequest{Input: "one"}, sink.sink)
 	}()
-	<-started
-	// Wait for the first turn to occupy the semaphore.
-	deadline := time.After(2 * time.Second)
-	for {
-		if host.State("busy").InflightTurns == 1 {
-			break
-		}
-		select {
-		case <-deadline:
-			t.Fatal("first turn never became in-flight")
-		case <-time.After(5 * time.Millisecond):
-		}
+	select {
+	case <-model.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first turn never became in-flight")
 	}
 	sink := &collectedEvents{}
-	if err := host.ServeTurn(context.Background(), "busy", TurnRequest{Input: "two"}, sink.sink); !errors.Is(err, ErrTurnLimitExceeded) {
+	if err := host.ServeTurn(t.Context(), "busy", TurnRequest{Input: "two", SessionID: "rejected"}, sink.sink); !errors.Is(err, ErrTurnLimitExceeded) {
 		t.Fatalf("second concurrent turn error = %v, want ErrTurnLimitExceeded", err)
 	}
 	close(blocked)
 	if err := <-firstDone; err != nil {
 		t.Fatalf("first turn error = %v", err)
+	}
+	if got := host.State("busy").LiveSessions; got != 1 {
+		t.Fatalf("rejected turn allocated a session: got %d, want 1", got)
 	}
 }
 
@@ -439,7 +433,7 @@ func TestServeTurnSerializesConcurrentTurnsOnOneSession(t *testing.T) {
 	// each once, never duplicated or skipped.
 	model := replyModel("ok")
 	a := testAgent("serial")
-	a.Runtime.Builtin.Limits = &agent.BuiltinLimits{MaxConcurrentTurns: 8}
+	a.Runtime.Builtin.Limits = &agent.BuiltinLimits{MaxConcurrentTurns: 1}
 	host := NewHost(Config{
 		Agents: &fakeAgentSource{agents: map[string]agent.Agent{"serial": a}},
 		Models: &fakeModelResolver{model: model},
