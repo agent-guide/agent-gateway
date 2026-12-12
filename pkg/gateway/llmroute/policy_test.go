@@ -254,7 +254,7 @@ func TestAgentRouteResolveTargetUsesConcreteModel(t *testing.T) {
 	route := LLMRoute{
 		RouteMetadata: RouteMetadata{ID: "chat-prod"},
 		TargetPolicy: &RouteModelPolicy{
-			DefaultModel: "gpt-4.1", ModelTargets: []RouteModelTarget{{Name: "gpt-4.1", Kind: "provider-model", ProviderID: "openai-main", UpstreamModel: "gpt-4.1"}},
+			DefaultModel: "gpt-4.1", ModelTargets: []RouteModelTarget{{Kind: "provider-model", ProviderID: "openai-main", UpstreamModel: "gpt-4.1"}},
 		},
 	}
 
@@ -281,6 +281,9 @@ func TestAgentRouteResolveTargetUsesConcreteModel(t *testing.T) {
 	)
 	if err != nil {
 		t.Fatalf("ResolveTarget returned error: %v", err)
+	}
+	if got := route.TargetPolicy.ModelTargets[0].Name; got != "" {
+		t.Fatalf("ResolveTarget mutated the shared route, name = %q", got)
 	}
 	if target.LogicalModel != "" {
 		t.Fatalf("LogicalModel = %q, want empty in concrete model exposure", target.LogicalModel)

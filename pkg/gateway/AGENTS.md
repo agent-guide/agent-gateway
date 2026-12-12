@@ -276,6 +276,8 @@ invalidate affected caches even when bypassing resolver CRUD wrappers. Match-tab
 publication and invalidators are bounded in-memory work; invalidators must not
 perform I/O or reenter mutations. Materializer epochs fence late cache builds.
 
+ResolveTarget must leave shared policies untouched.
+
 Gateway exposes the single common RouteConfigManager; route-kind resolvers
 share that manager rather than retaining duplicate per-kind manager getters.
 

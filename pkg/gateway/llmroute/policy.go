@@ -57,16 +57,20 @@ func (p *RouteModelPolicy) Normalize() {
 	p.RouteTargetPolicyCommon.Normalize()
 	p.DefaultModel = strings.TrimSpace(p.DefaultModel)
 	for i := range p.ModelTargets {
-		t := &p.ModelTargets[i]
-		t.Name = strings.TrimSpace(t.Name)
-		t.Kind = strings.TrimSpace(t.Kind)
-		t.ProviderID = strings.TrimSpace(t.ProviderID)
-		t.UpstreamModel = strings.TrimSpace(t.UpstreamModel)
-		t.LogicalModelID = strings.TrimSpace(t.LogicalModelID)
-		if t.Kind == "provider-model" && t.Name == "" {
-			t.Name = t.UpstreamModel
-		}
+		p.ModelTargets[i] = p.ModelTargets[i].normalized()
 	}
+}
+
+func (t RouteModelTarget) normalized() RouteModelTarget {
+	t.Name = strings.TrimSpace(t.Name)
+	t.Kind = strings.TrimSpace(t.Kind)
+	t.ProviderID = strings.TrimSpace(t.ProviderID)
+	t.UpstreamModel = strings.TrimSpace(t.UpstreamModel)
+	t.LogicalModelID = strings.TrimSpace(t.LogicalModelID)
+	if t.Kind == "provider-model" && t.Name == "" {
+		t.Name = t.UpstreamModel
+	}
+	return t
 }
 
 func (p *RouteModelPolicy) ProviderIDs() []string {
@@ -98,17 +102,16 @@ func (p *RouteModelPolicy) CredentialTypeOrder() []RouteCredentialType {
 }
 
 func (p *RouteModelPolicy) ResolveTarget(ctx context.Context, routeID string, catalog ModelCatalogResolver, providers ProviderConfigResolver, req RequestRequirements) (*ResolvedTarget, error) {
-	p.Normalize()
 	modelName := req.Model
 	if modelName == "" {
-		modelName = p.DefaultModel
+		modelName = strings.TrimSpace(p.DefaultModel)
 	}
 	if modelName == "" {
 		return nil, statuserr.New(http.StatusBadRequest, fmt.Sprintf("route %q requires a model", routeID))
 	}
 
-	target := p.targetByName(modelName)
-	if target == nil {
+	target, found := p.targetByName(modelName)
+	if !found {
 		return nil, statuserr.New(http.StatusForbidden, fmt.Sprintf("model %q is not allowed on route %q", modelName, routeID))
 	}
 
@@ -209,13 +212,18 @@ func CandidateKey(providerID string, upstreamModel string) string {
 	return string(key)
 }
 
-func (p *RouteModelPolicy) targetByName(name string) *RouteModelTarget {
-	for i := range p.ModelTargets {
-		if p.ModelTargets[i].Name == name {
-			return &p.ModelTargets[i]
+// Published routes are shared. Normalize a value copy for direct callers
+// that construct an unnormalized target without going through publication.
+func (p *RouteModelPolicy) targetByName(name string) (RouteModelTarget, bool) {
+	for _, t := range p.ModelTargets {
+		if n := strings.TrimSpace(t.Name); n != "" && n != name {
+			continue
+		}
+		if target := t.normalized(); target.Name == name {
+			return target, true
 		}
 	}
-	return nil
+	return RouteModelTarget{}, false
 }
 
 // RequestRequirements captures request attributes required for route resolution.
@@ -272,7 +280,6 @@ type ProviderConfigResolver interface {
 }
 
 func (r LLMRoute) ResolveTarget(ctx context.Context, catalog ModelCatalogResolver, providers ProviderConfigResolver, req RequestRequirements) (*ResolvedTarget, error) {
-	r.Normalize()
 	if catalog == nil {
 		return nil, statuserr.New(http.StatusServiceUnavailable, "model catalog is not configured")
 	}
