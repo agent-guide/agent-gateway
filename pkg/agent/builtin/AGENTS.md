@@ -29,6 +29,8 @@ runtime structure belongs in `docs/architecture/architecture-overview.md`.
   exchange and emits `done` with `stop_reason: "cancelled"`.
   Both force and graceful cancellation must propagate recursively into nested
   topology nodes; cancelling only the outer Runner leaves child model calls alive.
+- Use ADK `ShouldRetry` only for `provider.UpstreamError` with status 429
+  or 5xx. Skip local HTTP errors.
 
 ## Permissions and middleware
 

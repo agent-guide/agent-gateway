@@ -185,7 +185,7 @@ LogicalModel（共享候选选择与 fallback）。同一路由不能混用两�
 [模型路由指南](docs/guides/logical-model-routing.md)与
 [完整示例](examples/gateway.bundle.llm.logical-model.yaml)。
 
-Builtin 模型调用使用最新发布的路由。
+Builtin 模型调用使用最新发布的路由。模型仅在上游明确返回 429 或 5xx 时重试。
 
 删除 LLM、MCP 或 Agent 路由时，网关在同一事务中从所有 VirtualKey
 移除该路由 ID。其他授权和原本不限路由的密钥保持不变。失去最后一条授权的

@@ -100,8 +100,9 @@ Schema rules:
   Credential scheduling and candidate fallback use that snapshot for the
   entire call. Shared routes retain usage attribution to the executing Agent.
 - **`model.retry.max_retries`** accepts 1–5. ADK retries a complete routed
-  call after candidate fallback. Sub-agents inherit the retry policy with
-  the model reference. Planexecute role models do not support retries.
+  call after candidate fallback for upstream HTTP 429 or 5xx responses.
+  It skips local routing and decoding failures, cancellation and deadline
+  errors.
 - **`tools` reference gateway-managed MCP services** and enter ADK via the
   MCP → `InvokableTool` adapter over `pkg/connector` — in-process, no HTTP
   loopback. MCP tool policy applies exactly as it does for route-dispatched

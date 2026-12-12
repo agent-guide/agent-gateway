@@ -95,9 +95,8 @@ const maxBuiltinModelRetries = 5
 // retry wrapper (eino-reuse.md §4.3). It complements — not replaces — the
 // gateway's candidate fallback: RoutedProvider advances between candidates
 // within one call, while this retries the whole call after that fallback is
-// exhausted. Retryability mirrors the gateway's failure classification (429
-// and 5xx retry; client-correctable errors fail immediately), and backoff
-// keeps the ADK default. Sub-agents inherit it with the model reference.
+// exhausted. Only errors carrying status 429 or 5xx qualify for retry.
+// Backoff keeps the ADK default. Sub-agents inherit it with the model reference.
 // Not supported on planexecute role models: the eino prebuilt exposes no
 // retry seam there, and a silent no-op is worse than a validation error.
 type BuiltinModelRetry struct {

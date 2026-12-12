@@ -1,25 +1,19 @@
 package builtin
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/agent-guide/agent-gateway/internal/statuserr"
 	"github.com/agent-guide/agent-gateway/pkg/agent"
+	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 )
-
-// upstreamStatusError carries an HTTP status through the statuserr.StatusCoder
-// seam, like provider.UpstreamError does in production.
-type upstreamStatusError struct {
-	status int
-}
-
-func (e *upstreamStatusError) Error() string { return "upstream failure" }
-
-func (e *upstreamStatusError) StatusCode() int { return e.status }
 
 func retryAgent(id string, maxRetries int) agent.Agent {
 	a := testAgent(id)
@@ -35,7 +29,7 @@ func TestServeTurnModelRetryRecoversTransientErrors(t *testing.T) {
 		defer mu.Unlock()
 		attempts++
 		if attempts <= 2 {
-			return nil, &upstreamStatusError{status: 502}
+			return nil, &provider.UpstreamError{Status: 502}
 		}
 		return schema.AssistantMessage("recovered", nil), nil
 	}}
@@ -67,7 +61,7 @@ func TestServeTurnModelRetrySkipsClientErrors(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		attempts++
-		return nil, &upstreamStatusError{status: 400}
+		return nil, &provider.UpstreamError{Status: 400}
 	}}
 	host := NewHost(Config{
 		Agents: &fakeAgentSource{agents: map[string]agent.Agent{"retry": retryAgent("retry", 3)}},
@@ -91,7 +85,7 @@ func TestServeTurnModelRetryExhaustionFailsTheTurn(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		attempts++
-		return nil, &upstreamStatusError{status: 503}
+		return nil, &provider.UpstreamError{Status: 503}
 	}}
 	host := NewHost(Config{
 		Agents: &fakeAgentSource{agents: map[string]agent.Agent{"retry": retryAgent("retry", 2)}},
@@ -123,5 +117,28 @@ func TestServeTurnPlanExecuteRejectsInheritedRetry(t *testing.T) {
 	}
 	if errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("materialization failure must not map to a client-correctable error: %v", err)
+	}
+}
+
+func TestRetryRequiresTransientStatus(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{errors.New("route is disabled"), false},
+		{statuserr.New(502, "model target has no eligible bindings"), false},
+		{statuserr.Wrap(errors.New("decode response"), 502), false},
+		{&provider.RequirementGapsError{Target: "model"}, false},
+		{&provider.UpstreamError{Status: 0}, false},
+		{&provider.UpstreamError{Status: 600}, false},
+		{&provider.UpstreamError{Status: 429}, true},
+		{&provider.UpstreamError{Status: 500}, true},
+		{&provider.UpstreamError{Status: 599}, true},
+		{errors.Join(context.DeadlineExceeded, &provider.UpstreamError{Status: 504}), false},
+		{errors.Join(context.Canceled, &provider.UpstreamError{Status: 503}), false},
+	} {
+		if got := retryableModelError(fmt.Errorf("model: %w", tc.err)); got != tc.want {
+			t.Errorf("retryableModelError(%#v) = %t, want %t", tc.err, got, tc.want)
+		}
 	}
 }

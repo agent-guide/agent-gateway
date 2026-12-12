@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -22,9 +23,9 @@ import (
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 
-	"github.com/agent-guide/agent-gateway/internal/statuserr"
 	"github.com/agent-guide/agent-gateway/pkg/agent"
 	"github.com/agent-guide/agent-gateway/pkg/connector/einotool"
+	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 )
 
 // nodeSpec unifies the root definition and inline sub-agent definitions for
@@ -523,21 +524,25 @@ func modelRetryConfig(r *agent.BuiltinModelRetry) *adk.ModelRetryConfig {
 		return nil
 	}
 	return &adk.ModelRetryConfig{
-		MaxRetries:  r.MaxRetries,
-		IsRetryAble: retryableModelError,
+		MaxRetries: r.MaxRetries,
+		ShouldRetry: func(ctx context.Context, attempt *adk.RetryContext) *adk.RetryDecision {
+			return &adk.RetryDecision{Retry: ctx.Err() == nil && retryableModelError(attempt.Err)}
+		},
 	}
 }
 
-// retryableModelError mirrors RoutedProvider.classifyFailure: only statuses
-// that indicate a transient upstream condition retry (429 and 5xx); a
-// client-correctable error fails the call immediately instead of burning
-// retry attempts on a request that cannot succeed.
-func retryableModelError(_ context.Context, err error) bool {
-	if err == nil {
+// Routing and local decoding also produce 5xx errors. Only a provider
+// response supplies evidence for retrying the entire routed call.
+func retryableModelError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrInvalidRequest) {
 		return false
 	}
-	status := statuserr.StatusCode(err, http.StatusBadGateway)
-	return status == http.StatusTooManyRequests || status >= 500
+	var upstream *provider.UpstreamError
+	if !errors.As(err, &upstream) {
+		return false
+	}
+	status := upstream.StatusCode()
+	return status == http.StatusTooManyRequests || status >= 500 && status < 600
 }
 
 // optionedModel prepends definition-level generation options to every call;

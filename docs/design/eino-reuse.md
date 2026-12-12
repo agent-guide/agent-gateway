@@ -7,7 +7,7 @@ Future adoptions remain explicitly conditional.
 ## 1. Purpose
 
 This document records which capabilities of the eino framework
-(github.com/cloudwego/eino, currently v0.9.15) and its component ecosystem
+(github.com/cloudwego/eino, currently v0.9.22) and its component ecosystem
 (github.com/cloudwego/eino-ext) this project reuses directly, which
 capabilities are planned for adoption, and which are deliberately not
 adopted. The goal is to keep provider/protocol plumbing delegated to eino
@@ -15,7 +15,7 @@ wherever a maintained component exists, so this repository stays focused on
 agent observation, management, scheduling, and builtin multi-agent
 coordination.
 
-Baseline facts in this document apply to eino v0.9.15 and the
+Baseline facts in this document apply to eino v0.9.22 and the
 eino-ext component versions listed below.
 
 ## 2. Current Baseline
@@ -181,27 +181,14 @@ argument concatenation, `ReasoningContent`, and `ResponseMeta` merging.
 
 ### 4.3 ADK model retry / failover
 
-Decision: retry is adopted for builtin nodes; failover is not adopted.
+Builtin nodes use Eino v0.9.22 `ModelRetryConfig.ShouldRetry` for transient
+upstream failures, excluding cancellation and deadline errors.
+The planexecute prebuilt lacks this retry hook, so the host rejects retry settings for these roles.
 
-In v0.9.15 both ship as `ChatModelAgentConfig` fields (`ModelRetryConfig` /
-`ModelFailoverConfig`, also exposed by the `deep` prebuilt) rather than the
-standalone wrappers of v0.9.7. The builtin definition's `model.retry` block
-(`max_retries`) maps onto `ModelRetryConfig` with an `IsRetryAble` mirroring
-`RoutedProvider.classifyFailure` (429/5xx only), so a node-level retry
-re-runs the whole routed call — credential scheduling and candidate fallback
-included — after the gateway's own fallback is exhausted. The planexecute
-prebuilt exposes no retry seam, so `model.retry` is rejected there
-(validation plus a materialization backstop for the inherited path) instead
-of silently dropped.
-
-Failover stays out: the gateway already has model-level failover:
-logical-model routes advance to the next untried
-`(provider_id, upstream_model)` candidate within the same request
-(`executeWithFallback` in `pkg/gateway/routedprovider.go`), integrated with
-credential scheduling, failure classification (4xx does not trigger a
-switch), and per-attempt usage attribution. `ModelFailoverConfig` is a
-static model list that knows none of that, so it is not a replacement and
-stays unadopted.
+Each ADK attempt resolves a current LLM route snapshot. The gateway keeps
+candidate fallback inside `RoutedProvider.executeWithFallback`, which also
+handles credential scheduling, capability checks and usage attribution.
+Adding a static ADK failover list would duplicate this policy.
 
 ### 4.4 eino-ext callbacks handlers for platform export
 
