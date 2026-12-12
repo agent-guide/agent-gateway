@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/adk"
+	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/agent-guide/agent-gateway/pkg/agent"
@@ -38,6 +39,39 @@ func TestParseCancelMode(t *testing.T) {
 	}
 }
 
+type stalledStreamModel struct{ fakeChatModel }
+
+func (*stalledStreamModel) Stream(ctx context.Context, _ []*schema.Message, _ ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	reader, writer := schema.Pipe[*schema.Message](1)
+	writer.Send(schema.AssistantMessage("partial", nil), nil)
+	context.AfterFunc(ctx, writer.Close)
+	return reader, nil
+}
+
+func TestCancelRunAfterFirstDelta(t *testing.T) {
+	a := testAgent("triage")
+	h := regressionHost(a, &fakeModelResolver{model: &stalledStreamModel{}}, nil)
+	defer h.CloseContext(context.Background())
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	sink := &collectedEvents{}
+	err := h.ServeTurn(ctx, a.ID, TurnRequest{SessionID: "s", Input: "hello"}, func(ev TurnEvent) error {
+		if ev.Event == EventDelta {
+			if ok, err := h.CancelRun(a.ID, ev.RunID, CancelModeForce); !ok || err != nil {
+				t.Fatalf("cancel during stream: ok=%t err=%v", ok, err)
+			}
+		}
+		return sink.sink(ev)
+	})
+	done := sink.byName(EventDone)
+	if err != nil || len(sink.byName(EventDelta)) != 1 || len(done) != 1 || done[0].StopReason != StopReasonCancelled {
+		t.Fatalf("err=%v events=%v done=%+v", err, sink.names(), done)
+	}
+	if len(h.sessions.agents[a.ID]["s"].messages) != 0 {
+		t.Fatal("cancelled stream committed partial history")
+	}
+}
+
 func TestCancelTurnUnknownReturnsFalse(t *testing.T) {
 	host := NewHost(Config{
 		Agents: &fakeAgentSource{agents: map[string]agent.Agent{"triage": testAgent("triage")}},
@@ -65,7 +99,7 @@ func TestActivityRegistryDeregisterPreservesReplacement(t *testing.T) {
 	r.deregister(old)
 
 	r.mu.Lock()
-	got := r.turns[activityKey("triage", "session-1")]
+	got := r.turns[activityKey{"triage", newer.runID}]
 	r.mu.Unlock()
 	if got != newer {
 		t.Fatalf("replacement entry = %p, want %p", got, newer)
@@ -308,4 +342,75 @@ func TestServeTurnForceCancelPropagatesToNestedLoopChild(t *testing.T) {
 		t.Fatalf("cancelled nested turn committed %d messages", messages)
 	}
 
+}
+
+func TestCancelRunAcrossRuntimeReplacement(t *testing.T) {
+	model := replyModel("finished")
+	model.started, model.block = make(chan struct{}, 2), make(chan struct{})
+	defer close(model.block)
+	h := NewHost(Config{Models: &fakeModelResolver{model: model}})
+	start := func(id string) <-chan error {
+		a := testAgent("triage")
+		a.Runtime.Builtin.SystemPrompt = id
+		h.PrepareDefinitions(t.Context(), []agent.Agent{a})()
+		done := make(chan error, 1)
+		go func() {
+			sink := &collectedEvents{}
+			err := h.ServeDefinition(t.Context(), a, TurnRequest{SessionID: "shared", RunID: id, Input: "hi"}, sink.sink)
+			if events := sink.byName(EventDone); err == nil && (len(events) != 1 || events[0].StopReason != StopReasonCancelled) {
+				err = errors.New("missing cancellation event")
+			}
+			done <- err
+		}()
+		select {
+		case <-model.started:
+		case err := <-done:
+			t.Fatalf("run %s ended before reaching model: %v", id, err)
+		case <-time.After(3 * time.Second):
+			t.Fatalf("run %s did not start", id)
+		}
+		return done
+	}
+	old := start("old")
+	current := start("current")
+	if active := h.ListInFlight(); len(active) != 2 {
+		t.Fatalf("runtime replacement lost a running turn: %+v", active)
+	}
+	if ok, err := h.CancelTurn("triage", "shared", CancelModeForce); ok || err != nil {
+		t.Fatalf("ambiguous session cancel: %v, %v", ok, err)
+	}
+	for _, run := range []struct {
+		id   string
+		done <-chan error
+	}{{"old", old}, {"current", current}} {
+		if ok, err := h.CancelRun("triage", run.id, CancelModeForce); !ok || err != nil {
+			t.Fatalf("cancel %s: %v, %v", run.id, ok, err)
+		}
+		select {
+		case err := <-run.done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("cancel %s timed out", run.id)
+		}
+	}
+}
+
+func TestCancelRunAtFirstSessionEvent(t *testing.T) {
+	a := testAgent("triage")
+	h := regressionHost(a, &fakeModelResolver{model: replyModel("late")}, nil)
+	defer h.CloseContext(context.Background())
+	sink := &collectedEvents{}
+	err := h.ServeTurn(t.Context(), a.ID, TurnRequest{Input: "hello"}, func(ev TurnEvent) error {
+		if ev.Event == EventSession {
+			if ok, err := h.CancelRun(a.ID, ev.RunID, CancelModeForce); !ok || err != nil {
+				t.Fatalf("run not cancellable at first event: ok=%t err=%v", ok, err)
+			}
+		}
+		return sink.sink(ev)
+	})
+	if done := sink.byName(EventDone); err != nil || len(done) != 1 || done[0].StopReason != StopReasonCancelled || len(sink.byName(EventContent)) != 0 {
+		t.Fatalf("err=%v events=%v", err, sink.names())
+	}
 }

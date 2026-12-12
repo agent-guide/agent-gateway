@@ -455,7 +455,8 @@ Runner cancel primitive (`adk.WithCancel` → `AgentCancelFunc`, `CancelMode`;
 **Mechanism.** `Host.ServeDefinition` passes `adk.WithCancel()` to the Runner
 on both fresh and resumed segments. It registers the returned cancellation
 function in an in-memory activity registry keyed by
-`(agent_id, session_id)`. The entry is removed when the run
+`(agent_id, run_id)`. An old graph can drain while a replacement reuses a
+session ID. Session-only cancellation requires a single matching run. The entry is removed when the run
 returns. Two modes:
 
 - **force** (`CancelImmediate`, default): abort now — the in-flight model or

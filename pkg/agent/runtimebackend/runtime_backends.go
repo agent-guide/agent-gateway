@@ -899,36 +899,7 @@ func (b *BuiltinBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req ag
 		if req.Permission != nil {
 			bindRun = b.runs.Rebind
 		}
-		if err := bindRun(a.ID, a.Runtime.Type, req.RunID, req.SessionID, func(_ context.Context, mode agentexecution.CancelMode) error {
-			c, ok := b.host.(interface {
-				CancelRun(string, string, builtinhost.CancelMode) (bool, error)
-			})
-			if !ok {
-				return agentexecution.NewError(agentexecution.ErrorCapabilityNotSupported, "builtin cancellation is not supported")
-			}
-			nativeMode := builtinhost.CancelModeForce
-			if mode == agentexecution.CancelModeGraceful {
-				nativeMode = builtinhost.CancelModeGraceful
-			} else if mode != agentexecution.CancelModeForce {
-				return agentexecution.NewError(agentexecution.ErrorInvalidRequest, "invalid cancel mode")
-			}
-			drained := 0
-			if b.permissions != nil {
-				drained = b.permissions.DrainRun(agentexecution.WithPermissionSource(context.Background(), "run_cancel"), a.ID, req.RunID)
-			}
-			discarded := b.discardRunContinuations(a.ID, req.RunID)
-			cancelled, err := c.CancelRun(a.ID, req.RunID, nativeMode)
-			if err != nil {
-				return mapBuiltinError(err)
-			}
-			if !cancelled {
-				if drained > 0 || discarded > 0 {
-					return nil
-				}
-				return agentexecution.NewError(agentexecution.ErrorRunNotFound, "run not found")
-			}
-			return nil
-		}); err != nil {
+		if err := bindRun(a.ID, a.Runtime.Type, req.RunID, req.SessionID, b.cancelBinding(a.ID, req.RunID)); err != nil {
 			if req.Permission != nil && errors.Is(err, agentexecution.ErrRunNotFound) {
 				if host, ok := b.host.(interface{ ExpirePermission(string, string) bool }); ok {
 					host.ExpirePermission(a.ID, req.Permission.RequestID)
@@ -1022,6 +993,39 @@ func (b *BuiltinBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req ag
 		terminalState = agentexecution.RunStateFailed
 	}
 	return mapBuiltinError(err)
+}
+
+// Suspended runs retain this callback until resume or expiry. Capture
+// only the immutable IDs, never the definition, input or decisions.
+func (b *BuiltinBackend) cancelBinding(agentID, runID string) func(context.Context, agentexecution.CancelMode) error {
+	return func(_ context.Context, mode agentexecution.CancelMode) error {
+		c, ok := b.host.(interface {
+			CancelRun(string, string, builtinhost.CancelMode) (bool, error)
+		})
+		if !ok {
+			return agentexecution.NewError(agentexecution.ErrorCapabilityNotSupported, "builtin cancellation is not supported")
+		}
+		nativeMode := builtinhost.CancelModeForce
+		if mode == agentexecution.CancelModeGraceful {
+			nativeMode = builtinhost.CancelModeGraceful
+		} else if mode != agentexecution.CancelModeForce {
+			return agentexecution.NewError(agentexecution.ErrorInvalidRequest, "invalid cancel mode")
+		}
+		drained := 0
+		if b.permissions != nil {
+			drainCtx := context.Background()
+			drained = b.permissions.DrainRun(agentexecution.WithPermissionSource(drainCtx, "run_cancel"), agentID, runID)
+		}
+		drained += b.discardRunContinuations(agentID, runID)
+		cancelled, err := c.CancelRun(agentID, runID, nativeMode)
+		if err != nil {
+			return mapBuiltinError(err)
+		}
+		if !cancelled && drained == 0 {
+			return agentexecution.NewError(agentexecution.ErrorRunNotFound, "run not found")
+		}
+		return nil
+	}
 }
 
 func acpPermissionActions(data json.RawMessage) []agentexecution.PermissionAction {

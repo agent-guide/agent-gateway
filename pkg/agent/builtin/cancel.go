@@ -57,9 +57,7 @@ func (m CancelMode) options() []adk.AgentCancelOption {
 	return []adk.AgentCancelOption{adk.WithAgentCancelMode(adk.CancelImmediate), adk.WithRecursive()}
 }
 
-// inflightTurn is one running ADK turn an operator can cancel. Turns on one
-// session are serialized, so (agent_id, session_id) uniquely identifies the
-// running turn.
+// inflightTurn is one running ADK turn an operator can cancel.
 type inflightTurn struct {
 	agentID      string
 	sessionID    string
@@ -82,32 +80,28 @@ type InFlightTurnView struct {
 	StartedAt    time.Time `json:"started_at"`
 }
 
-// activityRegistry tracks in-flight turns keyed by agent+session.
+// A retired graph can drain while its replacement starts a new conversation
+// with the same session ID. Keep the cancellation handles distinct by run.
+type activityKey struct{ agentID, runID string }
+
 type activityRegistry struct {
 	mu    sync.Mutex
-	turns map[string]*inflightTurn
+	turns map[activityKey]*inflightTurn
 }
 
 func newActivityRegistry() *activityRegistry {
-	return &activityRegistry{turns: map[string]*inflightTurn{}}
-}
-
-func activityKey(agentID, sessionID string) string {
-	return agentID + "\x00" + sessionID
+	return &activityRegistry{turns: make(map[activityKey]*inflightTurn)}
 }
 
 func (r *activityRegistry) register(t *inflightTurn) {
 	r.mu.Lock()
-	r.turns[activityKey(t.agentID, t.sessionID)] = t
+	r.turns[activityKey{t.agentID, t.runID}] = t
 	r.mu.Unlock()
 }
 
 func (r *activityRegistry) deregister(t *inflightTurn) {
 	r.mu.Lock()
-	key := activityKey(t.agentID, t.sessionID)
-	// A completed turn can release the session before its deferred cleanup
-	// runs. Do not let that cleanup delete a newer turn which has already
-	// registered under the same agent/session key.
+	key := activityKey{t.agentID, t.runID}
 	if r.turns[key] == t {
 		delete(r.turns, key)
 	}
@@ -133,44 +127,42 @@ func (r *activityRegistry) list() []InFlightTurnView {
 		if c := strings.Compare(a.AgentID, b.AgentID); c != 0 {
 			return c
 		}
-		return strings.Compare(a.SessionID, b.SessionID)
+		if c := strings.Compare(a.SessionID, b.SessionID); c != 0 {
+			return c
+		}
+		return strings.Compare(a.RunID, b.RunID)
 	})
 	return out
 }
 
-// cancel requests cancellation of the turn for (agentID, sessionID) and
-// reports whether a matching turn was running. The ADK cancel func is invoked
-// outside the registry lock; it is designed for concurrent external calls and
-// returns after committing the request without waiting for teardown.
+// Session-only callers cannot disambiguate overlapping runtime generations.
 func (r *activityRegistry) cancel(agentID, sessionID string, mode CancelMode) bool {
 	r.mu.Lock()
-	t := r.turns[activityKey(agentID, sessionID)]
-	if t == nil {
-		r.mu.Unlock()
-		return false
+	defer r.mu.Unlock()
+	var match *inflightTurn
+	for _, t := range r.turns {
+		if t.agentID == agentID && t.sessionID == sessionID {
+			if match != nil {
+				return false
+			}
+			match = t
+		}
 	}
-	// Keep the entry stable until the non-blocking ADK cancel request has been
-	// committed. The returned bool distinguishes a cancellation that actually
-	// contributed to this execution from one which arrived after it finished.
-	_, contributed := t.cancel(mode.options()...)
-	r.mu.Unlock()
-	return contributed
+	return match.requestCancel(mode)
 }
 
 func (r *activityRegistry) cancelRun(agentID, runID string, mode CancelMode) bool {
 	r.mu.Lock()
-	var t *inflightTurn
-	for _, candidate := range r.turns {
-		if candidate.agentID == agentID && candidate.runID == runID {
-			t = candidate
-			break
-		}
-	}
+	defer r.mu.Unlock()
+	return r.turns[activityKey{agentID, runID}].requestCancel(mode)
+}
+
+// ADK commits the request without waiting for teardown. Keep the registration
+// stable until it reports whether cancellation contributed to this run.
+func (t *inflightTurn) requestCancel(mode CancelMode) bool {
 	if t == nil {
-		r.mu.Unlock()
 		return false
 	}
 	_, contributed := t.cancel(mode.options()...)
-	r.mu.Unlock()
 	return contributed
 }

@@ -182,7 +182,7 @@ func (h *Host) ListInFlight() []InFlightTurnView {
 }
 
 // CancelTurn requests cancellation of the running turn for (agentID,
-// sessionID) and reports whether one was in flight. force aborts immediately;
+// sessionID). Overlapping generations require CancelRun. Force aborts immediately;
 // graceful stops after the current model/tool step, escalating to force after
 // a grace period. The cancelled turn's own SSE stream emits a done event with
 // stop_reason "cancelled"; a discarded (uncommitted) partial exchange leaves

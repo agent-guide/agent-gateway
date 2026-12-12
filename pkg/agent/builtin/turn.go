@@ -205,12 +205,17 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 			opts = append(opts, adk.WithCheckPointID(checkpointID))
 		}
 	}
+	// The first frame publishes the run ID. Its cancellation handle must
+	// already be available even if the transport blocks while flushing it.
+	activity := &inflightTurn{
+		agentID: a.ID, sessionID: sessionID, runID: runID, requestID: requestID,
+		operation: operation, topologyKind: entry.topologyKind, startedAt: time.Now().UTC(), cancel: cancelFn,
+	}
+	h.activity.register(activity)
+	defer h.activity.deregister(activity)
 	if err := runEmit(TurnEvent{Event: EventSession}); err != nil {
 		return err
 	}
-	activity := &inflightTurn{agentID: a.ID, sessionID: sessionID, runID: runID, requestID: requestID, operation: operation, topologyKind: entry.topologyKind, startedAt: time.Now().UTC(), cancel: cancelFn}
-	h.activity.register(activity)
-	defer h.activity.deregister(activity)
 	var iter *adk.AsyncIterator[*adk.AgentEvent]
 	if pending == nil {
 		iter = entry.runner.Run(ctx, input, opts...)
@@ -223,8 +228,10 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 	err = driveIter(iter, runEmit, &result)
 	span.SetExtension(usage.BuiltinExtension{ModelSteps: usage.Int(result.modelSteps), ToolSteps: usage.Int(result.toolSteps), EventCounts: result.eventCounts})
 	if err != nil {
+		// A force cancel can reach MessageStream.Recv before the Runner
+		// emits its terminal CancelError on the outer event iterator.
 		var cancelErr *adk.CancelError
-		if errors.As(err, &cancelErr) {
+		if errors.Is(err, adk.ErrStreamCanceled) || errors.As(err, &cancelErr) {
 			span.SetExtension(usage.BuiltinExtension{ResultStatus: "cancelled"})
 			return runEmit(TurnEvent{Event: EventDone, StopReason: StopReasonCancelled})
 		}
