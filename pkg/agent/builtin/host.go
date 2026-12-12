@@ -47,6 +47,7 @@ type Host struct {
 
 	mu       sync.Mutex
 	entries  map[string]*hostEntry
+	active   map[string]int
 	builds   map[buildKey]*graphBuild
 	sessions *sessionStore
 	// checkpoints and permissions carry suspended interactive turns (§5.7.7).
@@ -63,22 +64,22 @@ type hostEntry struct {
 	version          DefinitionVersion
 	runner           *adk.Runner
 	topologyKind     string
-
-	turnSem chan struct{}
-
-	mu      sync.Mutex
-	turns   int
-	buildAt time.Time
+	buildAt          time.Time
 }
 
 func NewHost(cfg Config) *Host {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Host{ctx: ctx, cancel: cancel, versions: map[string]DefinitionVersion{}, closeDone: make(chan struct{}),
+	return &Host{
+		ctx:         ctx,
+		cancel:      cancel,
+		versions:    map[string]DefinitionVersion{},
+		closeDone:   make(chan struct{}),
 		agents:      cfg.Agents,
 		models:      cfg.Models,
 		tools:       cfg.Tools,
 		observer:    cfg.Observer,
 		entries:     map[string]*hostEntry{},
+		active:      map[string]int{},
 		builds:      map[buildKey]*graphBuild{},
 		sessions:    newSessionStore(),
 		checkpoints: newMemCheckPointStore(),
@@ -103,15 +104,13 @@ func (h *Host) State(agentID string) EntryState {
 	}
 	h.mu.Lock()
 	entry := h.entries[agentID]
+	active := h.active[agentID]
 	h.mu.Unlock()
-	state := EntryState{LiveSessions: h.sessions.sessionCount(agentID)}
+	state := EntryState{InflightTurns: active, LiveSessions: h.sessions.sessionCount(agentID)}
 	if entry != nil {
-		entry.mu.Lock()
 		state.Materialized = true
 		state.MaterializedAt = entry.buildAt
 		state.TopologyKind = entry.topologyKind
-		state.InflightTurns = entry.turns
-		entry.mu.Unlock()
 	}
 	return state
 }
@@ -154,6 +153,11 @@ func (h *Host) Runtime() RuntimeView {
 	view.InFlight = h.activity.list()
 	h.mu.Lock()
 	ids := make([]string, 0, len(h.entries))
+	for id := range h.active {
+		if h.entries[id] == nil {
+			ids = append(ids, id)
+		}
+	}
 	for id := range h.entries {
 		ids = append(ids, id)
 	}

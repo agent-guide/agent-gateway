@@ -32,6 +32,7 @@ runtime structure belongs in `docs/architecture/architecture-overview.md`.
 
 - Coalesce cold builds and fence publication with the full definition
   fingerprint and Connector generation. Start the deadline before construction.
+  Count active segments across graph replacements.
 - Use ADK `ShouldRetry` only for `provider.UpstreamError` with status 429
   or 5xx. Skip local HTTP errors.
 

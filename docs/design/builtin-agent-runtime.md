@@ -234,8 +234,8 @@ Package: `pkg/agent/builtin`. The host owns:
 - **Fault containment**: every turn runs under panic recovery — a panicking
   agent fails that turn with a diagnosable error and must never take down the
   gateway process. `limits.turn_timeout_seconds` bounds a turn;
-  `limits.max_concurrent_turns` bounds parallelism per agent; both
-  fail-closed (reject, not queue unboundedly).
+  `limits.max_concurrent_turns` bounds parallelism per Agent across graph
+  replacements. Capacity exhaustion returns 429.
 - **Disabled semantics**: a disabled agent rejects turns with a
   client-correctable `400`, matching the disabled-ACP-service contract.
 - **Session state**: Runner interrupt/checkpoint state is in-memory with

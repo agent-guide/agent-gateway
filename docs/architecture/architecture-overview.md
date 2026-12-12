@@ -799,6 +799,7 @@ new approval ID supplied by the runtime.
 
 #### Builtin execution
 
+The Host counts active segments across graph generations for each Agent.
 Cold builders coalesce by Agent,
 canonical definition fingerprint and Connector generation. Each model call
 resolves the published route with its actual streaming and tool requirements.

@@ -65,6 +65,33 @@ func TestDefaultLoopLimit(t *testing.T) {
 	}
 }
 
+func TestConcurrentLimitAcrossDefinitions(t *testing.T) {
+	a := testAgent("a")
+	a.Runtime.Builtin.Limits = &agent.BuiltinLimits{MaxConcurrentTurns: 1}
+	model := &fakeChatModel{started: make(chan struct{}, 2), block: make(chan struct{}), script: func([]*schema.Message) *schema.Message { return schema.AssistantMessage("done", nil) }}
+	h := regressionHost(a, &fakeModelResolver{model: model}, nil)
+	done := make(chan error, 2)
+	start := func() { done <- h.ServeTurn(t.Context(), "a", TurnRequest{Input: "q"}, (&collectedEvents{}).sink) }
+	go start()
+	<-model.started
+	a.UpdatedAt = a.UpdatedAt.Add(time.Second)
+	h.agents = &fakeAgentSource{agents: map[string]agent.Agent{"a": a}}
+	h.PrepareDefinitions(t.Context(), []agent.Agent{a})()
+	go start()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrTurnLimitExceeded) || len(h.ListInFlight()) != 1 || h.State("a").InflightTurns != 1 {
+			t.Errorf("admission=%v state=%+v", err, h.State("a"))
+		}
+	case <-time.After(time.Second):
+		t.Error("second turn did not reject promptly")
+	}
+	close(model.block)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 type deadlineResolver struct{ seen bool }
 
 func (r *deadlineResolver) ResolveChatModel(ctx context.Context, _ string, _ string, _ bool) (model.ToolCallingChatModel, error) {

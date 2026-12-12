@@ -15,6 +15,25 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/agent"
 )
 
+func (h *Host) admit(id string, limit int) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.active[id] >= limit {
+		return false
+	}
+	h.active[id]++
+	return true
+}
+
+func (h *Host) finish(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.active[id]--
+	if h.active[id] == 0 {
+		delete(h.active, id)
+	}
+}
+
 // ServeTurn runs one turn of a builtin agent and streams events to emit.
 // Client-correctable failures wrap ErrInvalidRequest; concurrency rejection
 // wraps ErrTurnLimitExceeded; unknown agents wrap ErrAgentNotFound.
@@ -109,21 +128,15 @@ func (h *Host) ServeTurn(ctx context.Context, agentID string, req TurnRequest, e
 		turnCtx = withTaskBoard(turnCtx, handle.board())
 	}
 
-	select {
-	case entry.turnSem <- struct{}{}:
-	default:
+	limit := defaultMaxConcurrentTurns
+	if limits := a.Runtime.Builtin.Limits; limits != nil && limits.MaxConcurrentTurns > 0 {
+		limit = limits.MaxConcurrentTurns
+	}
+	if !h.admit(a.ID, limit) {
 		handle.release()
 		return ErrTurnLimitExceeded
 	}
-	entry.mu.Lock()
-	entry.turns++
-	entry.mu.Unlock()
-	defer func() {
-		entry.mu.Lock()
-		entry.turns--
-		entry.mu.Unlock()
-		<-entry.turnSem
-	}()
+	defer h.finish(a.ID)
 	span := usage.SpanFromContext(ctx)
 	span.SetExtension(usage.CommonExtension{AgentID: agentID, RuntimeType: agent.RuntimeTypeBuiltin, RunID: runID})
 	span.SetExtension(usage.BuiltinExtension{
@@ -305,22 +318,16 @@ func (h *Host) servePermissionTurn(ctx context.Context, a agent.Agent, req TurnR
 	if mw := a.Runtime.Builtin.Middlewares; mw != nil && mw.PlanTask != nil && mw.PlanTask.Enabled {
 		turnCtx = withTaskBoard(turnCtx, handle.board())
 	}
-	select {
-	case entry.turnSem <- struct{}{}:
-	default:
+	limit := defaultMaxConcurrentTurns
+	if limits := a.Runtime.Builtin.Limits; limits != nil && limits.MaxConcurrentTurns > 0 {
+		limit = limits.MaxConcurrentTurns
+	}
+	if !h.admit(a.ID, limit) {
 		dropPending()
 		handle.release()
 		return ErrTurnLimitExceeded
 	}
-	entry.mu.Lock()
-	entry.turns++
-	entry.mu.Unlock()
-	defer func() {
-		entry.mu.Lock()
-		entry.turns--
-		entry.mu.Unlock()
-		<-entry.turnSem
-	}()
+	defer h.finish(a.ID)
 	span.SetExtension(usage.BuiltinExtension{
 		Operation:    "resume",
 		SessionID:    pending.sessionID,

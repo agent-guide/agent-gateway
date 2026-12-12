@@ -86,16 +86,11 @@ func (h *Host) buildEntry(ctx context.Context, a agent.Agent, key buildKey, buil
 	if kind == "" {
 		kind = agent.TopologyKindSingle
 	}
-	maxTurns := defaultMaxConcurrentTurns
-	if def.Limits != nil && def.Limits.MaxConcurrentTurns > 0 {
-		maxTurns = def.Limits.MaxConcurrentTurns
-	}
 	entry := &hostEntry{
 		version:          key.version,
 		connectorVersion: key.connectors,
 		topologyKind:     kind,
 		buildAt:          time.Now().UTC(),
-		turnSem:          make(chan struct{}, maxTurns),
 		runner:           adk.NewRunner(ctx, adk.RunnerConfig{Agent: root, EnableStreaming: true, CheckPointStore: h.checkpoints}),
 	}
 	h.mu.Lock()
