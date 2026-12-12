@@ -63,6 +63,7 @@
 		# Use the listed session cwd for transcript reads and continuation.
 		# Resolve interactive ACP permissions before the turn stream ends.
 		# A native permission_required stop closes the ACP run.
+		# Read Codex transcripts between turns so the writer is idle.
 		# For a new conversation on an existing thread, set options.runtime.fresh_session to true.
 		# At max_instances, switching sessions on an idle thread requires session/load.
 		# Adapters must include the matching sessionId on every session/update.

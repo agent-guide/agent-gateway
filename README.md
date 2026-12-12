@@ -366,6 +366,8 @@ on that thread in the same workspace and model if the adapter supports
 `session/load`. The adapter owns history persistence.
 Only ACP updates carrying the bound session ID reach streams, cached metadata
 and transcripts. Restart or bounded ownership-cache eviction requires a new client conversation.
+Read Codex transcripts between turns. An exclusive writer that is busy or
+owned by another client can cause HTTP 429. Retry when the writer is available.
 
 HTTP API tools can be configured without an upstream MCP server. See the
 [HTTP API connector guide](docs/guides/http-api-connectors.md) and

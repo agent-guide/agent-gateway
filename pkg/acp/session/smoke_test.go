@@ -147,12 +147,19 @@ func TestSmokeCodexSessionLifecycle(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
-	inst, err := m.resolveInstance(ctx, "smoke", cfg, TurnRequest{ThreadID: "t1", Input: "hi"})
+	fp, err := cfg.Fingerprint(cfg.OwnerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.RetireOwner(cfg.OwnerID, fp)
+	resolved := canonicalCWD(cwd)
+	scope := buildScope(cfg.OwnerID, resolved, "t1", "", "")
+	inst, err := m.resolveInstanceForOwner(ctx, scope, cfg, TurnRequest{ThreadID: "t1", Input: "hi", CWD: resolved}, true)
 	if err != nil {
 		t.Fatalf("handshake: %v", err)
 	}
 
-	list, err := listAgentSessions(ctx, cfg, ListSessionsRequest{CWD: cwd}, nil)
+	list, err := m.ListConfiguredSessions(ctx, cfg.OwnerID, cfg, ListSessionsRequest{CWD: cwd})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +168,7 @@ func TestSmokeCodexSessionLifecycle(t *testing.T) {
 		if session.SessionID != inst.sessionID {
 			continue
 		}
-		transcript, err := loadAgentTranscript(ctx, cfg, TranscriptRequest{SessionID: inst.sessionID, CWD: cwd}, nil)
+		transcript, err := m.LoadConfiguredTranscript(ctx, cfg.OwnerID, cfg, TranscriptRequest{SessionID: inst.sessionID, CWD: cwd})
 		if err != nil {
 			t.Fatal(err)
 		}

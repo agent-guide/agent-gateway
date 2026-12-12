@@ -1278,6 +1278,8 @@ func mapACPError(err error) error {
 	switch {
 	case errors.Is(err, acpsession.ErrInvalidRequest):
 		return agentexecution.WrapError(agentexecution.ErrorInvalidRequest, "invalid acp request", err)
+	case errors.Is(err, acpsession.ErrSessionBusy):
+		return agentexecution.WrapError(agentexecution.ErrorSessionBusy, "acp session is busy", err)
 	case errors.Is(err, acpsession.ErrCapacityExceeded):
 		return agentexecution.WrapError(agentexecution.ErrorTurnLimitExceeded, "acp runtime capacity exceeded", err)
 	case errors.Is(err, acpsession.ErrTurnCancelled):

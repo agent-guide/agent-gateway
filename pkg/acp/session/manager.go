@@ -25,6 +25,7 @@ var ErrInvalidRequest = errors.New("invalid acp request")
 
 var ErrCapabilityNotSupported = errors.New("ACP capability is not supported")
 var ErrCapacityExceeded = errors.New("acp instance capacity exceeded")
+var ErrSessionBusy = errors.New("acp session is busy")
 var ErrRunNotFound = errors.New("acp run not found")
 var ErrRunNotReady = errors.New("acp run cancellation is not ready")
 var ErrTurnCancelled = errors.New("acp turn cancelled")
@@ -447,7 +448,31 @@ func (m *Manager) LoadConfiguredTranscript(ctx context.Context, ownerID string, 
 	if err != nil {
 		return TranscriptResponse{}, err
 	}
-	return loadAgentTranscript(ctx, cfg, req, m.sessionObserver(cfg.OwnerID, fingerprint))
+	cwd := req.CWD
+	if cwd == "" {
+		cwd = cfg.CWD
+	}
+	result, err := loadAgentTranscript(ctx, cfg, req, m.sessionObserver(cfg.OwnerID, fingerprint))
+	if !errors.Is(err, ErrSessionBusy) {
+		return result, err
+	}
+	if err := ctx.Err(); err != nil {
+		return TranscriptResponse{}, err
+	}
+	inst, release, err := m.borrowTranscriptInstance(cfg.OwnerID, fingerprint, cwd, strings.TrimSpace(req.SessionID))
+	if err != nil {
+		return TranscriptResponse{}, err
+	}
+	defer release()
+	replayCtx, cancel := context.WithTimeout(ctx, initializeTimeout)
+	defer cancel()
+	result, err = replayTranscript(replayCtx, inst.t, inst.agent, inst.sessionID)
+	// An interrupted replay may still send history. Never forward those
+	// frames to the next prompt on this connection.
+	if err != nil && (replayCtx.Err() != nil || errors.Is(err, acptransport.ErrUpdateOverflow)) {
+		_ = inst.close()
+	}
+	return result, err
 }
 
 func (m *Manager) ListInFlight() []InFlightTurn {

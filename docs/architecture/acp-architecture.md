@@ -180,9 +180,17 @@ GET /admin/agents/{agent_id}/sessions/{session_id}/transcript
 
 The gateway checks advertised native capabilities before list/load and applies
 the optional `cwd` filter only after symlink-canonicalizing both sides.
-Transient session readers cancel permission requests. Prompt streams and
-transcript reads fail if their update subscription overflows. A prompt
-overflow also closes the affected process before another turn can reuse it.
+Transcript reads first try a transient connection. Codex can report
+`thread_active_writer` while a pooled process owns the session. When the
+JSON-RPC error code is `-32600` and the reported thread ID matches the
+requested session, the manager can replay on the unique idle writer for that
+Agent, configuration fingerprint, workspace and session. The writer must
+advertise load support. The manager holds the same exclusive scope as a turn
+throughout replay. An unavailable or busy writer yields HTTP 429.
+
+Session reads cancel permission requests. Prompt streams and transcript reads
+fail on update overflow. An overflow or interrupted pooled replay closes the
+connection so pending history cannot reach the next turn.
 
 ## Runtime Diagnostics
 

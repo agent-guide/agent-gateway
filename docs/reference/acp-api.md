@@ -64,7 +64,10 @@ Both requests use the AgentRoute's VirtualKey policy. Each listed session
 includes its native `cwd`. Pass it to the transcript request or a later turn
 when the workspace differs from the Agent default. The first request can
 discover the Agent's ACP session capabilities. Session reads cancel any ACP
-permission requests. Transcript reads return an error if the update buffer
+permission requests. For Codex sessions with an exclusive writer, the gateway can read history
+through the idle process. If the writer is busy or outside this gateway, the
+read returns HTTP 429. Retry after the turn ends or the external client releases
+the session. Transcript reads return an error if the update buffer
 overflows.
 
 ## Agent Admin Operations

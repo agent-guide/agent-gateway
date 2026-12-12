@@ -69,6 +69,11 @@ status belong in `docs/architecture/acp-architecture.md`.
 
 ## Sessions and errors
 
+- Transcript reads use a transient connection first. Only an exact
+  `thread_active_writer` conflict for the requested ID permits one replay
+  on the matching idle writer under exclusive scope admission. Require the
+  current fingerprint, owner, workspace, session and load capability. Keep
+  permission handling closed. Retire an interrupted replay connection.
 - Check advertised ACP capabilities before calling session list or load.
   Cache handshake evidence for the current owner fingerprint and discard
   observations from retired configurations. Capability reads do not start

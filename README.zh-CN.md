@@ -300,6 +300,8 @@ ACP 线程、显式会话续接、转录和待处理权限绑定已认证的 Vir
 达到实例上限时，若适配器支持 `session/load`，重开或恢复会话可以释放同线程、
 同工作目录及同模型下的空闲进程。会话历史由适配器持久化。
 ACP 以 `permission_required` 结束时，该轮审批随流关闭，无法跨流恢复。
+请在两轮对话之间读取 Codex 历史。独占写入进程忙碌或由其他客户端持有时，
+网关可能返回 HTTP 429，待进程空闲或释放后可重试。
 
 HTTP API 工具可以直接配置，无需另行部署 MCP Server。参见
 [HTTP API Connector 指南](docs/guides/http-api-connectors.md)和

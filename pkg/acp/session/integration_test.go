@@ -422,6 +422,7 @@ func TestFakeACPAgentMain(t *testing.T) {
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 64*1024), 1024*1024)
 	out := bufio.NewWriter(os.Stdout)
+	ownsSession := false
 	for in.Scan() {
 		line := strings.TrimSpace(in.Text())
 		if line == "" {
@@ -459,10 +460,17 @@ func TestFakeACPAgentMain(t *testing.T) {
 			cwd, _ := os.Getwd()
 			fakeResult(out, req.ID, map[string]any{"sessions": []map[string]any{{"sessionId": "sess-fake", "cwd": cwd, "title": outcome}}})
 		case "session/load":
+			if !ownsSession && os.Getenv("AGW_ACP_FAKE_SINGLE_WRITER") != "" {
+				fakeWrite(out, map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{
+					"code": -32600, "message": "in use", "data": map[string]any{"reason": "thread_active_writer", "threadId": "sess-fake"},
+				}})
+				continue
+			}
 			outcome, _ := fakeRequestPermission(in, out)
 			fakeNotify(out, "sess-fake", map[string]any{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": outcome}})
 			fakeResult(out, req.ID, map[string]any{})
 		case "session/new":
+			ownsSession = true
 			if want := os.Getenv("AGW_ACP_FAKE_EXPECT_CWD"); want != "" {
 				actual, err := os.Getwd()
 				if err != nil || canonicalCWD(actual) != canonicalCWD(want) || req.Params.CWD != want {
@@ -557,4 +565,60 @@ func fakeWrite(w *bufio.Writer, v any) {
 	}
 	_, _ = w.Write(append(data, '\n'))
 	_ = w.Flush()
+}
+
+func TestTranscriptReplaysOnIdleWriterOnly(t *testing.T) {
+	cfg := fakeProcessConfig("writer", t.TempDir(), false)
+	cfg.Env["AGW_ACP_FAKE_READ_PERMISSION"] = "1"
+	cfg.Env["AGW_ACP_FAKE_SINGLE_WRITER"] = "1"
+	cfg.PermissionMode = baseacp.PermissionModeAutoApprove
+	cfg.MaxInstances = 1
+	m := newTestManager()
+	defer m.Close()
+	fp, err := cfg.Fingerprint(cfg.OwnerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.RetireOwner(cfg.OwnerID, fp)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	read := func() (TranscriptResponse, error) {
+		return m.LoadConfiguredTranscript(ctx, cfg.OwnerID, cfg, TranscriptRequest{SessionID: "sess-fake"})
+	}
+	if _, err := read(); !errors.Is(err, ErrSessionBusy) {
+		t.Fatalf("external writer: %v", err)
+	}
+	req := TurnRequest{ThreadID: "t", Input: "hello"}
+	err = m.ServeConfiguredTurn(ctx, cfg.OwnerID, cfg, req, func(ev TurnEvent) error {
+		if ev.Event == "session" {
+			if _, err := read(); !errors.Is(err, ErrSessionBusy) {
+				t.Fatalf("active writer: %v", err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := read()
+	if err != nil || len(result.Messages) != 1 || result.Messages[0].Text != "cancelled" {
+		t.Fatalf("idle replay %+v, %v", result, err)
+	}
+	req.SessionID = "sess-fake"
+	if err := m.ServeConfiguredTurn(ctx, cfg.OwnerID, cfg, req, nil); err != nil {
+		t.Fatalf("continue after read: %v", err)
+	}
+}
+
+func TestActiveWriterConflictRequiresExactDetails(t *testing.T) {
+	for _, err := range []error{
+		errors.New("thread_active_writer"),
+		&acptransport.RPCError{Code: -32600, Data: json.RawMessage(`{"reason":"thread_active_writer","threadId":"other"}`)},
+		&acptransport.RPCError{Code: -32600, Data: json.RawMessage(`{"reason":"unrelated","threadId":"s"}`)},
+		&acptransport.RPCError{Code: -32602, Data: json.RawMessage(`{"reason":"thread_active_writer","threadId":"s"}`)},
+	} {
+		if activeWriterConflict(err, "s") {
+			t.Fatalf("unexpected fallback for %+v", err)
+		}
+	}
 }

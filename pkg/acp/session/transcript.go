@@ -2,9 +2,13 @@ package session
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
+	acpclient "github.com/agent-guide/agent-gateway/pkg/acp/client"
 	"github.com/agent-guide/agent-gateway/pkg/acp/session/acpupdate"
 	acptransport "github.com/agent-guide/agent-gateway/pkg/acp/transport"
 )
@@ -43,6 +47,57 @@ func loadAgentTranscript(ctx context.Context, cfg Config, req TranscriptRequest,
 		return TranscriptResponse{}, fmt.Errorf("%w: acp agent %q does not advertise session/load", ErrCapabilityNotSupported, agent.Name())
 	}
 
+	return replayTranscript(ctx, t, agent, sessionID)
+}
+
+// Codex rejects a second writer but supports replay on the session's own
+// connection. Never infer this condition from arbitrary error text.
+func activeWriterConflict(err error, sessionID string) bool {
+	var rpc *acptransport.RPCError
+	if !errors.As(err, &rpc) || rpc.Code != -32600 {
+		return false
+	}
+	var data struct {
+		Reason   string `json:"reason"`
+		ThreadID string `json:"threadId"`
+	}
+	return json.Unmarshal(rpc.Data, &data) == nil && data.Reason == "thread_active_writer" && data.ThreadID == sessionID
+}
+
+// borrowTranscriptInstance exclusively reserves the unique idle writer for
+// this workspace and generation. It does not attach a prompt or permission sink.
+func (m *Manager) borrowTranscriptInstance(ownerID, fingerprint, cwd, sessionID string) (*instance, func(), error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed() || !m.ownerFingerprintCurrentLocked(ownerID, fingerprint) {
+		return nil, nil, ErrRuntimeConfigRetired
+	}
+	var inst *instance
+	var scope string
+	for key, item := range m.instances {
+		if item == nil || item.instance == nil || item.retired || item.fingerprint != fingerprint || ScopeOwnerID(key) != ownerID {
+			continue
+		}
+		candidate := item.instance
+		if candidate.cwd != cwd || candidate.sessionID != sessionID || !candidate.alive() {
+			continue
+		}
+		if inst != nil || !candidate.capabilities.Load || shouldReap(time.Now(), item.lastUsed, item.idleTTL, true, false, false) {
+			return nil, nil, ErrSessionBusy
+		}
+		inst, scope = candidate, key
+	}
+	if inst == nil {
+		return nil, nil, ErrSessionBusy
+	}
+	release, err := m.active.Begin(scope)
+	if err != nil {
+		return nil, nil, ErrSessionBusy
+	}
+	return inst, release, nil
+}
+
+func replayTranscript(ctx context.Context, t acptransport.Transport, agent acpclient.Agent, sessionID string) (TranscriptResponse, error) {
 	// Subscribe before sending session/load so no replayed update is missed.
 	updates, overflow, unsubscribe := t.Updates(256)
 	defer unsubscribe()
@@ -72,6 +127,9 @@ func loadAgentTranscript(ctx context.Context, cfg Config, req TranscriptRequest,
 			return TranscriptResponse{}, acptransport.ErrUpdateOverflow
 		case err := <-done:
 			if err != nil {
+				if activeWriterConflict(err, sessionID) {
+					return TranscriptResponse{}, ErrSessionBusy
+				}
 				return TranscriptResponse{}, fmt.Errorf("session/load: %w", err)
 			}
 			if err := unsubscribe(); err != nil {

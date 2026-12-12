@@ -157,6 +157,18 @@ type wireMessage struct {
 	Error   json.RawMessage `json:"error,omitempty"`
 }
 
+// RPCError retains the adapter's structured JSON-RPC error for protocol
+// decisions. Keep Data out of public error messages and diagnostics.
+type RPCError struct {
+	Code    int
+	Message string
+	Data    json.RawMessage
+}
+
+func (e *RPCError) Error() string {
+	return fmt.Sprintf("acp error %d: %s", e.Code, e.Message)
+}
+
 type response struct {
 	order  uint64
 	result json.RawMessage
@@ -428,13 +440,14 @@ func (t *StdioTransport) handleResponse(msg wireMessage, order uint64) error {
 	res := response{order: order, result: msg.Result}
 	if len(msg.Error) > 0 {
 		var rpcError struct {
-			Code    *int    `json:"code"`
-			Message *string `json:"message"`
+			Code    *int            `json:"code"`
+			Message *string         `json:"message"`
+			Data    json.RawMessage `json:"data"`
 		}
 		if err := json.Unmarshal(msg.Error, &rpcError); err != nil || rpcError.Code == nil || rpcError.Message == nil {
 			return fmt.Errorf("ACP stdout contained an invalid JSON-RPC response error")
 		}
-		res.err = fmt.Errorf("acp error %d: %s", *rpcError.Code, *rpcError.Message)
+		res.err = &RPCError{Code: *rpcError.Code, Message: *rpcError.Message, Data: rpcError.Data}
 	}
 	if id == nil {
 		return nil // An error with a null ID has no associated host request.
