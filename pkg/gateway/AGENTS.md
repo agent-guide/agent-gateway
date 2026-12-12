@@ -290,7 +290,8 @@ Cached builtin models retain the route ID and bootstrap-owned routing
 managers. Never reacquire the gateway lifecycle lock inside a builtin turn,
 as shutdown holds it while waiting for the Host to drain. Each Generate or Stream resolves
 the current published snapshot with the effective tool and streaming
-requirements. ResolveTarget must leave shared policies untouched.
+requirements. ResolveTarget must leave shared policies untouched. Fingerprint
+declared routes to fence approvals before a resumed tool can execute.
 
 Gateway exposes the single common RouteConfigManager; route-kind resolvers
 share that manager rather than retaining duplicate per-kind manager getters.

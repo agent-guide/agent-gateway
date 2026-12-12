@@ -823,7 +823,7 @@ repeated decision fields before contacting the broker. AT checks duplicate
 fields across the builtin turn envelope and in ACP permission decisions.
 The Host owns private ADK checkpoints and pins
 sessions by approval round. Public request and action IDs rotate at each
-interrupt.
+interrupt. Resume checks declared LLM route fingerprints before any tool runs.
 
 ## Linked module configuration
 

@@ -188,6 +188,7 @@ type pendingPermission struct {
 	// the graph that produced it, so a definition update invalidates the
 	// pending permission.
 	connectorVersion string
+	routeVersion     string
 	version          DefinitionVersion
 	expiresAt        time.Time
 	createdAt        time.Time

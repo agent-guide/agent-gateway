@@ -14,6 +14,7 @@ import (
 
 type turnResult struct {
 	bufferDeltas bool
+	routeVersion string
 	modelSteps   int
 	toolSteps    int
 	eventCounts  map[string]int

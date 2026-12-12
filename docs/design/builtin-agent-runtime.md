@@ -381,8 +381,9 @@ without decisions discards the turn. A request must supply exactly one of
   checks that token when taking the checkpoint. Direct in-process Host
   callers cannot override a broker decision with public IDs. Standalone
   Host calls without a broker check the deadline on resume.
-  A resume requires unchanged Agent and Connector generations.
-  Expiry, cancellation, definition retirement, failed
+  A resume requires unchanged Agent and Connector generations and matching
+  fingerprints for the Agent's declared LLM routes. A mismatch prevents
+  tool execution. Expiry, cancellation, definition retirement, failed
   delivery and failures after claim clean up the checkpoint, session pin
   and run. Each approval round pins its own request ID.
 - A suspended turn counts toward `max_pending` until claimed or retired.

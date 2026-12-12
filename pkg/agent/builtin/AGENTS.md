@@ -34,7 +34,8 @@ runtime structure belongs in `docs/architecture/architecture-overview.md`.
 - Execute the admitted snapshot. Coalesce cold builds and fence publication
   with the full definition fingerprint and Connector generation. Start the
   deadline before queueing or construction. Count active segments across
-  graph replacements. Resolve published LLM routes per call.
+  graph replacements. Resolve published LLM routes per call, and check
+  declared route fingerprints on resume.
 - Bind sessions and cursors to trusted client scope. Retire sessions on
   runtime change. Commit compacted root history only on success. Keep
   complete turns within 200 messages and 4 MiB. Ordinary loops default

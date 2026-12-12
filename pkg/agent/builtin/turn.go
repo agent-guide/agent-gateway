@@ -184,6 +184,19 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 		return fmt.Errorf("%w: connector definition changed", ErrInvalidRequest)
 	}
 	result := turnResult{eventCounts: map[string]int{}, bufferDeltas: entry.bufferDeltas}
+	if def.Permissions.Interactive() {
+		if source, ok := h.models.(interface {
+			RouteVersion(context.Context, []string) (string, error)
+		}); ok {
+			result.routeVersion, err = source.RouteVersion(ctx, a.Routes.LLMRouteIDs)
+			if err != nil {
+				return err
+			}
+			if pending != nil && pending.routeVersion != result.routeVersion {
+				return fmt.Errorf("%w: model route changed", ErrInvalidRequest)
+			}
+		}
+	}
 	ext.TopologyKind = entry.topologyKind
 	span.SetExtension(ext)
 	if mw := def.Middlewares; mw != nil && mw.PlanTask != nil && mw.PlanTask.Enabled {

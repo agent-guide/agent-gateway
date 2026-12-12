@@ -396,6 +396,28 @@ func TestDefinitionFingerprintAtEqualTimestamp(t *testing.T) {
 	}
 }
 
+type changingRoutes struct {
+	*fakeModelResolver
+	version string
+}
+
+func (r *changingRoutes) RouteVersion(context.Context, []string) (string, error) {
+	return r.version, nil
+}
+
+func TestResumeChecksRouteBeforeTool(t *testing.T) {
+	a := interactiveAgent("a")
+	r := &changingRoutes{&fakeModelResolver{model: gatedToolModel()}, "enabled"}
+	tools := fetchDocResolver("ok")
+	h := NewHost(Config{Agents: &fakeAgentSource{agents: map[string]agent.Agent{"a": a}}, Models: r, Tools: tools})
+	sid, p := suspendOneTurn(t, h, "a")
+	r.version = "disabled"
+	err := h.ServeTurn(t.Context(), "a", TurnRequest{SessionID: sid, Permission: &TurnPermission{RequestID: p.RequestID, Decisions: []TurnPermissionDecision{{ActionID: p.Calls[0].ActionID, Outcome: "allow"}}}}, (&collectedEvents{}).sink)
+	if !errors.Is(err, ErrInvalidRequest) || tools.calls != 0 || len(h.checkpoints.data) != 0 || len(h.Runtime().PendingPermissions) != 0 {
+		t.Fatalf("err=%v calls=%d", err, tools.calls)
+	}
+}
+
 type blockingResolver struct {
 	err              error
 	calls            atomic.Int32
