@@ -33,6 +33,10 @@ event received with the same route and VirtualKey. To start over, set
 `options.runtime.fresh_session` to `true` and omit `session_id`. If an owned
 ID is supplied with this flag, the fresh turn still starts a new session
 and leaves the old ID bound to its original conversation.
+At `max_instances`, a fresh turn or explicit restore can release the oldest
+idle process on that same thread, workspace and model if the adapter supports
+`session/load`. Persistence depends on the adapter. When no eligible slot is
+available the gateway returns HTTP 429.
 
 The response is SSE. Event data uses the common envelope:
 

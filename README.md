@@ -361,6 +361,9 @@ proven client ownership.
 Resolve ACP permissions while the turn stream is open. Unanswered requests
 expire when the turn ends. To start over on a thread, set `options.runtime.fresh_session` to `true`.
 Use the new `session_id` for subsequent turns. Previous IDs retain their meaning.
+At capacity, starting over or restoring a session can replace an idle process
+on that thread in the same workspace and model if the adapter supports
+`session/load`. The adapter owns history persistence.
 Only ACP updates carrying the bound session ID reach streams, cached metadata
 and transcripts. Restart or bounded ownership-cache eviction requires a new client conversation.
 

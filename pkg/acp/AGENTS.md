@@ -78,6 +78,9 @@ status belong in `docs/architecture/acp-architecture.md`.
   `400`, and agent/transport failure is `502`.
 - A fresh turn uses the thread scope even if an old session ID is supplied.
   Keep explicit session bindings and usage aligned with native IDs.
+  Reserve a process slot during setup. At capacity, only fresh turns and
+  explicit restores may displace an idle, load-capable session in the same
+  scoped thread, cwd, model and configuration generation.
 - Pool changes must preserve dead-instance eviction, idle cleanup, instance
   caps, and scope rebind: a session-addressed turn adopts the live instance
   already bound to that session rather than spawning a second process.

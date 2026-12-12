@@ -796,3 +796,73 @@ func TestInstanceLimitReservesCapacityDuringStartup(t *testing.T) {
 		t.Fatalf("failed start held the slot: %v", err)
 	}
 }
+
+func TestFullPoolCanRestartAndReloadOnOneThread(t *testing.T) {
+	for _, supplied := range []string{"previous", ""} {
+		t.Run("fresh-from-"+supplied, func(t *testing.T) {
+			m := newTestManager()
+			defer m.Close()
+			cfg := testRuntimeConfig(t)
+			cfg.MaxInstances = 1
+			cfg.Normalize()
+			turn := func(id string, fresh bool, want string) {
+				t.Helper()
+				var got string
+				req := TurnRequest{ThreadID: "thread", SessionID: id, FreshSession: fresh, Input: "hi"}
+				err := m.serveTurn(t.Context(), cfg, req, func(ev TurnEvent) error {
+					if ev.Event == "session" {
+						got = ev.SessionID
+					}
+					return nil
+				}, false)
+				if err != nil || got != want || len(m.ListInstances()) != 1 {
+					t.Fatalf("turn(%q, fresh=%t) = %q, %v, want %q and one process", id, fresh, got, err, want)
+				}
+			}
+			turn("previous", false, "previous")
+			turn(supplied, true, "sess-1")
+			turn("previous", false, "previous")
+			turn("sess-1", false, "sess-1")
+		})
+	}
+}
+
+func TestFullPoolPreservesIneligibleSessions(t *testing.T) {
+	for _, reason := range []string{"active", "other thread", "other workspace", "other model", "no load", "ordinary turn"} {
+		t.Run(reason, func(t *testing.T) {
+			m := newTestManager()
+			defer m.Close()
+			cfg := testRuntimeConfig(t)
+			cfg.MaxInstances = 1
+			scope := buildScope(cfg.OwnerID, cfg.CWD, "thread", "previous", "")
+			inst, err := m.resolveInstance(t.Context(), scope, cfg, TurnRequest{ThreadID: "thread", SessionID: "previous"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := TurnRequest{ThreadID: "thread", CWD: cfg.CWD, FreshSession: true}
+			switch reason {
+			case "active":
+				release, err := m.active.Begin(scope)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+			case "other thread":
+				req.ThreadID = "different"
+			case "other workspace":
+				req.CWD = t.TempDir()
+			case "other model":
+				req.Model = "another"
+			case "no load":
+				inst.capabilities.Load = false
+			case "ordinary turn":
+				req.FreshSession = false
+			}
+			target := buildScope(cfg.OwnerID, req.CWD, req.ThreadID, "", req.Model)
+			_, err = m.resolveInstance(t.Context(), target, cfg, req)
+			if !errors.Is(err, ErrCapacityExceeded) || !inst.alive() {
+				t.Fatalf("old session disturbed: err=%v alive=%t", err, inst.alive())
+			}
+		})
+	}
+}

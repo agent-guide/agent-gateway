@@ -367,6 +367,7 @@ Current status:
   - prompt updates, cached metadata and transcript replay require a matching ACP `sessionId`
   - both AgentRoute and Admin ACP session lists include the native `cwd` for transcript reads and continuation
   - fresh turns use the thread scope and report the newly issued session ID in usage, preserving existing explicit session bindings
+  - ACP process slots are reserved through setup. A full pool can replace an idle, load-capable process on the same scoped thread, workspace, model and configuration generation for fresh turns and explicit restores
   - runtime hardening: `PATH` preflight, stderr capture, a setup-handshake timeout, an idle janitor, dead-instance eviction, `fresh_session`, scope rebind (a session-addressed turn adopts the thread's live instance instead of spawning a second process), and `CloseScope`/`CloseThread` teardown
   - permission modes `deny`/`auto_approve`/`interactive`: interactive requests follow the runtime capability's advertised continuation mode and common Agent permission controls
 - `pkg/agent/`

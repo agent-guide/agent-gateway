@@ -13,10 +13,12 @@ import (
 )
 
 type instance struct {
-	cfg   Config
-	model string
-	agent acpclient.Agent
-	t     acptransport.Transport
+	cfg          Config
+	cwd          string
+	capabilities SessionCapabilities
+	model        string
+	agent        acpclient.Agent
+	t            acptransport.Transport
 
 	// sessionID is the ACP wire ID. The pool tracks ownership separately.
 	sessionID string
@@ -60,7 +62,7 @@ func newInstance(ctx context.Context, cfg Config, req TurnRequest, permissions *
 	if err != nil {
 		return nil, err
 	}
-	inst := &instance{cfg: cfg, model: model, sessionID: strings.TrimSpace(req.SessionID), agent: agent, permissions: permissions}
+	inst := &instance{cfg: cfg, cwd: cwd, model: model, sessionID: strings.TrimSpace(req.SessionID), agent: agent, permissions: permissions}
 	opened := diagnosticPhase(ctx, "process open")
 	t, err := agent.Open(ctx, acptransport.Handlers{Permission: inst.permissionFunc()})
 	opened(err)

@@ -536,7 +536,13 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 	// Reserve capacity before dropping the lock. A handshake can take many
 	// seconds and other threads must see the slot until publication or failure.
 	if cfg.MaxInstances > 0 {
-		if m.ownerInstanceCountLocked(cfg.OwnerID)+m.starting[cfg.OwnerID] >= cfg.MaxInstances {
+		count := m.ownerInstanceCountLocked(cfg.OwnerID) + m.starting[cfg.OwnerID]
+		if count == cfg.MaxInstances && stale == nil && (req.FreshSession || req.SessionID != "") {
+			if stale = m.takeIdleSessionLocked(scope, fingerprint); stale != nil {
+				count--
+			}
+		}
+		if count >= cfg.MaxInstances {
 			m.mu.Unlock()
 			_ = stale.close()
 			return nil, fmt.Errorf("%w: owner %q reached max_instances %d", ErrCapacityExceeded, cfg.OwnerID, cfg.MaxInstances)
@@ -612,6 +618,40 @@ func (m *Manager) sessionObserver(ownerID, fingerprint string) func(SessionCapab
 			m.owners[ownerID] = entry
 		}
 	}
+}
+
+// At capacity a fresh turn or an explicit restore can replace the oldest
+// idle process for this exact thread, workspace, model and generation.
+// Session ownership stays with the backend. Only adapters advertising load
+// can restore the displaced session by its original wire ID.
+func (m *Manager) takeIdleSessionLocked(scope, fingerprint string) *instance {
+	target := strings.Split(scope, scopeSep)
+	if len(target) != 5 {
+		return nil
+	}
+	var victim *managedInstance
+	var key string
+	for candidate, item := range m.instances {
+		if item == nil || item.instance == nil || item.retired || item.fingerprint != fingerprint {
+			continue
+		}
+		parts := strings.Split(candidate, scopeSep)
+		if len(parts) != 5 || parts[0] != target[0] || parts[1] != target[1] ||
+			parts[2] != target[2] || parts[4] != target[4] || m.active.IsActive(candidate) {
+			continue
+		}
+		if !item.instance.capabilities.Load || item.instance.sessionID == "" {
+			continue
+		}
+		if victim == nil || item.lastUsed.Before(victim.lastUsed) {
+			victim, key = item, candidate
+		}
+	}
+	if victim == nil {
+		return nil
+	}
+	delete(m.instances, key)
+	return victim.instance
 }
 
 func (m *Manager) ownerInstanceCountLocked(ownerID string) int {

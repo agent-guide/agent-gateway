@@ -297,6 +297,8 @@ Prompt 或私有配置。疑似安全漏洞请使用 [SECURITY.md](SECURITY.md)�
 ACP 线程、显式会话续接、转录和待处理权限绑定已认证的 VirtualKey、路由及运行配置。
 会话列表保留原生分页和元数据，并按已证明的客户端归属过滤；重启或有界归属缓存
 淘汰后，客户端需开启新会话。
+达到实例上限时，若适配器支持 `session/load`，重开或恢复会话可以释放同线程、
+同工作目录及同模型下的空闲进程。会话历史由适配器持久化。
 
 HTTP API 工具可以直接配置，无需另行部署 MCP Server。参见
 [HTTP API Connector 指南](docs/guides/http-api-connectors.md)和

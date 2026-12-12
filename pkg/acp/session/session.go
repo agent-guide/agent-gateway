@@ -16,6 +16,7 @@ func (i *instance) initialize(ctx context.Context, fresh bool, observe func(Sess
 	if err != nil {
 		return err
 	}
+	i.capabilities = caps
 	if i.sessionID != "" && !fresh {
 		if !caps.Load {
 			return fmt.Errorf("%w: acp agent %q does not advertise session/load", ErrCapabilityNotSupported, i.agent.Name())
