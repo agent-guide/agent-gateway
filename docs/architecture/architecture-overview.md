@@ -813,7 +813,9 @@ Child and role models inherit as a unit. Explicit overrides require a route
 ID. The ordinary loop default is 10 rounds.
 
 Sessions bind the route, VirtualKey, Agent and runtime. Metadata edits retain
-history. Runtime changes retire it.
+history. Runtime changes retire it. The root ADK history after summarization
+is committed on successful completion. History retains whole turns within
+200 messages and 4 MiB.
 Admin rejects null bodies and unknown or
 repeated decision fields before contacting the broker. AT checks duplicate
 fields across the builtin turn envelope and in ACP permission decisions.

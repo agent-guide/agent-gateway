@@ -258,7 +258,7 @@ func middlewareHandlers(ctx context.Context, mw *agent.BuiltinMiddlewares, chatM
 		if err != nil {
 			return nil, false, fmt.Errorf("configure summarization middleware: %w", err)
 		}
-		handlers = append(handlers, sum)
+		handlers = append(handlers, sum, &workingHistoryHandler{})
 	}
 	if sk := mw.Skill; sk != nil && sk.Enabled {
 		// Definition validation rejects an enabled skill block without skills,

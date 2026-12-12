@@ -178,6 +178,10 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 		ctx = withTaskBoard(ctx, handle.board())
 	}
 
+	var working workingHistory
+	if mw := def.Middlewares; mw != nil && mw.Summarization != nil && mw.Summarization.Enabled {
+		ctx = context.WithValue(ctx, workingHistoryKey{}, &working)
+	}
 	var input []*schema.Message
 	cancelOpt, cancelFn := adk.WithCancel()
 	opts := []adk.AgentRunOption{cancelOpt}
@@ -232,7 +236,15 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 		checkpointID = "" // the pending record now owns it
 		return nil
 	}
-	handle.commit(result.transcript)
+	if err := runEmit(TurnEvent{Event: EventDone, StopReason: "end_turn"}); err != nil {
+		span.SetExtension(usage.BuiltinExtension{ResultStatus: "error"})
+		return err
+	}
+	next := working.messages()
+	if len(next) == 0 {
+		next = append(history, result.transcript...)
+	}
+	handle.commit(next)
 	span.SetExtension(usage.BuiltinExtension{ResultStatus: "success"})
-	return runEmit(TurnEvent{Event: EventDone, StopReason: "end_turn"})
+	return nil
 }

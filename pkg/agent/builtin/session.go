@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -35,6 +36,7 @@ const (
 	// maxSessionMessages bounds one session's history; the oldest messages are
 	// dropped beyond it.
 	maxSessionMessages = 200
+	maxSessionBytes    = 4 << 20
 )
 
 type session struct {
@@ -148,11 +150,27 @@ func (s *sessionStore) reserve(ctx context.Context, agentID, sessionID, owner st
 	return sess, true, nil
 }
 
-func (h *sessionHandle) commit(msgs []*schema.Message) {
-	h.sess.messages = append(h.sess.messages, msgs...)
-	if over := len(h.sess.messages) - maxSessionMessages; over > 0 {
-		h.sess.messages = append([]*schema.Message(nil), h.sess.messages[over:]...)
+// Retain a suffix of complete turns. Never start the next request with
+// an orphaned tool result or keep half of an oversized exchange.
+func trimHistory(messages []*schema.Message) []*schema.Message {
+	start, size := len(messages), 0
+	for i := len(messages) - 1; i >= 0 && len(messages)-i <= maxSessionMessages; i-- {
+		raw, err := json.Marshal(messages[i])
+		if err != nil || messages[i] == nil || len(raw) > maxSessionBytes-size {
+			break
+		}
+		size += len(raw)
+		if messages[i].Role == schema.User {
+			start = i
+		}
 	}
+	return append([]*schema.Message(nil), messages[start:]...)
+}
+
+func (h *sessionHandle) commit(history []*schema.Message) {
+	// The serial slot protects messages. Encoding outside store.mu lets
+	// unrelated sessions proceed during size accounting.
+	h.sess.messages = trimHistory(history)
 }
 
 func (h *sessionHandle) release() {

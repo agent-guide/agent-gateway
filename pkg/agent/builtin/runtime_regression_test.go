@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -19,7 +20,7 @@ func regressionHost(a agent.Agent, r *fakeModelResolver, tools *fakeToolResolver
 	return NewHost(Config{Agents: &fakeAgentSource{agents: map[string]agent.Agent{a.ID: a}}, Models: r, Tools: tools})
 }
 
-func TestMiddlewareCapabilities(t *testing.T) {
+func TestMiddlewareCapabilitiesAndWorkingHistory(t *testing.T) {
 	for _, which := range []string{"skill", "plantask", "summary"} {
 		a := testAgent("a")
 		mw := &agent.BuiltinMiddlewares{}
@@ -39,13 +40,68 @@ func TestMiddlewareCapabilities(t *testing.T) {
 		}}
 		r := &fakeModelResolver{model: model}
 		h := regressionHost(a, r, nil)
-		if err := h.ServeTurn(t.Context(), "a", TurnRequest{SessionID: "s", Input: "q"}, (&collectedEvents{}).sink); err != nil {
-			t.Fatal(err)
+		for _, q := range []string{strings.Repeat("Z", 2000), "another", "last"} {
+			if err := h.ServeTurn(t.Context(), "a", TurnRequest{SessionID: "s", Input: q}, (&collectedEvents{}).sink); err != nil {
+				t.Fatal(err)
+			}
 		}
 		want := which != "summary"
 		if len(r.requireToolsSeen) != 1 || r.requireToolsSeen[0] != want || (visible.Load() > 0) != want {
 			t.Fatalf("%s: required=%v visible=%d", which, r.requireToolsSeen, visible.Load())
 		}
+		if which == "summary" {
+			if len(model.requests) < 4 {
+				t.Fatalf("no summary generated: %d requests", len(model.requests))
+			}
+			for _, in := range model.requests[1:] {
+				for _, m := range in {
+					if strings.Contains(m.Content, strings.Repeat("Z", 2000)) {
+						t.Fatalf("raw input retained across compaction: %s", m.Role)
+					}
+				}
+			}
+			history := h.sessions.agents["a"]["s"].messages
+			if len(history) < 2 || history[0].Role != schema.User || !strings.Contains(history[0].Content, "OK") || history[len(history)-1].Role != schema.Assistant {
+				t.Fatalf("working context lost: %+v", history)
+			}
+			for _, m := range history {
+				if m.Role == schema.System {
+					t.Fatal("system prompt persisted")
+				}
+			}
+		}
+	}
+}
+
+func TestFailedDoneKeepsPriorHistory(t *testing.T) {
+	for _, mode := range []string{"transcript", "summary"} {
+		t.Run(mode, func(t *testing.T) {
+			a := testAgent("a")
+			if mode == "summary" {
+				a.Runtime.Builtin.Middlewares = &agent.BuiltinMiddlewares{
+					Summarization: &agent.BuiltinSummarization{Enabled: true, TriggerTokens: 100},
+				}
+			}
+			h := regressionHost(a, &fakeModelResolver{model: replyModel("ok")}, nil)
+			req := TurnRequest{SessionID: "s", Input: "keep"}
+			if err := h.ServeTurn(t.Context(), a.ID, req, (&collectedEvents{}).sink); err != nil {
+				t.Fatal(err)
+			}
+			req.Input = "discard"
+			disconnected := errors.New("flush failed")
+			err := h.ServeTurn(t.Context(), a.ID, req, func(ev TurnEvent) error {
+				if ev.Event == EventDone {
+					return disconnected
+				}
+				return nil
+			})
+			if !errors.Is(err, disconnected) {
+				t.Fatalf("terminal delivery error = %v", err)
+			}
+			if history := h.sessions.agents[a.ID]["s"].messages; len(history) != 2 || history[0].Content != "keep" {
+				t.Fatalf("history after delivery failure = %v", history)
+			}
+		})
 	}
 }
 
@@ -63,6 +119,20 @@ func TestDefaultLoopLimit(t *testing.T) {
 	err := h.ServeTurn(t.Context(), "a", TurnRequest{Input: "q"}, (&collectedEvents{}).sink)
 	if err != nil || count.Load() != 10 {
 		t.Fatalf("loops=%d err=%v", count.Load(), err)
+	}
+}
+
+func TestTrimCompleteExchanges(t *testing.T) {
+	history := []*schema.Message{schema.UserMessage("old"), schema.AssistantMessage("", []schema.ToolCall{{ID: "x"}}), schema.ToolMessage("output", "x"), schema.AssistantMessage("answer", nil)}
+	for range 99 {
+		history = append(history, schema.UserMessage("another"), schema.AssistantMessage("ok", nil))
+	}
+	history = trimHistory(history)
+	if len(history) != 198 || history[0].Role != schema.User {
+		t.Fatalf("history length=%d", len(history))
+	}
+	if got := trimHistory([]*schema.Message{schema.UserMessage("old"), schema.AssistantMessage(strings.Repeat("x", maxSessionBytes), nil), schema.UserMessage("new")}); len(got) != 1 || got[0].Content != "new" {
+		t.Fatalf("bad trim: %d", len(got))
 	}
 }
 
@@ -239,6 +309,48 @@ func TestSessionRetirementFencesLateRequests(t *testing.T) {
 	}
 	if got := len(h.sessions.agents["a"]["s"].messages); got != 2 {
 		t.Fatalf("runtime update retained old history: %d messages", got)
+	}
+}
+
+func TestSummarySurvivesApproval(t *testing.T) {
+	a := interactiveAgent("a")
+	a.Runtime.Builtin.Middlewares = &agent.BuiltinMiddlewares{Summarization: &agent.BuiltinSummarization{Enabled: true, TriggerTokens: 1000}}
+	// Only the original input crosses the threshold. The compact context
+	// and tool result must reach the resumed model without a second summary.
+	raw := strings.Repeat("Z", 12000)
+	var n atomic.Int32
+	m := &fakeChatModel{script: func(in []*schema.Message) *schema.Message {
+		switch n.Add(1) {
+		case 1:
+			return schema.AssistantMessage("compact summary", nil)
+		case 2:
+			return gatedToolModel().script(in)
+		default:
+			return schema.AssistantMessage("done", nil)
+		}
+	}}
+	tools := fetchDocResolver("result")
+	h := regressionHost(a, &fakeModelResolver{model: m}, tools)
+	sink := &collectedEvents{}
+	if err := h.ServeTurn(t.Context(), a.ID, TurnRequest{SessionID: "s", Input: raw}, sink.sink); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.sessions.agents[a.ID]["s"].messages) != 0 || len(sink.byName(EventPermission)) != 1 {
+		t.Fatalf("expected uncommitted approval, events=%v", sink.names())
+	}
+	p := sink.byName(EventPermission)[0]
+	decision := &TurnPermission{RequestID: p.RequestID, Decisions: []TurnPermissionDecision{{CallID: p.Permission.Calls[0].CallID, Outcome: "allow"}}}
+	if err := h.ServeTurn(t.Context(), a.ID, TurnRequest{SessionID: "s", Permission: decision}, sink.sink); err != nil {
+		t.Fatal(err)
+	}
+	history := h.sessions.agents[a.ID]["s"].messages
+	if tools.calls != 1 || len(history) < 2 || !strings.Contains(history[0].Content, "compact summary") || history[len(history)-1].Content != "done" {
+		t.Fatalf("calls=%d model requests=%d history=%v", tools.calls, n.Load(), history)
+	}
+	for _, msg := range history {
+		if msg.Role == schema.System || strings.Contains(msg.Content, raw) {
+			t.Fatalf("persisted raw context in %s message", msg.Role)
+		}
 	}
 }
 

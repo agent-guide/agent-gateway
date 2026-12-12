@@ -158,7 +158,10 @@ Schema rules:
   visibility is derived after the context managers settle the history, and
   the agentsmd injection stays invisible to all of them.
   - `summarization` compacts the context with the agent's own model once
-    `trigger_tokens` is exceeded.
+    `trigger_tokens` is exceeded. The root's `AfterAgent` hook captures
+    the resulting working history, including messages added after compaction.
+    Only a successful completion publishes it. System instructions and
+    transient document injection stay out of the saved history.
   - `agentsmd` injects **inline virtual documents** (`docs`, each
     `path` + `content`, with `@import` between docs) transiently at
     model-call time; the injection never enters the session history. Docs
@@ -243,8 +246,9 @@ The hot path requires no Agent ConfigStore lookup.
   reuse a live session ID, read its cursor or consume its approval. Runtime
   changes, disabling or removal retire sessions. Metadata-only edits retain
   conversations. Each Agent has up to 128 sessions with a one-hour idle TTL.
-- Sessions keep up to 200 messages. Task boards, conversations and Runner
-  checkpoints are process-local. Restart loses them.
+- Sessions keep a suffix of complete user turns, bounded by 200 messages and
+  4 MiB of encoded messages. Oversized turns are dropped whole. Task boards,
+  conversations and Runner checkpoints are process-local. Restart loses them.
 - The common sequencer maps errors to fixed public payloads. A synchronous
   failure can set the HTTP status. A failure after streaming begins produces
   a single terminal SSE error. Native exception text stays internal.

@@ -35,7 +35,9 @@ runtime structure belongs in `docs/architecture/architecture-overview.md`.
   deadline before queueing or construction. Count active segments across
   graph replacements. Resolve published LLM routes per call.
 - Bind sessions and cursors to trusted client scope. Retire sessions on
-  runtime change. Ordinary loops default to 10 rounds.
+  runtime change. Commit compacted root history only on success. Keep
+  complete turns within 200 messages and 4 MiB. Ordinary loops default
+  to 10 rounds.
 - Let the public sequencer emit sanitized terminal errors.
 - Use ADK `ShouldRetry` only for `provider.UpstreamError` with status 429
   or 5xx. Skip local HTTP errors.
