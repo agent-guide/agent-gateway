@@ -32,7 +32,7 @@
 # allowed_route_ids to restrict access. Deleting a stored route also revokes
 # its VirtualKey grants. A key that loses its last grant stays disabled until
 # an existing route is explicitly assigned.
-# Admin permission decisions require an object with known, unique fields.
+# Admin and Agent route permission decisions require known, unique fields.
 # SSE terminal errors retain session_id and any resume request_id.
 # Agent budgets are unsupported: omit policy.budget or set it to null in Bundles.
 # Provider deletion requires detaching LLM routes and removing/rebinding its

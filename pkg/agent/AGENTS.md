@@ -113,6 +113,7 @@ merge them or extend the Agent policy to other runtimes in this refactoring.
   fully-qualified `auto_approve_tools` validated against tools declared
   anywhere in the topology), and fail-closed `limits`
   (`max_concurrent_turns`, `turn_timeout_seconds`).
+- The AT transport rejects duplicate permission fields before claim.
 - `manager.go`: Agent CRUD, AgentRoute deletion guards, and the in-memory
   exclusive MCP-route attribution index. Unified ingress ownership is one-way from
   `AgentRoute.agent_id`; Agent persistence contains no ACP/builtin ingress ids.

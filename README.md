@@ -223,8 +223,8 @@ the same transaction. Other grants and unrestricted keys stay unchanged.
 A key that loses its last grant is retained and disabled. Assign an existing
 route in `allowed_route_ids` before enabling the key again.
 
-Admin rejects null bodies and unknown or duplicate
-decision fields without consuming the approval.
+Admin and Agent routes reject unknown or duplicate
+decision fields without consuming the approval. Admin also rejects null bodies.
 Terminal errors retain the `session_id` and any resume `request_id`
 from the session event.
 

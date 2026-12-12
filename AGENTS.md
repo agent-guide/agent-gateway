@@ -250,6 +250,7 @@ Cross-cutting invariants:
 - Resolve route targets without mutating shared model policies.
 
 - Reject malformed Admin decision bodies before claiming approvals.
+  AT must reject duplicate permission fields before resolving or resuming a request.
   Synthesized terminal events retain the backend session and resume IDs.
 - Admin VirtualKey creation and replacement reject null bodies, unknown
   fields and duplicate fields even when their case differs. A misspelled grant field must never grant unrestricted access.

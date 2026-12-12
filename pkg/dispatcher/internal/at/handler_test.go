@@ -74,6 +74,8 @@ func TestServeAgentPermissionValidatesCompleteRequestBody(t *testing.T) {
 		status int
 		calls  int
 	}{
+		{"null", "null", http.StatusBadRequest, 0},
+		{"conflicting options", `{"request_id":"p","outcome":"selected","option_id":"deny","OPTION_ID":"allow"}`, http.StatusBadRequest, 0},
 		{"trailing JSON", decision + ` {}`, http.StatusBadRequest, 0},
 		{"oversized", decision + strings.Repeat(" ", maxRequestBodyBytes+1-len(decision)), http.StatusRequestEntityTooLarge, 0},
 		{"at limit", decision + strings.Repeat(" ", maxRequestBodyBytes-len(decision)), http.StatusOK, 1},

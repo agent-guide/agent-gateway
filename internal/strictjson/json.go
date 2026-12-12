@@ -124,6 +124,13 @@ func value(d *json.Decoder, depth, maxDepth int, foldNames bool) (any, error) {
 	return nil, fmt.Errorf("invalid delimiter")
 }
 
+// ValidateStruct checks a closed schema for ambiguous names before a
+// protocol-specific decoder handles field validation and error reporting.
+func ValidateStruct(data []byte, maxBytes, maxDepth int) error {
+	_, err := parse(data, maxBytes, maxDepth, true)
+	return err
+}
+
 // DecodeStruct rejects multiple spellings of a single field, including
 // nested fields. Use only for closed schemas without case-sensitive map keys.
 // Only the duplicate check folds names. The decoder sees the original bytes.

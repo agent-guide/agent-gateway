@@ -1,6 +1,7 @@
 package at
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/agent-guide/agent-gateway/internal/httpjson"
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
+	"github.com/agent-guide/agent-gateway/internal/strictjson"
 	acpsession "github.com/agent-guide/agent-gateway/pkg/acp/session"
 	agentpkg "github.com/agent-guide/agent-gateway/pkg/agent"
 	agentexecution "github.com/agent-guide/agent-gateway/pkg/agent/execution"
@@ -124,13 +126,28 @@ func matchEndpoint(path string) endpoint {
 }
 
 func (h *handler) serveAgentTurn(w http.ResponseWriter, r *http.Request, backend agentexecution.Backend, a agentpkg.Agent) error {
-	if r.Body != nil {
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	body := r.Body
+	if body == nil {
+		body = http.NoBody
+	}
+	var input io.Reader = http.MaxBytesReader(w, body, maxRequestBodyBytes)
+	// Builtin turns have a closed schema. Check the entire envelope so a
+	// repeated permission or nested outcome cannot replace a prior decision.
+	// Other runtimes may have case-sensitive maps in options.runtime.
+	if a.Runtime.Type == agentpkg.RuntimeTypeBuiltin {
+		raw, err := io.ReadAll(input)
+		if err == nil {
+			err = strictjson.ValidateStruct(raw, maxRequestBodyBytes, 64)
+		}
+		if err != nil {
+			return writeAgentRuntimePreStreamError(w, r, a, "turn", "", agentexecution.WrapError(agentexecution.ErrorInvalidRequest, "invalid turn request", err))
+		}
+		input = bytes.NewReader(raw)
 	}
 	// The AgentRouteConfig wire accepts only the common fields plus the versioned
 	// options envelope; unknown top-level, envelope, or selected-runtime
 	// fields fail with unsupported_option instead of being ignored (§6.5).
-	req, err := agentexecution.DecodeTurnRequest(r.Body)
+	req, err := agentexecution.DecodeTurnRequest(input)
 	if err != nil {
 		return writeAgentRuntimePreStreamError(w, r, a, "turn", "", err)
 	}
@@ -243,14 +260,14 @@ func serveAgentPermission(w http.ResponseWriter, r *http.Request, backend agente
 		body = http.NoBody
 	}
 	payload, err := io.ReadAll(http.MaxBytesReader(w, body, maxRequestBodyBytes))
-	var decision agentexecution.PermissionDecision
+	var decision *agentexecution.PermissionDecision
 	if err == nil {
-		err = json.Unmarshal(payload, &decision)
+		err = strictjson.DecodeStruct(payload, &decision, maxRequestBodyBytes, 64)
 	}
-	if err != nil {
+	if err != nil || decision == nil {
 		setAgentOperationExtension(r.Context(), a, "permission", "", "error")
 		usage.SpanFromContext(r.Context()).AddAnnotation("error_type", string(agentexecution.ErrorInvalidRequest))
-		return httpjson.Error(w, dispatchhttp.RequestBodyErrorStatus(err, http.StatusBadRequest), fmt.Sprintf("decode request: %v", err))
+		return httpjson.Error(w, dispatchhttp.RequestBodyErrorStatus(err, http.StatusBadRequest), "invalid permission decision")
 	}
 	decision.RequestID = strings.TrimSpace(decision.RequestID)
 	decision.Outcome = strings.TrimSpace(decision.Outcome)
@@ -262,7 +279,7 @@ func serveAgentPermission(w http.ResponseWriter, r *http.Request, backend agente
 			usage.SpanFromContext(r.Context()).SetExtension(usage.BuiltinExtension{PermissionRequestID: decision.RequestID})
 		}
 	}
-	if err := resolver.ResolvePermission(agentexecution.WithPermissionSource(r.Context(), "agent_route"), a, decision); err != nil {
+	if err := resolver.ResolvePermission(agentexecution.WithPermissionSource(r.Context(), "agent_route"), a, *decision); err != nil {
 		setAgentOperationExtension(r.Context(), a, "permission", "", "error")
 		public := agentexecution.PublicError(err)
 		usage.SpanFromContext(r.Context()).AddAnnotation("error_type", string(public.ErrorType))
