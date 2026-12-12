@@ -129,7 +129,7 @@ type BuiltinTopology struct {
 	Factory string `json:"factory,omitempty"`
 	// MaxIterations bounds the topology's iteration loop: loop rounds for
 	// kind loop, execute-replan rounds for kind planexecute, and reasoning
-	// iterations for kind deep. 0 uses the ADK default.
+	// iterations for kind deep. Zero uses 10 for loop and the ADK default otherwise.
 	MaxIterations int               `json:"max_iterations,omitempty"`
 	SubAgents     []BuiltinSubAgent `json:"sub_agents,omitempty"`
 	// PlanExecute overrides the planexecute role nodes; only meaningful when

@@ -118,8 +118,10 @@ Schema rules:
   structure: `single`, `sequential`, `parallel`, `loop`, `supervisor`,
   `planexecute`, `deep`. `topology.max_iterations` bounds the kind's
   iteration loop (loop rounds, planexecute execute-replan rounds, deep
-  reasoning iterations). Zero uses the ADK default.
-  Sequential, parallel and loop nodes require tools to be declared
+  reasoning iterations). A zero or omitted loop bound means **10 rounds**.
+  An ordinary text answer completes a step. Early exit requires an ADK
+  loop break, cancellation or failure. Planexecute and deep keep their ADK
+  defaults. Sequential, parallel and loop nodes require tools to be declared
   on the child that runs them. These three workflows and planexecute reject
   enabled root middleware.
 - **`planexecute` configures its roles through `topology.plan_execute`**

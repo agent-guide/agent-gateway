@@ -29,7 +29,7 @@
 # Agent.runtime selects acp/http/builtin execution in Agent Bundles; it is not
 # a Caddyfile directive.
 # Builtin model calls resolve the latest published route.
-# Configure tools on workflow children in the Bundle.
+# Configure tools on workflow children in the Bundle. Plain loop defaults to 10 rounds.
 # VirtualKey POST and PUT require JSON objects with known fields.
 # Do not repeat a field, even with different capitalization. Use
 # allowed_route_ids to restrict access. Deleting a stored route also revokes

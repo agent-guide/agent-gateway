@@ -116,8 +116,8 @@ merge them or extend the Agent policy to other runtimes in this refactoring.
   (`max_concurrent_turns`, `turn_timeout_seconds`).
 - Validate effective inherited models before publication. Reject planexecute
   retry, tools on non-executing workflow parents, and enabled middleware on
-  sequential, loop, parallel and planexecute roots.
-  Count the root and implicit single leaves in the four-level
+  sequential, loop, parallel and planexecute roots. Plain loop defaults to
+  10 rounds. Count the root and implicit single leaves in the four-level
   limit. Empty child and role models inherit the complete parent model.
   Nonempty overrides require llm_route_id. Keep offline replacement validation aligned.
 - The AT transport rejects duplicate permission fields before claim.

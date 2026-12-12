@@ -109,7 +109,11 @@ func (h *Host) buildNode(ctx context.Context, agentID string, spec nodeSpec, inh
 		case agent.TopologyKindParallel:
 			return adk.NewParallelAgent(ctx, &adk.ParallelAgentConfig{Name: spec.name, Description: spec.description, SubAgents: children})
 		default:
-			return adk.NewLoopAgent(ctx, &adk.LoopAgentConfig{Name: spec.name, Description: spec.description, SubAgents: children, MaxIterations: spec.topology.MaxIterations})
+			limit := spec.topology.MaxIterations
+			if limit == 0 {
+				limit = 10
+			}
+			return adk.NewLoopAgent(ctx, &adk.LoopAgentConfig{Name: spec.name, Description: spec.description, SubAgents: children, MaxIterations: limit})
 		}
 	case agent.TopologyKindSupervisor:
 		children, err := h.buildChildren(ctx, agentID, spec, inheritModel, def)
