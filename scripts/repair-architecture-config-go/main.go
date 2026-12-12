@@ -203,6 +203,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return nil
 	}
 	for _, op := range ops {
+		if op.Family == "virtual_keys" {
+			return fmt.Errorf("VirtualKey operations require --target db")
+		}
 		if op.Family == "acp_launchers" {
 			return fmt.Errorf("ACP launcher operations require --target db")
 		}
@@ -349,7 +352,7 @@ func readOperations(path string) ([]configrepair.Operation, error) {
 	}
 	for _, op := range ops {
 		switch op.Family {
-		case "routes", "agents", "connectors", "mcp_services", "provider_models", "logical_models", "acp_launchers":
+		case "routes", "agents", "connectors", "mcp_services", "provider_models", "logical_models", "acp_launchers", "virtual_keys":
 		default:
 			return nil, fmt.Errorf("unknown repair family %q", op.Family)
 		}

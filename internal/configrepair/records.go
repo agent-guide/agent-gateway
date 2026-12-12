@@ -14,6 +14,7 @@ import (
 	acplauncher "github.com/agent-guide/agent-gateway/pkg/acp/launcher"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/llmroute"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
+	"github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
 )
 
 type Record struct {
@@ -302,6 +303,8 @@ func Apply(records []Record, operations []Operation) ([]Record, error) {
 
 func applyOperations(records []Record, operations []Operation) ([]Record, error) {
 	out := append([]Record(nil), records...)
+	deletedRoutes := map[string]bool{}
+	pruneKeys := map[string]bool{}
 	seen := map[string]bool{}
 	for _, op := range operations {
 		key := op.Family + "/" + op.ID
@@ -331,8 +334,19 @@ func applyOperations(records []Record, operations []Operation) ([]Record, error)
 		if op.Family == "acp_launchers" && op.Action != "replace" && op.Action != "delete" {
 			return nil, fmt.Errorf("acp_launchers supports create, replace and delete only")
 		}
+		if op.Family == "virtual_keys" && op.Action != "prune-missing-routes" {
+			return nil, fmt.Errorf("virtual_keys supports prune-missing-routes only")
+		}
 		switch op.Action {
+		case "prune-missing-routes":
+			if op.Family != "virtual_keys" {
+				return nil, fmt.Errorf("prune-missing-routes requires virtual_keys")
+			}
+			pruneKeys[op.ID] = true
 		case "delete":
+			if op.Family == "routes" {
+				deletedRoutes[op.ID] = true
+			}
 			out = append(out[:index], out[index+1:]...)
 		case "replace":
 			obj, err := object(op.Data)
@@ -415,5 +429,60 @@ func applyOperations(records []Record, operations []Operation) ([]Record, error)
 			return nil, fmt.Errorf("unsupported action %q", op.Action)
 		}
 	}
+	if len(deletedRoutes) != 0 || len(pruneKeys) != 0 {
+		if err := revokeRouteGrants(out, deletedRoutes, pruneKeys); err != nil {
+			return nil, err
+		}
+	}
 	return out, nil
+}
+
+// Recheck the final union of static and stored routes, including disabled
+// entries. Only explicitly selected keys lose pre-existing dangling grants.
+func revokeRouteGrants(records []Record, deleted, prune map[string]bool) error {
+	present := map[string]bool{}
+	for _, r := range records {
+		if r.Family == "routes" {
+			present[r.ID] = true
+		}
+	}
+	for i := range records {
+		r := &records[i]
+		if r.Static || r.Family != "virtual_keys" || (len(deleted) == 0 && !prune[r.ID]) {
+			continue
+		}
+		obj, err := object(r.Data)
+		if err != nil {
+			return fmt.Errorf("virtual_keys/%s: invalid JSON", r.ID)
+		}
+		var key virtualkey.VirtualKey
+		if err := json.Unmarshal(r.Data, &key); err != nil || key.ID != r.ID || key.Key == "" {
+			return fmt.Errorf("virtual_keys/%s: invalid stored key", r.ID)
+		}
+		if !key.RevokeRoutes(func(id string) bool {
+			return deleted[id] || (prune[r.ID] && !present[id])
+		}) {
+			continue
+		}
+		// Preserve the bearer and all unrelated fields, including data from
+		// other versions. Remove every spelling recognized by json.Unmarshal
+		// before writing the affected fields with their canonical names.
+		for field := range obj {
+			if strings.EqualFold(field, "allowed_route_ids") || (key.RouteGrantRequired &&
+				(strings.EqualFold(field, "disabled") || strings.EqualFold(field, "route_grant_required"))) {
+				delete(obj, field)
+			}
+		}
+		if key.RouteGrantRequired {
+			obj["disabled"] = json.RawMessage("true")
+			obj["route_grant_required"] = json.RawMessage("true")
+		} else {
+			obj["allowed_route_ids"], _ = json.Marshal(key.AllowedRouteIDs)
+		}
+		r.Data, err = json.Marshal(obj)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

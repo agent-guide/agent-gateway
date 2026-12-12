@@ -15,6 +15,7 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/gateway"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/modelcatalog"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
+	"github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
 	_ "github.com/agent-guide/agent-gateway/pkg/llm/provider/openai"
 	"go.uber.org/zap"
 )
@@ -445,5 +446,61 @@ func TestLegacyCustomACPConfigRequiresExplicitOfflineRepair(t *testing.T) {
 	a, err := restarted.AgentManager().Get(ctx, "agent")
 	if err != nil || a.Runtime.ACP.Launcher != "custom-codex" {
 		t.Fatalf("migrated agent = %+v, err=%v", a, err)
+	}
+}
+
+func TestSQLiteRouteDeletionAndExplicitGrantRepair(t *testing.T) {
+	path, db := oldDatabase(t)
+	ctx := t.Context()
+	if _, err := db.Exec(`CREATE TABLE virtual_keys (id TEXT PRIMARY KEY, key TEXT UNIQUE, config TEXT, updated_at DATETIME)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct{ id, grants string }{
+		{"one", `["b"]`}, {"many", `["b","a","b"]`}, {"global", `[]`},
+		{"legacy", `["gone"]`}, {"mixed", `["missing","a"]`},
+	} {
+		data := `{"id":"` + row.id + `","key":"bearer-` + row.id + `","tag":"retain","disabled":false,"allowed_route_ids":` + row.grants + `}`
+		if row.id == "legacy" || row.id == "mixed" {
+			// Stored keys accept the same case variants as encoding/json.
+			data = strings.Replace(data, "allowed_route_ids", "ALLOWED_ROUTE_IDS", 1)
+			data = strings.Replace(data, `"disabled":false`, `"Disabled":false,"Route_Grant_Required":false`, 1)
+		}
+		if _, err := db.Exec(`INSERT INTO virtual_keys (id,key,config) VALUES (?,?,?)`, row.id, "bearer-"+row.id, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := GenerateSQLiteRepairs(ctx, db, nil, repairOperations(), false); err == nil {
+		t.Fatal("unrelated historical grants were silently removed")
+	}
+	ops := append(repairOperations(),
+		Operation{Family: "virtual_keys", ID: "legacy", Action: "prune-missing-routes"},
+		Operation{Family: "virtual_keys", ID: "mixed", Action: "prune-missing-routes"})
+	batch, err := GenerateSQLiteRepairs(ctx, db, nil, ops, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := json.Marshal(batch); strings.Contains(string(data), "bearer-") {
+		t.Fatal("export leaked a bearer")
+	}
+	if err := RepairSQLite(ctx, db, path+".bak", nil, batch); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"one": "locked", "many": "a", "global": "all", "legacy": "locked", "mixed": "a"} {
+		var data []byte
+		if err := db.QueryRow(`SELECT config FROM virtual_keys WHERE id=? AND key=?`, id, "bearer-"+id).Scan(&data); err != nil {
+			t.Fatal(err)
+		}
+		var key virtualkey.VirtualKey
+		if err := json.Unmarshal(data, &key); err != nil || key.Tag != "retain" || key.Key != "bearer-"+id {
+			t.Fatalf("lost identity or metadata for %q", id)
+		}
+		if strings.Contains(string(data), "ALLOWED_ROUTE_IDS") || (want == "locked" &&
+			(strings.Contains(string(data), "Disabled") || strings.Contains(string(data), "Route_Grant_Required"))) {
+			t.Errorf("stale grant fields retained for %q", id)
+		}
+		if key.Disabled != (want == "locked") || key.RouteGrantRequired != (want == "locked") ||
+			(key.ValidateForRoute("a") == nil) != (want != "locked") || (key.ValidateForRoute("b") == nil) != (want == "all") {
+			t.Errorf("wrong access for %q", id)
+		}
 	}
 }

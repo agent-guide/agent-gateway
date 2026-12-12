@@ -374,3 +374,30 @@ func openExportFixture(t *testing.T, path string, statements []string) *sql.DB {
 	}
 	return db
 }
+
+func TestPruneVirtualKeyGrantsThroughCommand(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "gateway.db")
+	db := openExportFixture(t, path, []string{
+		`CREATE TABLE virtual_keys(id TEXT PRIMARY KEY, config TEXT, updated_at DATETIME)`,
+		`INSERT INTO virtual_keys(id, config) VALUES ('team', '{"id":"team","key":"fixture","allowed_route_ids":["gone"]}')`,
+	})
+	choices, batch := filepath.Join(dir, "choices.json"), filepath.Join(dir, "repairs.json")
+	if err := os.WriteFile(choices, []byte(`[{"family":"virtual_keys","id":"team","action":"prune-missing-routes"}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	for _, args := range [][]string{
+		{"--repair", choices, "--export-repairs", batch},
+		{"--repair", batch, "--target", "db", "--backup", path + ".bak"},
+		{},
+	} {
+		if err := run(t.Context(), append([]string{"--db", path}, args...), &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var locked bool
+	if err := db.QueryRow(`SELECT json_extract(config,'$.disabled') AND json_extract(config,'$.route_grant_required') AND json_type(config,'$.allowed_route_ids') IS NULL FROM virtual_keys WHERE id='team'`).Scan(&locked); err != nil || !locked {
+		t.Fatalf("key was not locked: %v", err)
+	}
+}

@@ -7,6 +7,17 @@ version you are installing. For a direct upgrade to a build with ACP launchers,
 use the ACP launcher recovery commands below to prepare the database, and consult
 the older sections for changes to source configuration and integrations.
 
+## Upgrading VirtualKey route grants
+
+There is no schema migration or automatic cleanup of historical grants.
+Create routes before granting access to their IDs. Before reusing an ID
+deleted by an older gateway, [check for and repair stale grants](architecture-config-recovery.md#repair-virtualkey-route-grants).
+The new gateway removes grants when a stored route is deleted. A VirtualKey
+that loses its last grant is disabled with `route_grant_required: true`.
+Earlier binaries ignore this field and can enable such a key with access to
+all routes. Keep these keys disabled during rollback and explicitly assign
+a restricted allowlist before enabling them.
+
 ## Upgrading Agent Route protocols and HTTP APIs
 
 Set `protocol: at` in AgentRoute Admin requests and Bundles applied online,

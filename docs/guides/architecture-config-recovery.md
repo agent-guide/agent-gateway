@@ -112,6 +112,27 @@ chosen operations in `choices.json` using the format below. Rerun export with
 reports remaining issues and only writes a file after the full recheck passes.
 Choose an unused output filename.
 
+## Repair VirtualKey route grants
+
+A SQLite route `delete` operation removes the route ID from each affected
+VirtualKey in the same transaction. For historical references to routes that
+are already gone, add one operation per affected VirtualKey to the batch.
+Use management IDs only. For example, this batch handles two keys.
+
+```json
+[
+  {"family":"virtual_keys","id":"team-a","action":"prune-missing-routes"},
+  {"family":"virtual_keys","id":"team-b","action":"prune-missing-routes"}
+]
+```
+
+Include the complete static configuration. The tool retains references to
+existing routes, including disabled ones. It preserves unrestricted keys and
+disables a key that loses its last grant with `route_grant_required: true`.
+An explicit new grant is required before reactivation. Validate the whole
+batch with the read-only exporter above. Stop the services and use the
+backup and repair steps below before applying changes.
+
 ## Prepare explicit repair operations
 
 Stop every service using the database or static file before repairing it.
@@ -129,7 +150,7 @@ unenforced Agent budget:
 ```
 
 Supported families are `routes`, `agents`, and database-backed `connectors`,
-`provider_models`, `logical_models`, and `acp_launchers`. ACP launcher operations
+`virtual_keys` (only `prune-missing-routes`), `provider_models`, `logical_models`, and `acp_launchers`. ACP launcher operations
 use `create` for new definitions, `replace` for existing definitions, and
 `delete` when removing a definition. Resolve its Agent references in the same
 repair batch.

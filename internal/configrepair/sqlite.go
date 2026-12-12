@@ -182,6 +182,10 @@ func validateSQLiteRepairOperations(operations []Operation, convertConnectors bo
 	for _, op := range operations {
 		switch op.Family {
 		case "routes", "agents", "provider_models", "logical_models", "acp_launchers":
+		case "virtual_keys":
+			if op.Action != "prune-missing-routes" || len(op.Data) != 0 {
+				return fmt.Errorf("virtual_keys supports prune-missing-routes by ID only, without data")
+			}
 		case "connectors":
 			if convertConnectors {
 				return fmt.Errorf("use family %q for legacy connector repairs during conversion", "mcp_services")
@@ -207,7 +211,16 @@ func writeSQLiteRepair(ctx context.Context, tx *sql.Tx, records, next []Record, 
 	// New logical records are inserted in the same transaction as route extraction.
 	original := map[string]bool{}
 	for _, r := range records {
-		original[r.Family+"/"+r.ID] = true
+		key := r.Family + "/" + r.ID
+		original[key] = true
+		if r.Family == "virtual_keys" && !r.Static {
+			// Both explicit pruning and route deletions can change grants.
+			if updated, ok := byKey[key]; ok && !bytes.Equal(r.Data, updated.Data) {
+				if _, err := tx.ExecContext(ctx, `UPDATE virtual_keys SET config=?, updated_at=? WHERE id=?`, string(updated.Data), time.Now().UTC(), r.ID); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	for _, r := range next {
 		if r.Family == "provider_models" && !r.Static && !original[r.Family+"/"+r.ID] {
@@ -234,6 +247,9 @@ func writeSQLiteRepair(ctx context.Context, tx *sql.Tx, records, next []Record, 
 		}
 	}
 	for _, op := range operations {
+		if op.Family == "virtual_keys" {
+			continue // Written once above, including changes caused by route deletion.
+		}
 		r, remains := byKey[op.Family+"/"+op.ID]
 		if op.Family == "acp_launchers" {
 			if !remains {
