@@ -86,7 +86,18 @@ func TestChatStreamUsageThroughRealProvider(t *testing.T) {
 					if len(chunks) != want {
 						t.Fatalf("chunks=%d want %d: %s", len(chunks), want, rec.Body.String())
 					}
+					var id string
+					var created int64
+					if err := json.Unmarshal(chunks[0]["id"], &id); err != nil || !strings.HasPrefix(id, "chatcmpl-") {
+						t.Fatalf("invalid completion id %q", id)
+					}
+					if err := json.Unmarshal(chunks[0]["created"], &created); err != nil || created <= 0 {
+						t.Fatalf("invalid creation time %d", created)
+					}
 					for i, chunk := range chunks {
+						if string(chunk["id"]) != string(chunks[0]["id"]) || string(chunk["created"]) != string(chunks[0]["created"]) {
+							t.Fatalf("completion identity changed in chunk %d: %s", i, rec.Body.String())
+						}
 						raw, exists := chunk["usage"]
 						if !include {
 							if exists {

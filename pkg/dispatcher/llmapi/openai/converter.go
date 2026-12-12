@@ -4,11 +4,12 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-
-	einojsonschema "github.com/eino-contrib/jsonschema"
+	"time"
 
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	einojsonschema "github.com/eino-contrib/jsonschema"
+	"github.com/google/uuid"
 
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 )
@@ -411,13 +412,26 @@ func contentText(content any) string {
 	}
 }
 
+// The generic model response does not carry an upstream completion ID or
+// creation time. Allocate both once per completion, including streamed usage.
+type completionIdentity struct {
+	id      string
+	created int64
+}
+
+func newCompletionIdentity() completionIdentity {
+	return completionIdentity{id: "chatcmpl-" + strings.ReplaceAll(uuid.NewString(), "-", ""), created: time.Now().Unix()}
+}
+
 // FromInternal converts an internal ChatResponse to a ChatCompletionResponse.
 func (c *Converter) FromInternal(resp *provider.ChatResponse, model string) *ChatCompletionResponse {
 	usage := provider.UsageFromMessage(resp.Message)
+	identity := newCompletionIdentity()
 	return &ChatCompletionResponse{
-		ID:     "",
-		Object: "chat.completion",
-		Model:  model,
+		ID:      identity.id,
+		Created: identity.created,
+		Object:  "chat.completion",
+		Model:   model,
 		Choices: []Choice{{
 			Index: 0,
 			Message: ChatMessage{

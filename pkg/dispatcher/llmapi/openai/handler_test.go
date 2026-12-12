@@ -504,6 +504,13 @@ func TestServeLLMApiReturnsChatCompletionResponse(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
+	if !strings.HasPrefix(resp.ID, "chatcmpl-") || resp.Created <= 0 {
+		t.Fatalf("invalid completion id=%q created=%d", resp.ID, resp.Created)
+	}
+	next := (&Converter{}).FromInternal(prov.chatResp, resp.Model)
+	if next.ID == resp.ID {
+		t.Fatalf("reused completion id %q", resp.ID)
+	}
 	if resp.Object != "chat.completion" || resp.Model != "gpt-4o-mini" {
 		t.Fatalf("unexpected response envelope: %+v", resp)
 	}

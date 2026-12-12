@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/agent-guide/agent-gateway/internal/httpjson"
 	"github.com/agent-guide/agent-gateway/internal/httplog"
@@ -342,6 +341,7 @@ func (h *Handler) serveStream(w http.ResponseWriter, r *http.Request, prov provi
 	w.WriteHeader(http.StatusOK)
 
 	flusher := dispatcher.NewResponseFlusher(w)
+	identity := newCompletionIdentity()
 	chunkCount := 0
 	toolNames := map[string]struct{}{}
 	inputTokens := 0
@@ -400,7 +400,7 @@ func (h *Handler) serveStream(w http.ResponseWriter, r *http.Request, prov provi
 			}
 		}
 
-		wireChunk := toStreamChunk(chatReq.Model, chunk)
+		wireChunk := identity.streamChunk(chatReq.Model, chunk)
 		if includeUsage {
 			wireChunk.Usage = json.RawMessage("null")
 		}
@@ -418,7 +418,7 @@ func (h *Handler) serveStream(w http.ResponseWriter, r *http.Request, prov provi
 	}
 	if streamErr == nil {
 		if includeUsage && finalUsage != nil {
-			wireChunk := toStreamChunk(chatReq.Model, &schema.Message{})
+			wireChunk := identity.streamChunk(chatReq.Model, &schema.Message{})
 			wireChunk.Choices = []chunkChoice{}
 			wireChunk.Usage = finalUsage
 			payload, _ := json.Marshal(wireChunk)
@@ -756,10 +756,11 @@ type chunkDelta struct {
 	ToolCalls        []schema.ToolCall `json:"tool_calls,omitempty"`
 }
 
-func toStreamChunk(model string, msg *schema.Message) *chatCompletionChunk {
+func (identity completionIdentity) streamChunk(model string, msg *schema.Message) *chatCompletionChunk {
 	chunk := &chatCompletionChunk{
 		Object:  "chat.completion.chunk",
-		Created: time.Now().Unix(),
+		ID:      identity.id,
+		Created: identity.created,
 		Model:   model,
 		Choices: []chunkChoice{{
 			Index: 0,
