@@ -249,6 +249,8 @@ Cross-cutting invariants:
 
 - Resolve live builtin model routes per call and keep shared target policies read-only.
 
+- Count implicit single nodes in the four-level builtin topology limit.
+  Nonempty nested model overrides require a declared llm_route_id.
 - Reject malformed Admin decision bodies before claiming approvals.
   AT must reject duplicate permission fields before resolving or resuming a request.
   Synthesized terminal events retain the backend session and resume IDs.
@@ -259,6 +261,7 @@ Cross-cutting invariants:
   explicit grant disables the key and persists `route_grant_required` until an
   existing route is explicitly granted. Keep Admin, Bundle and offline repair
   consistent. Never prune historical references automatically on startup.
+
 - builtin tool dependencies, including custom factories, use Connector Resolver/Lease; observation must preserve full outcomes and execution identity. Internal MCP catalogs require bounded complete pagination; ingress keeps single-page semantics.
 - dependency direction: `pkg/agent` composes the LLM/MCP/ACP/metrics surfaces; the lower packages (`pkg/llm`, `pkg/connector`, `pkg/acp`, `pkg/a2a`) must not depend on `pkg/agent`
 - no config-store reads in per-request hot paths (provider resolution, route matching); manager snapshots are refreshed on mutation

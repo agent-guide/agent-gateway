@@ -230,6 +230,8 @@ when the JSON body exceeds 4 MiB.
 
 Admin and Agent routes reject unknown or duplicate
 decision fields without consuming the approval. Admin also rejects null bodies.
+Topologies support four levels including the root and implicit leaves.
+Omit a nested model to inherit it or supply `llm_route_id` with the override.
 Terminal errors retain the `session_id` and any resume `request_id`
 from the session event.
 

@@ -27,7 +27,14 @@ Agent `resources` declarations may retain deleted Provider or VirtualKey IDs.
 HTTP Agent `auth_ref` may retain a revoked credential. Runtime readiness and
 execution enforce credential eligibility. Connector references, Agent route
 dependencies, and ingress targets must still exist and have the expected kind.
-Builtin definition checks remain in force.
+For a builtin configuration reported under `runtime.builtin`, use an Agent
+`replace` operation with the complete corrected record. Move workflow tools
+to the children that use them. Disable root middleware for sequential,
+parallel, loop and planexecute. Remove inherited retry from planexecute
+or supply a model without retry on that node. Include `llm_route_id` in each
+nonempty child or role model override, or omit the model to inherit it.
+Keep the topology within four levels including the root and children with
+no explicit topology. Run validation again before applying the repair batch.
 
 For Caddy, adapt the Caddyfile without provisioning the server, then inspect
 the resulting JSON:

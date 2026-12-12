@@ -2,11 +2,12 @@ package agent
 
 import (
 	"fmt"
-	"github.com/agent-guide/agent-gateway/internal/strictjson"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/agent-guide/agent-gateway/internal/strictjson"
 )
 
 // Builtin topology kinds. They enumerate what eino ADK exposes as
@@ -409,13 +410,14 @@ func (a Agent) validateBuiltin() error {
 	if b.Generation != nil && b.Generation.MaxTokens < 0 {
 		return fmt.Errorf("runtime.builtin.generation.max_tokens must be non-negative")
 	}
-	if b.Topology.Kind == TopologyKindPlanExecute && b.Model.Retry != nil {
-		// The planexecute prebuilt exposes no retry seam; the roles would
-		// silently inherit and drop the block otherwise.
-		return fmt.Errorf("runtime.builtin model.retry is not supported when topology.kind is planexecute; roles inherit the node model")
-	}
-	if err := validateBuiltinTopology(&b.Topology, llmRoutes, connectors, 1); err != nil {
+	if err := validateBuiltinTopology(&b.Topology, llmRoutes, connectors, 1, &b.Model, b.Tools); err != nil {
 		return err
+	}
+	switch b.Topology.Kind {
+	case TopologyKindSequential, TopologyKindParallel, TopologyKindLoop, TopologyKindPlanExecute:
+		if b.Middlewares.enabled() {
+			return fmt.Errorf("runtime.builtin.middlewares require a chat-model head, unavailable for topology.kind %s", b.Topology.Kind)
+		}
 	}
 	if b.Limits != nil {
 		if b.Limits.MaxConcurrentTurns < 0 || b.Limits.TurnTimeoutSeconds < 0 {
@@ -507,6 +509,28 @@ func validateBuiltinPermissions(p *BuiltinPermissions, tools []BuiltinToolSelect
 // the injected context unreasonably.
 const maxBuiltinInlineContentBytes = 1 << 20
 
+func (m *BuiltinMiddlewares) enabled() bool {
+	return m != nil && (m.Summarization != nil && m.Summarization.Enabled ||
+		m.AgentsMD != nil && m.AgentsMD.Enabled ||
+		m.Reduction != nil && m.Reduction.Enabled ||
+		m.ToolSearch != nil && m.ToolSearch.Enabled ||
+		m.PlanTask != nil && m.PlanTask.Enabled ||
+		m.Skill != nil && m.Skill.Enabled ||
+		m.PatchToolCalls != nil && m.PatchToolCalls.Enabled)
+}
+
+func (m *BuiltinModel) empty() bool {
+	return m == nil || *m == (BuiltinModel{})
+}
+
+// Effective inherits a complete model only when the override is absent or empty.
+func (m *BuiltinModel) Effective(parent *BuiltinModel) *BuiltinModel {
+	if m.empty() {
+		return parent
+	}
+	return m
+}
+
 // validateBuiltinMiddlewares checks the middleware block. rootHasTools
 // reports whether the root definition declares tool selections — middlewares
 // attach to the root definition's chat-model nodes, which carry exactly those
@@ -582,17 +606,11 @@ func validateBuiltinMiddlewares(mw *BuiltinMiddlewares, rootHasTools bool) error
 }
 
 func validateBuiltinModel(m *BuiltinModel, required bool, llmRoutes map[string]struct{}) error {
-	if m == nil {
-		if required {
-			return fmt.Errorf("runtime.builtin.model.llm_route_id is required")
-		}
+	if !required && m.empty() {
 		return nil
 	}
-	if m.LLMRouteID == "" {
-		if required {
-			return fmt.Errorf("runtime.builtin.model.llm_route_id is required")
-		}
-		return nil
+	if m == nil || m.LLMRouteID == "" {
+		return fmt.Errorf("runtime.builtin.model.llm_route_id is required")
 	}
 	if _, ok := llmRoutes[m.LLMRouteID]; !ok {
 		return fmt.Errorf("runtime.builtin model route %q must appear in routes.llm_route_ids", m.LLMRouteID)
@@ -621,12 +639,12 @@ func validateBuiltinTools(tools []BuiltinToolSelection, connectors map[string]st
 // cannot describe an unbounded materialization.
 const maxBuiltinTopologyDepth = 4
 
-func validateBuiltinTopology(t *BuiltinTopology, llmRoutes, connectors map[string]struct{}, depth int) error {
-	if t == nil {
-		return nil
-	}
+func validateBuiltinTopology(t *BuiltinTopology, llmRoutes, connectors map[string]struct{}, depth int, model *BuiltinModel, tools []BuiltinToolSelection) error {
 	if depth > maxBuiltinTopologyDepth {
 		return fmt.Errorf("runtime.builtin topology exceeds the maximum nesting depth %d", maxBuiltinTopologyDepth)
+	}
+	if t == nil { // An implicit single node still counts toward the limit.
+		return nil
 	}
 	kind := t.Kind
 	if kind == "" {
@@ -635,27 +653,24 @@ func validateBuiltinTopology(t *BuiltinTopology, llmRoutes, connectors map[strin
 	if t.PlanExecute != nil && kind != TopologyKindPlanExecute {
 		return fmt.Errorf("topology.plan_execute is only meaningful for kind planexecute")
 	}
+	if t.Factory != "" && kind != TopologyKindCustom {
+		return fmt.Errorf("topology.factory is only meaningful for kind custom")
+	}
 	switch kind {
 	case TopologyKindSingle:
 		if len(t.SubAgents) > 0 {
 			return fmt.Errorf("topology.kind single must not declare sub_agents")
 		}
-		if t.Factory != "" {
-			return fmt.Errorf("topology.factory is only meaningful for kind custom")
-		}
 	case TopologyKindSequential, TopologyKindParallel, TopologyKindLoop, TopologyKindSupervisor:
 		if len(t.SubAgents) == 0 {
 			return fmt.Errorf("topology.kind %s requires at least one sub_agent", kind)
 		}
-		if t.Factory != "" {
-			return fmt.Errorf("topology.factory is only meaningful for kind custom")
-		}
 	case TopologyKindPlanExecute:
+		if model != nil && model.Retry != nil {
+			return fmt.Errorf("runtime.builtin model.retry is not supported when topology.kind is planexecute; roles inherit the node model")
+		}
 		if len(t.SubAgents) > 0 {
 			return fmt.Errorf("topology.kind planexecute must not declare sub_agents; configure roles via topology.plan_execute")
-		}
-		if t.Factory != "" {
-			return fmt.Errorf("topology.factory is only meaningful for kind custom")
 		}
 		if err := validateBuiltinPlanExecute(t.PlanExecute, llmRoutes, connectors); err != nil {
 			return err
@@ -663,9 +678,6 @@ func validateBuiltinTopology(t *BuiltinTopology, llmRoutes, connectors map[strin
 	case TopologyKindDeep:
 		// Sub-agents are optional: the deep prebuilt ships a general-purpose
 		// sub-agent by default.
-		if t.Factory != "" {
-			return fmt.Errorf("topology.factory is only meaningful for kind custom")
-		}
 	case TopologyKindCustom:
 		if depth > 1 {
 			// A factory receives the whole BuiltinRuntime definition; a nested
@@ -696,10 +708,7 @@ func validateBuiltinTopology(t *BuiltinTopology, llmRoutes, connectors map[strin
 		}
 		seen[sub.Name] = struct{}{}
 		if err := validateBuiltinModel(sub.Model, false, llmRoutes); err != nil {
-			return err
-		}
-		if sub.Topology != nil && sub.Topology.Kind == TopologyKindPlanExecute && sub.Model != nil && sub.Model.Retry != nil {
-			return fmt.Errorf("sub_agent %q: model.retry is not supported when topology.kind is planexecute; roles inherit the node model", sub.Name)
+			return fmt.Errorf("sub_agent %q: %w", sub.Name, err)
 		}
 		if err := validateBuiltinTools(sub.Tools, connectors); err != nil {
 			return err
@@ -707,9 +716,12 @@ func validateBuiltinTopology(t *BuiltinTopology, llmRoutes, connectors map[strin
 		if sub.Generation != nil && sub.Generation.MaxTokens < 0 {
 			return fmt.Errorf("sub_agent %q generation.max_tokens must be non-negative", sub.Name)
 		}
-		if err := validateBuiltinTopology(sub.Topology, llmRoutes, connectors, depth+1); err != nil {
-			return err
+		if err := validateBuiltinTopology(sub.Topology, llmRoutes, connectors, depth+1, sub.Model.Effective(model), sub.Tools); err != nil {
+			return fmt.Errorf("sub_agent %q: %w", sub.Name, err)
 		}
+	}
+	if len(tools) > 0 && (kind == TopologyKindSequential || kind == TopologyKindLoop || kind == TopologyKindParallel) {
+		return fmt.Errorf("topology.kind %s cannot execute node tools; configure tools on a child instead", kind)
 	}
 	return nil
 }

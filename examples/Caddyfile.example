@@ -29,6 +29,7 @@
 # Agent.runtime selects acp/http/builtin execution in Agent Bundles; it is not
 # a Caddyfile directive.
 # Builtin model calls resolve the latest published route.
+# Configure tools on workflow children in the Bundle.
 # VirtualKey POST and PUT require JSON objects with known fields.
 # Do not repeat a field, even with different capitalization. Use
 # allowed_route_ids to restrict access. Deleting a stored route also revokes
@@ -36,6 +37,8 @@
 # an existing route is explicitly assigned.
 # Admin and Agent route permission decisions require known, unique fields.
 # SSE terminal errors retain session_id and any resume request_id.
+# Count the root and implicit leaves in the four-level limit. Include
+# llm_route_id in each model override or omit the model to inherit it.
 # Agent budgets are unsupported: omit policy.budget or set it to null in Bundles.
 # Provider deletion requires detaching LLM routes and removing/rebinding its
 # credentials. ProviderModels are cleaned up atomically; secrets never cascade.

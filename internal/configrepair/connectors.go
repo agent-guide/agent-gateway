@@ -85,14 +85,11 @@ func checkConnectorLayout(ctx context.Context, db queryer, convert bool) error {
 }
 
 func stageConnectorConversion(records []Record, operations []Operation) ([]Record, error) {
-	if len(operations) > 0 {
-		var err error
-		records, err = Apply(records, operations)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		records = append([]Record(nil), records...)
+	// Apply explicit repairs to the raw records first. Validate below, once
+	// legacy tool and resource references have their current field names.
+	records, err := applyOperations(records, operations)
+	if err != nil {
+		return nil, err
 	}
 	for i := range records {
 		r := &records[i]

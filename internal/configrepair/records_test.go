@@ -198,3 +198,52 @@ func TestOfflineRepairAcceptsStoredLegacyAgentProtocolOnly(t *testing.T) {
 		t.Fatalf("canonical replacement failed validation: %v", err)
 	}
 }
+
+func TestRepairBuiltinUnsupportedWorkflowMiddleware(t *testing.T) {
+	bad := `{"id":"a","name":"agent","routes":{"llm_route_ids":["r"]},"runtime":{"type":"builtin","builtin":{"model":{"llm_route_id":"r"},"middlewares":{"plantask":{"enabled":true}},"topology":{"kind":"loop","sub_agents":[{"name":"child"}]}}}}`
+	records := []Record{
+		{Family: "agents", ID: "a", Data: json.RawMessage(bad)},
+		{Family: "providers", ID: "p", Data: json.RawMessage(`{"id":"p","provider_type":"openai"}`)},
+		{Family: "routes", ID: "r", Data: json.RawMessage(`{"id":"r","kind":"llm","protocol":"openai","match_policy":{"path_prefix":"/llm"},"target_policy":{"type":"models","default_model":"chat","model_targets":[{"kind":"provider-model","provider_id":"p","upstream_model":"chat"}]}}`)},
+	}
+	if issues := Inspect(records); len(issues) != 1 || !strings.Contains(issues[0].Action, "middlewares") {
+		t.Fatalf("issues: %+v", issues)
+	}
+	fixed := strings.Replace(bad, `"enabled":true`, `"enabled":false`, 1)
+	repaired, err := Apply(records, []Operation{{Family: "agents", ID: "a", Action: "replace", Data: json.RawMessage(fixed)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(repaired); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInspectBuiltinDecodeFailures(t *testing.T) {
+	for _, raw := range []string{
+		`{"id":"a","name":"a","runtime":{"builtin":{"tools":[{"unknown_private_field":"token"}]},"type":"builtin"}}`,
+		`{"id":"a","name":"a","runtime":{"type":"builtin","builtin":{"limits":{"turn_timeout_seconds":"token"}}}}`,
+		`{"id":"a","name":"a","runtime":{"type":" builtin ","builtin":{}}}`,
+	} {
+		records := []Record{{Family: "agents", ID: "a", Data: json.RawMessage(raw)}}
+		issues := Inspect(records)
+		if len(issues) != 1 || issues[0].Field != "runtime.builtin" || strings.Contains(issues[0].Action, "token") || strings.Contains(issues[0].Action, "unknown_private_field") {
+			t.Errorf("issues: %+v", issues)
+		}
+		if _, err := Apply(records, []Operation{{Family: "agents", ID: "a", Action: "replace", Data: json.RawMessage(raw)}}); err == nil {
+			t.Error("accepted invalid builtin replacement")
+		}
+	}
+}
+
+func TestRepairBuiltinIncompleteModelOverride(t *testing.T) {
+	bad := `{"id":"a","name":"a","routes":{"llm_route_ids":["r"]},"runtime":{"type":"builtin","builtin":{"model":{"llm_route_id":"r"},"topology":{"kind":"supervisor","sub_agents":[{"name":"child","model":{"model":"other"}}]}}}}`
+	records := []Record{{Family: "agents", ID: "a", Data: json.RawMessage(bad)}}
+	if issues := Inspect(records); len(issues) != 1 || !strings.Contains(issues[0].Action, "llm_route_id") {
+		t.Fatalf("issues: %+v", issues)
+	}
+	fixed := strings.Replace(bad, `"model":"other"`, `"model":"other","llm_route_id":"r"`, 1)
+	if _, err := Apply(records, []Operation{{Family: "agents", ID: "a", Action: "replace", Data: json.RawMessage(fixed)}}); err != nil {
+		t.Fatal(err)
+	}
+}

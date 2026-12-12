@@ -12,6 +12,7 @@ import (
 
 	"github.com/agent-guide/agent-gateway/internal/strictjson"
 	acplauncher "github.com/agent-guide/agent-gateway/pkg/acp/launcher"
+	"github.com/agent-guide/agent-gateway/pkg/agent"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/llmroute"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
@@ -220,6 +221,22 @@ func Inspect(records []Record) []Issue {
 				add("id", "reserved built-in ACP launcher name; explicitly delete this row and resolve affected Agent references")
 			}
 		case "agents":
+			// Read the discriminator independently. A malformed tool or resource
+			// can abort Agent decoding before runtime.type is populated.
+			var header struct {
+				Runtime struct{ Type string }
+			}
+			if json.Unmarshal(r.Data, &header) == nil && strings.TrimSpace(header.Runtime.Type) == agent.RuntimeTypeBuiltin {
+				var a agent.Agent
+				if err := json.Unmarshal(r.Data, &a); err != nil {
+					add("runtime.builtin", "replace the malformed builtin Agent record")
+				} else {
+					a.Normalize()
+					if err := a.Validate(); err != nil {
+						add("runtime.builtin", "replace the Agent with a valid builtin definition: "+err.Error())
+					}
+				}
+			}
 			if _, acp, err := rawACP(obj); err == nil && acp != nil {
 				name := acpLauncherReference(acp)
 				if hasLegacyACPFields(acp) {
@@ -286,9 +303,6 @@ type Operation struct {
 func Apply(records []Record, operations []Operation) ([]Record, error) {
 	out, err := applyOperations(records, operations)
 	if err != nil {
-		return nil, err
-	}
-	if err := validateACPLauncherRemovals(records, operations); err != nil {
 		return nil, err
 	}
 	if issues := Inspect(out); len(issues) > 0 {
@@ -428,6 +442,9 @@ func applyOperations(records []Record, operations []Operation) ([]Record, error)
 		default:
 			return nil, fmt.Errorf("unsupported action %q", op.Action)
 		}
+	}
+	if err := validateACPLauncherRemovals(records, operations); err != nil {
+		return nil, err
 	}
 	if len(deletedRoutes) != 0 || len(pruneKeys) != 0 {
 		if err := revokeRouteGrants(out, deletedRoutes, pruneKeys); err != nil {

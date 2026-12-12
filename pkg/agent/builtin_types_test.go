@@ -109,6 +109,13 @@ func TestBuiltinValidationRules(t *testing.T) {
 			wantErr: "must appear in resources.connector_ids",
 		},
 		{
+			name: "factory is exclusive to custom topologies",
+			mutate: func(a *Agent) {
+				a.Runtime.Builtin.Topology = BuiltinTopology{Kind: TopologyKindDeep, Factory: "unused"}
+			},
+			wantErr: "only meaningful for kind custom",
+		},
+		{
 			name: "custom requires a registered factory",
 			mutate: func(a *Agent) {
 				a.Runtime.Builtin.Topology = BuiltinTopology{Kind: TopologyKindCustom, Factory: "not-linked"}
@@ -408,5 +415,63 @@ func TestBuiltinNormalizeClearsOtherRuntimesAndDefaultsTopology(t *testing.T) {
 	}
 	if a.Runtime.Builtin.Topology.Kind != TopologyKindSingle {
 		t.Fatalf("topology kind = %q, want default single", a.Runtime.Builtin.Topology.Kind)
+	}
+}
+
+func TestBuiltinRejectsIgnoredNodeOptionsAndInheritedRetry(t *testing.T) {
+	for _, kind := range []string{TopologyKindLoop, TopologyKindSequential, TopologyKindParallel} {
+		a := validBuiltinAgent()
+		b := a.Runtime.Builtin
+		b.Topology = BuiltinTopology{Kind: kind, SubAgents: []BuiltinSubAgent{{Name: "leaf"}}}
+		if err := a.Validate(); err == nil || !strings.Contains(err.Error(), "tools") {
+			t.Fatalf("%s tools: %v", kind, err)
+		}
+		b.Tools = nil
+		b.Middlewares = &BuiltinMiddlewares{PlanTask: &BuiltinPlanTask{Enabled: true}}
+		if err := a.Validate(); err == nil || !strings.Contains(err.Error(), "middlewares") {
+			t.Fatalf("%s middleware: %v", kind, err)
+		}
+		b.Middlewares = nil
+		b.Model.Retry = &BuiltinModelRetry{MaxRetries: 2}
+		b.Topology.SubAgents[0].Topology = &BuiltinTopology{Kind: TopologyKindPlanExecute}
+		if err := a.Validate(); err == nil || !strings.Contains(err.Error(), "retry") {
+			t.Fatalf("%s inherited retry: %v", kind, err)
+		}
+		b.Topology.SubAgents[0].Model = &BuiltinModel{LLMRouteID: "chat-main"}
+		if err := a.Validate(); err != nil {
+			t.Fatalf("%s explicit role override: %v", kind, err)
+		}
+	}
+}
+
+func TestBuiltinNestedModelOverrideRequiresRoute(t *testing.T) {
+	for _, m := range []*BuiltinModel{nil, {}, {Model: "other"}, {Retry: &BuiltinModelRetry{MaxRetries: 1}}, {LLMRouteID: "chat-main", Model: "other"}} {
+		a := validBuiltinAgent()
+		b := a.Runtime.Builtin
+		b.Topology = BuiltinTopology{Kind: TopologyKindSupervisor, SubAgents: []BuiltinSubAgent{{Name: "child", Model: m}}}
+		wantErr := m != nil && m.LLMRouteID == "" && (m.Model != "" || m.Retry != nil)
+		if err := a.Validate(); (err != nil) != wantErr || err != nil && !strings.Contains(err.Error(), "llm_route_id") {
+			t.Errorf("child model %+v: %v", m, err)
+		}
+		b.Topology = BuiltinTopology{Kind: TopologyKindPlanExecute, PlanExecute: &BuiltinPlanExecute{Executor: &BuiltinPlanExecuteRole{Model: m}}}
+		if err := a.Validate(); (err != nil) != wantErr || err != nil && !strings.Contains(err.Error(), "llm_route_id") {
+			t.Errorf("executor model %+v: %v", m, err)
+		}
+	}
+}
+
+func TestBuiltinTopologyDepthIncludesImplicitSingle(t *testing.T) {
+	a := validBuiltinAgent()
+	node := &a.Runtime.Builtin.Topology
+	for depth := 1; depth <= maxBuiltinTopologyDepth; depth++ {
+		*node = BuiltinTopology{Kind: TopologyKindSupervisor, SubAgents: []BuiltinSubAgent{{Name: "child"}}}
+		if err := a.Validate(); (err != nil) != (depth == maxBuiltinTopologyDepth) {
+			t.Fatalf("implicit leaf at depth %d: %v", depth+1, err)
+		}
+		node.SubAgents[0].Topology = &BuiltinTopology{Kind: TopologyKindSingle}
+		if err := a.Validate(); (err != nil) != (depth == maxBuiltinTopologyDepth) {
+			t.Fatalf("explicit leaf at depth %d: %v", depth+1, err)
+		}
+		node = node.SubAgents[0].Topology
 	}
 }

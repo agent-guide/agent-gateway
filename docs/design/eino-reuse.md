@@ -183,7 +183,8 @@ argument concatenation, `ReasoningContent`, and `ResponseMeta` merging.
 
 Builtin nodes use Eino v0.9.22 `ModelRetryConfig.ShouldRetry` for transient
 upstream failures, excluding cancellation and deadline errors.
-The planexecute prebuilt lacks this retry hook, so the host rejects retry settings for these roles.
+The planexecute prebuilt lacks this retry hook, so validation rejects both
+direct and inherited retry settings there.
 
 Each ADK attempt resolves a current LLM route snapshot. The gateway keeps
 candidate fallback inside `RoutedProvider.executeWithFallback`, which also

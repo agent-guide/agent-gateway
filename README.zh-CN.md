@@ -198,6 +198,8 @@ Agent Turn Protocol 的 `/turn` 和 `/permission` 请求体超过 4 MiB 时返�
 
 Admin 和 Agent 路由拒绝含未知或
 重复字段的审批决定，Admin 也会拒绝 `null` 请求体。更正后可重新提交。
+拓扑最多四层，根节点和省略拓扑的叶节点都占一层。子节点或角色省略模型配置时
+继承父节点模型，覆盖模型时需指定 `llm_route_id`。
 终止错误事件保留会话事件中的 `session_id` 和恢复审批时的 `request_id`。
 
 Responses 函数工具的 namespace 会保留完整身份，不同分组可以包含同名函数。

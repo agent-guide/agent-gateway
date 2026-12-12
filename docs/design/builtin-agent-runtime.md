@@ -59,36 +59,38 @@ compile-time capability, runtime configuration.
 ## 4. Definition schema
 
 ```json
-"runtime": {
-  "type": "builtin",
-  "builtin": {
-    "model": { "llm_route_id": "chat-main", "model": "smart",
-               "retry": { "max_retries": 2 } },
-    "system_prompt": "You are a triage agent...",
-    "generation": { "max_tokens": 8192, "temperature": 0.2 },
-    "tools": [
-      { "connector_id": "filesystem-tools", "tools": ["read_file", "list_dir"] }
-    ],
-    "topology": {
-      "kind": "single",
-      "sub_agents": []
-    },
-    "middlewares": {
-      "summarization": { "enabled": true },
-      "agentsmd": {
-        "enabled": true,
-        "docs": [ { "path": "AGENTS.md", "content": "# Rules\n..." } ]
+{
+  "runtime": {
+    "type": "builtin",
+    "builtin": {
+      "model": { "llm_route_id": "chat-main", "model": "smart",
+                 "retry": { "max_retries": 2 } },
+      "system_prompt": "You are a triage agent...",
+      "generation": { "max_tokens": 8192, "temperature": 0.2 },
+      "tools": [
+        { "connector_id": "filesystem-tools", "tools": ["read_file", "list_dir"] }
+      ],
+      "topology": {
+        "kind": "single",
+        "sub_agents": []
       },
-      "reduction": { "enabled": true, "max_tokens_for_clear": 120000 },
-      "toolsearch": { "enabled": true },
-      "plantask": { "enabled": true },
-      "skill": {
-        "enabled": true,
-        "skills": [ { "name": "pdf-report", "description": "...", "content": "# Steps\n..." } ]
+      "middlewares": {
+        "summarization": { "enabled": true },
+        "agentsmd": {
+          "enabled": true,
+          "docs": [ { "path": "AGENTS.md", "content": "# Rules\n..." } ]
+        },
+        "reduction": { "enabled": true, "max_tokens_for_clear": 120000 },
+        "toolsearch": { "enabled": true },
+        "plantask": { "enabled": true },
+        "skill": {
+          "enabled": true,
+          "skills": [ { "name": "pdf-report", "description": "...", "content": "# Steps\n..." } ]
+        },
+        "patchtoolcalls": { "enabled": true }
       },
-      "patchtoolcalls": { "enabled": true }
-    },
-    "limits": { "max_concurrent_turns": 4, "turn_timeout_seconds": 600 }
+      "limits": { "max_concurrent_turns": 4, "turn_timeout_seconds": 600 }
+    }
   }
 }
 ```
@@ -98,25 +100,32 @@ Schema rules:
 - **`model`** names an LLM route listed in `routes.llm_route_ids`.
   Each Generate or Stream call resolves its current published snapshot.
   Credential scheduling and candidate fallback use that snapshot for the
-  entire call. Shared routes retain usage attribution to the executing Agent.
+  entire call. Shared routes retain usage
+  attribution to the executing Agent. A child or planexecute role inherits
+  the entire parent model when its model is omitted or empty. A nonempty
+  override must specify its own `llm_route_id`. The root and implicit
+  single-node leaves count toward the four-level topology limit.
 - **`model.retry.max_retries`** accepts 1–5. ADK retries a complete routed
   call after candidate fallback for upstream HTTP 429 or 5xx responses.
   It skips local routing and decoding failures, cancellation and deadline
   errors.
-- **`tools` reference gateway-managed MCP services** and enter ADK via the
-  MCP → `InvokableTool` adapter over `pkg/connector` — in-process, no HTTP
-  loopback. MCP tool policy applies exactly as it does for route-dispatched
-  MCP traffic. Referenced services must appear in
-  `resources.connector_ids`.
+  Validation rejects retry on planexecute roles and their inherited model.
+- **`tools` reference gateway-managed Connectors** listed in
+  `resources.connector_ids`. The in-process `pkg/connector/einotool` adapter
+  exposes selected MCP and HTTP API tools to ADK through the Connector
+  Resolver and Lease. Connector admission applies to each invocation.
 - **`topology.kind`** enumerates what ADK exposes as parameterizable
   structure: `single`, `sequential`, `parallel`, `loop`, `supervisor`,
   `planexecute`, `deep`. `topology.max_iterations` bounds the kind's
   iteration loop (loop rounds, planexecute execute-replan rounds, deep
-  reasoning iterations); 0 uses the ADK default.
+  reasoning iterations). Zero uses the ADK default.
+  Sequential, parallel and loop nodes require tools to be declared
+  on the child that runs them. These three workflows and planexecute reject
+  enabled root middleware.
 - **`planexecute` configures its roles through `topology.plan_execute`**
   (`planner`/`executor`/`replanner`), not `sub_agents`. Every role inherits
   the node's model unless it overrides `model`/`generation`; the executor is
-  the only role that runs MCP tools (its `tools` replace the node's
+  the only role that runs Connector tools (its `tools` replace the node's
   selection, and its `max_iterations` bounds the inner tool-call loop). The
   planner and replanner emit plans through forced tool calling, so their
   models always resolve with `RequireTools`. The whole block is optional.

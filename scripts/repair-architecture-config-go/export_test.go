@@ -117,6 +117,10 @@ func TestConnectorConversionWithStaticRouteContext(t *testing.T) {
 		`INSERT INTO agents (id, config) VALUES ('agent',
 			'{"id":"agent","name":"Agent","runtime":{"type":"acp","acp":{"agent_type":"codex","cwd":"/workspace"}},
 			 "resources":{"mcp_service_ids":["tools"]},"routes":{"llm_route_ids":["static-chat"]}}')`,
+		`INSERT INTO agents (id, config) VALUES ('reader',
+			'{"id":"reader","name":"Reader","runtime":{"type":"builtin","builtin":{
+			 "model":{"llm_route_id":"static-chat"},"tools":[{"mcp_service_id":"tools","tools":["read"]}]}},
+			 "resources":{"mcp_service_ids":["tools"]},"routes":{"llm_route_ids":["static-chat"]}}')`,
 	})
 	const static = `apiVersion: gateway.agw/v1alpha1
 kind: GatewayBundle
@@ -162,6 +166,10 @@ llmRoutes:
 		json_extract(config, '$.runtime.acp.launcher') FROM agents WHERE id='agent'`).Scan(&connectorID, &launcherID); err != nil ||
 		connectorID != "tools" || launcherID != "codex" {
 		t.Fatalf("converted Agent launcher = %q, connector = %q, err = %v", launcherID, connectorID, err)
+	}
+	if err := db.QueryRow(`SELECT json_extract(config, '$.runtime.builtin.tools[0].connector_id')
+		FROM agents WHERE id='reader'`).Scan(&connectorID); err != nil || connectorID != "tools" {
+		t.Fatalf("converted builtin tool connector = %q, err = %v", connectorID, err)
 	}
 	if actual, err := os.ReadFile(staticPath); err != nil || string(actual) != static {
 		t.Fatalf("static context changed or could not be read: %v", err)

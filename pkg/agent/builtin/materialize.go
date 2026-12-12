@@ -131,10 +131,7 @@ func (h *Host) buildNode(ctx context.Context, agentID string, spec nodeSpec, inh
 }
 
 func (h *Host) buildChildren(ctx context.Context, agentID string, spec nodeSpec, inheritModel *agent.BuiltinModel, def *agent.BuiltinRuntime) ([]adk.Agent, error) {
-	modelRef := spec.model
-	if modelRef == nil {
-		modelRef = inheritModel
-	}
+	modelRef := spec.model.Effective(inheritModel)
 	children := make([]adk.Agent, 0, len(spec.topology.SubAgents))
 	for _, sub := range spec.topology.SubAgents {
 		child, err := h.buildNode(ctx, agentID, subSpec(sub, spec.permissions), modelRef, def, false)
@@ -147,10 +144,7 @@ func (h *Host) buildChildren(ctx context.Context, agentID string, spec nodeSpec,
 }
 
 func (h *Host) buildChatModelAgent(ctx context.Context, agentID string, spec nodeSpec, inheritModel *agent.BuiltinModel) (adk.Agent, error) {
-	modelRef := spec.model
-	if modelRef == nil || modelRef.LLMRouteID == "" {
-		modelRef = inheritModel
-	}
+	modelRef := spec.model.Effective(inheritModel)
 	if modelRef == nil || modelRef.LLMRouteID == "" {
 		return nil, fmt.Errorf("node %q has no model route to resolve", spec.name)
 	}
@@ -315,10 +309,7 @@ func appendMissing(list []string, name string) []string {
 // The planner and replanner emit plans through tool calling, so their models
 // resolve with RequireTools regardless of MCP tool selection.
 func (h *Host) buildPlanExecute(ctx context.Context, agentID string, spec nodeSpec, inheritModel *agent.BuiltinModel) (adk.Agent, error) {
-	nodeModel := spec.model
-	if nodeModel == nil || nodeModel.LLMRouteID == "" {
-		nodeModel = inheritModel
-	}
+	nodeModel := spec.model.Effective(inheritModel)
 	var plannerRole, executorRole, replannerRole *agent.BuiltinPlanExecuteRole
 	if pe := spec.topology.PlanExecute; pe != nil {
 		plannerRole, executorRole, replannerRole = pe.Planner, pe.Executor, pe.Replanner
@@ -326,9 +317,7 @@ func (h *Host) buildPlanExecute(ctx context.Context, agentID string, spec nodeSp
 	resolveRole := func(name string, role *agent.BuiltinPlanExecuteRole, requireTools bool) (einomodel.ToolCallingChatModel, error) {
 		modelRef, gen := nodeModel, spec.generation
 		if role != nil {
-			if role.Model != nil && role.Model.LLMRouteID != "" {
-				modelRef = role.Model
-			}
+			modelRef = role.Model.Effective(modelRef)
 			if role.Generation != nil {
 				gen = role.Generation
 			}
@@ -403,10 +392,7 @@ func (h *Host) buildPlanExecute(ctx context.Context, agentID string, spec nodeSp
 // head always resolves with RequireTools. Filesystem and shell backends stay
 // unset — a builtin agent has no workspace to hand out.
 func (h *Host) buildDeep(ctx context.Context, agentID string, spec nodeSpec, inheritModel *agent.BuiltinModel, def *agent.BuiltinRuntime) (adk.Agent, error) {
-	modelRef := spec.model
-	if modelRef == nil || modelRef.LLMRouteID == "" {
-		modelRef = inheritModel
-	}
+	modelRef := spec.model.Effective(inheritModel)
 	if modelRef == nil || modelRef.LLMRouteID == "" {
 		return nil, fmt.Errorf("node %q has no model route to resolve", spec.name)
 	}

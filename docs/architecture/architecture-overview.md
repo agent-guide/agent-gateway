@@ -803,9 +803,13 @@ Each model call resolves the published route with its actual streaming and tool 
 The Host retains the routing managers from bootstrap. It can finish a live
 lookup while gateway shutdown holds the lifecycle lock and waits for turns.
 
+The four-level topology limit includes the root and implicit single leaves.
+Child and role models inherit as a unit. Explicit overrides require a route
+ID.
 Admin rejects null bodies and unknown or
 repeated decision fields before contacting the broker. AT checks duplicate
 fields across the builtin turn envelope and in ACP permission decisions.
+
 
 ## Linked module configuration
 
