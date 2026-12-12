@@ -16,8 +16,9 @@ old broker continuations, including staged Admin decisions. The broker keeps
 their original expiry until the owning route, VirtualKey, Agent runtime and
 run claim the resume. Pass the claimed opaque token only to the Host that
 bound it. Validate options and action IDs before consumption.
-Delayed cleanup must preserve permissions from
-new definitions. Registration uses the Host definition guard to prevent late
+Builtin and ACP retirement must capture old run IDs and permissions in the
+definition commit. Deferred cleanup cancels only the captured runs and
+preserves work started by the replacement. Registration uses the Host definition guard to prevent late
 old turns from registering after retirement. HTTP common turns and native A2A proxy
 share one HTTPRuntimeManager, Card generation and credential listener.
 

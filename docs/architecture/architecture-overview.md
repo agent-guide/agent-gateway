@@ -827,6 +827,12 @@ The Host owns private ADK checkpoints and pins
 sessions by approval round. Public request and action IDs rotate at each
 interrupt. Resume checks declared LLM route fingerprints before any tool runs.
 
+When an ACP or builtin Agent leaves service, its definition listener captures
+the old run IDs and pending approvals before publishing the replacement.
+Cleanup uses those identities after publication. Admin handlers leave that
+work to the manager, so cleanup cannot cancel a new run under the same Agent
+ID. In-flight turns can drain across edits to a live builtin graph.
+
 ## Linked module configuration
 
 Distribution entries freeze `Assembly.Modules` and separately linked

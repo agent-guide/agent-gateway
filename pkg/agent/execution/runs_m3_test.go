@@ -66,6 +66,54 @@ func TestRunRegistryCancelAgentRetriesPreBindCancellation(t *testing.T) {
 	}
 }
 
+func TestRunRetirementCannotCancelReusedID(t *testing.T) {
+	const id = "run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	for _, phase := range []string{"before cleanup", "during callback"} {
+		t.Run(phase, func(t *testing.T) {
+			now := time.Now()
+			r := newRunRegistry(time.Minute, 1, func() time.Time { return now })
+			started, release := make(chan struct{}), make(chan struct{})
+			if err := r.Begin("a", "builtin", id, "old", func(context.Context, CancelMode) error {
+				close(started)
+				<-release
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			cleanup := r.ClaimAgentCancellation("a")
+			done := make(chan error, 1)
+			if phase == "during callback" {
+				go func() { done <- cleanup(t.Context()) }()
+				select {
+				case <-started:
+				case err := <-done:
+					t.Fatalf("cleanup skipped the active run, err=%v", err)
+				}
+			}
+			r.Complete("a", id, RunStateCompleted, "")
+			now = now.Add(2 * time.Minute)
+			var calls atomic.Int32
+			if err := r.Begin("a", "builtin", id, "new", func(context.Context, CancelMode) error {
+				calls.Add(1)
+				return nil
+			}); err != nil {
+				close(release)
+				t.Fatal(err)
+			}
+			close(release)
+			if phase == "before cleanup" {
+				done <- cleanup(t.Context())
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if got := r.List("a"); calls.Load() != 0 || len(got) != 1 || got[0].State != RunStateRunning {
+				t.Fatalf("retired cancellation reached replacement: calls=%d, runs=%+v", calls.Load(), got)
+			}
+		})
+	}
+}
+
 func TestRunRegistryTombstoneTTLAndCap(t *testing.T) {
 	now := time.Date(2026, 7, 26, 0, 0, 0, 0, time.UTC)
 	r := newRunRegistry(10*time.Minute, 2, func() time.Time { return now })

@@ -115,7 +115,7 @@ func (b *ACPBackend) prepareRuntimeConfigs(ctx context.Context, agents []agentpk
 			}
 		}
 		var permissionCleanups []func(context.Context) int
-		var cancelAgents []string
+		var cancellations []agentpkg.DefinitionCleanup
 		claimPermissions := func(agentID string) {
 			if b.permissions != nil {
 				permissionCleanups = append(permissionCleanups, b.permissions.ClaimAgent(agentID))
@@ -141,7 +141,7 @@ func (b *ACPBackend) prepareRuntimeConfigs(ctx context.Context, agents []agentpk
 			if exists {
 				claimPermissions(agentID)
 				if keep == "" {
-					cancelAgents = append(cancelAgents, agentID)
+					cancellations = append(cancellations, claimRunCancellation(b.runs, b.logger, agentID))
 				}
 			}
 		}
@@ -151,7 +151,7 @@ func (b *ACPBackend) prepareRuntimeConfigs(ctx context.Context, agents []agentpk
 			}
 			retire(agentID, "")
 			claimPermissions(agentID)
-			cancelAgents = append(cancelAgents, agentID)
+			cancellations = append(cancellations, claimRunCancellation(b.runs, b.logger, agentID))
 		}
 		b.launchers = launchers
 		b.configs = next
@@ -159,10 +159,8 @@ func (b *ACPBackend) prepareRuntimeConfigs(ctx context.Context, agents []agentpk
 		b.configMu.Unlock()
 
 		return func(cleanupCtx context.Context) {
-			for _, agentID := range cancelAgents {
-				if err := b.runs.CancelAgent(cleanupCtx, agentID); err != nil && b.logger != nil {
-					b.logger.Error("cancel retired Agent runs", zap.String("agent_id", agentID), zap.Error(err))
-				}
+			for _, cancel := range cancellations {
+				cancel(cleanupCtx)
 			}
 			permissionCtx := agentexecution.WithPermissionSource(cleanupCtx, "config_fingerprint_retirement")
 			for _, cleanup := range permissionCleanups {

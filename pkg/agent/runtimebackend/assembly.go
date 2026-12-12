@@ -12,6 +12,7 @@ import (
 	builtinhost "github.com/agent-guide/agent-gateway/pkg/agent/builtin"
 	agentexecution "github.com/agent-guide/agent-gateway/pkg/agent/execution"
 	"github.com/agent-guide/agent-gateway/pkg/credential"
+	"go.uber.org/zap"
 )
 
 // AssemblyOptions injects application capabilities without depending on Gateway.
@@ -48,6 +49,29 @@ func (p publishedAgents) Get(_ context.Context, id string) (agentpkg.Agent, erro
 	return a, p.manager.CheckExecution(a)
 }
 
+func (c RuntimeControls) retireBuiltin(id string, removed bool) agentpkg.DefinitionCleanup {
+	expire := c.Permissions.ClaimAgent(id)
+	var cancel agentpkg.DefinitionCleanup
+	if removed {
+		cancel = claimRunCancellation(c.Runs, c.Logger, id)
+	}
+	return func(ctx context.Context) {
+		expire(agentexecution.WithPermissionSource(ctx, "definition_update"))
+		if cancel != nil {
+			cancel(ctx)
+		}
+	}
+}
+
+func claimRunCancellation(runs *agentexecution.RunRegistry, logger *zap.Logger, id string) agentpkg.DefinitionCleanup {
+	cancel := runs.ClaimAgentCancellation(id)
+	return func(ctx context.Context) {
+		if err := cancel(ctx); err != nil && logger != nil {
+			logger.Error("cancel retired Agent runs", zap.String("agent_id", id), zap.Error(err))
+		}
+	}
+}
+
 func Assemble(ctx context.Context, opts AssemblyOptions) (_ *Set, result error) {
 	set := &Set{ACP: acpsession.NewManager(), HTTP: NewHTTPRuntimeManager(opts.Agents, opts.Credentials, nil, opts.Controls.Logger)}
 	defer func() {
@@ -57,12 +81,7 @@ func Assemble(ctx context.Context, opts AssemblyOptions) (_ *Set, result error) 
 	}()
 	if opts.Agents != nil {
 		opts.Builtin.Agents = publishedAgents{opts.Agents}
-		if broker := opts.Controls.Permissions; broker != nil {
-			opts.Builtin.ClaimPermissions = func(id string) agentpkg.DefinitionCleanup {
-				expire := broker.ClaimAgent(id)
-				return func(ctx context.Context) { expire(agentexecution.WithPermissionSource(ctx, "definition_update")) }
-			}
-		}
+		opts.Builtin.RetireDefinition = opts.Controls.retireBuiltin
 		set.Builtin = builtinhost.NewHost(opts.Builtin)
 		opts.Controls.CheckExecution = opts.Agents.CheckExecution
 	}

@@ -130,6 +130,82 @@ func (claimedAuditContinuation) ResolveContinuation(context.Context, string, age
 }
 func (claimedAuditContinuation) ExpireContinuation(context.Context, string) error { return nil }
 
+func TestAgentUpdatePreservesReplacementWork(t *testing.T) {
+	builtin := agentpkg.Agent{ID: "worker", Name: "Worker", Runtime: agentpkg.Runtime{
+		Type: agentpkg.RuntimeTypeBuiltin, Builtin: &agentpkg.BuiltinRuntime{Model: agentpkg.BuiltinModel{LLMRouteID: "r", Model: "m"}},
+	}, Routes: agentpkg.Routes{LLMRouteIDs: []string{"r"}}}
+	acp := agentpkg.Agent{ID: "worker", Name: "Worker", Runtime: agentpkg.Runtime{
+		Type: agentpkg.RuntimeTypeACP, ACP: &agentpkg.ACPRuntime{Launcher: "codex", CWD: "/tmp", AllowedRoots: []string{"/tmp"}},
+	}}
+	for _, tc := range []struct{ old, next agentpkg.Agent }{{builtin, acp}, {acp, builtin}} {
+		t.Run(tc.old.Runtime.Type+"-to-"+tc.next.Runtime.Type, func(t *testing.T) {
+			testAgentReplacement(t, tc.old, tc.next)
+		})
+	}
+}
+
+func testAgentReplacement(t *testing.T, old, next agentpkg.Agent) {
+	manager := agentpkg.NewManager(newAgentConfigStore())
+	if err := manager.Create(t.Context(), old); err != nil {
+		t.Fatal(err)
+	}
+	runs := agentexecution.NewRunRegistry()
+	broker := agentexecution.NewPermissionBroker()
+	register := func(runtime, run, request string) {
+		t.Helper()
+		if err := runs.Begin(old.ID, runtime, run, "", func(context.Context, agentexecution.CancelMode) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := broker.Register(agentexecution.PendingPermission{
+			AgentID: old.ID, RuntimeType: runtime, RunID: run, RequestID: request,
+		}, "token-"+request, claimedAuditContinuation{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const oldRun = "run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const newRun = "run-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	// Dispatch the replacement as soon as it becomes visible, before either
+	// runtime's deferred cleanup or the Admin response.
+	manager.AddDefinitionListener(func(context.Context, []agentpkg.Agent) agentpkg.DefinitionCommit {
+		return func() agentpkg.DefinitionCleanup {
+			return func(context.Context) { register(next.Runtime.Type, newRun, "new") }
+		}
+	})
+	registry := agentexecution.NewRegistry()
+	set, err := runtimebackend.Assemble(t.Context(), runtimebackend.AssemblyOptions{
+		Agents: manager, Registry: registry, Controls: runtimebackend.RuntimeControls{Runs: runs, Permissions: broker},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer set.CloseContext(context.Background())
+	defer broker.Close(context.Background())
+	register(old.Runtime.Type, oldRun, "old")
+
+	h := Handler{agentManager: manager, runtimeRegistry: registry, runRegistry: runs, permissionBroker: broker}
+	body, err := json.Marshal(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPut, "/admin/agents/worker", strings.NewReader(string(body)))
+	req.SetPathValue("id", old.ID)
+	rec := httptest.NewRecorder()
+	h.handleUpdateAgent(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := broker.List(old.ID); len(got) != 1 || got[0].RequestID != "new" {
+		t.Errorf("pending permissions after replacement: %v", got)
+	}
+	states := map[string]agentexecution.RunState{}
+	for _, run := range runs.List(old.ID) {
+		states[run.RunID] = run.State
+	}
+	if states[oldRun] != agentexecution.RunStateCancelled || states[newRun] != agentexecution.RunStateRunning {
+		t.Errorf("run states after replacement: %v", states)
+	}
+}
+
 func TestResolveBuiltinAgentPermissionRequiresNewStreamResume(t *testing.T) {
 	store := newAgentConfigStore()
 	a := &agentpkg.Agent{ID: "a1", Name: "A1", Runtime: agentpkg.Runtime{Type: agentpkg.RuntimeTypeBuiltin, Builtin: &agentpkg.BuiltinRuntime{}}}

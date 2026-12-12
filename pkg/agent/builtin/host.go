@@ -26,9 +26,9 @@ type Config struct {
 	Models   ChatModelResolver
 	Tools    execution.Resolver
 	Observer usage.InteractionObserver
-	// ClaimPermissions retires broker records during definition publication.
-	// Like DefinitionCommit, it must defer all external work to cleanup.
-	ClaimPermissions func(string) agent.DefinitionCleanup
+	// RetireDefinition claims old permissions and, when the builtin runtime
+	// leaves service, its runs. External work belongs in the returned cleanup.
+	RetireDefinition func(agentID string, removed bool) agent.DefinitionCleanup
 }
 
 // Host is the generic ADK host. One instance serves every builtin agent:
@@ -48,7 +48,7 @@ type Host struct {
 	models           ChatModelResolver
 	tools            execution.Resolver
 	observer         usage.InteractionObserver
-	claimPermissions func(string) agent.DefinitionCleanup
+	retireDefinition func(string, bool) agent.DefinitionCleanup
 
 	mu       sync.Mutex
 	entries  map[string]*hostEntry
@@ -84,7 +84,7 @@ func NewHost(cfg Config) *Host {
 		models:           cfg.Models,
 		tools:            cfg.Tools,
 		observer:         cfg.Observer,
-		claimPermissions: cfg.ClaimPermissions,
+		retireDefinition: cfg.RetireDefinition,
 		entries:          map[string]*hostEntry{},
 		active:           map[string]int{},
 		builds:           map[buildKey]*graphBuild{},

@@ -117,7 +117,7 @@ func (r *RunRegistry) Rebind(agentID, runtimeType, runID, sessionID string, canc
 	retry := e.cancelRequested
 	r.mu.Unlock()
 	if retry {
-		go r.retryCancelAgentRun(context.Background(), strings.TrimSpace(agentID), strings.TrimSpace(runID))
+		go r.retryCancelAgentRun(context.Background(), e)
 	}
 	return nil
 }
@@ -145,10 +145,13 @@ func (r *RunRegistry) Complete(agentID, runID string, state RunState, stopReason
 	agentID, runID = strings.TrimSpace(agentID), strings.TrimSpace(runID)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	e := r.active[agentID][runID]
-	if e == nil {
-		return
+	if e := r.active[agentID][runID]; e != nil {
+		r.completeLocked(e, state, stopReason)
 	}
+}
+
+func (r *RunRegistry) completeLocked(e *runEntry, state RunState, stopReason string) {
+	agentID, runID := e.info.AgentID, e.info.RunID
 	delete(r.active[agentID], runID)
 	e.cancel = nil
 	e.info.State, e.info.StopReason, e.info.FinishedAt = state, strings.TrimSpace(stopReason), r.now().UTC()
@@ -194,78 +197,86 @@ func (r *RunRegistry) Cancel(ctx context.Context, agentID string, req CancelRequ
 	agentID, req.RunID = strings.TrimSpace(agentID), strings.TrimSpace(req.RunID)
 	r.mu.Lock()
 	r.sweepLocked()
-	if e := r.terminal[agentID][req.RunID]; e != nil {
+	e := r.active[agentID][req.RunID]
+	if e == nil {
+		e = r.terminal[agentID][req.RunID]
+	}
+	r.mu.Unlock()
+	if e == nil {
+		return CancelResult{}, NewError(ErrorRunNotFound, "run not found")
+	}
+	return r.cancelEntry(ctx, e, req.Mode)
+}
+
+// Keep the entry across the unlocked callback and any retirement retries.
+// A finished entry stays terminal even if its tombstone is evicted and
+// another run registers the same ID.
+func (r *RunRegistry) cancelEntry(ctx context.Context, e *runEntry, mode CancelMode) (CancelResult, error) {
+	r.mu.Lock()
+	cancel := e.cancel
+	if cancel == nil {
 		result := cancelResult(e.info)
 		r.mu.Unlock()
 		return result, nil
 	}
-	e := r.active[agentID][req.RunID]
-	if e == nil {
-		r.mu.Unlock()
-		return CancelResult{}, NewError(ErrorRunNotFound, "run not found")
-	}
-	cancel := e.cancel
 	r.mu.Unlock()
-	if err := cancel(ctx, req.Mode); err != nil {
-		r.mu.Lock()
-		if terminal := r.terminal[agentID][req.RunID]; terminal != nil {
-			result := cancelResult(terminal.info)
-			r.mu.Unlock()
-			return result, nil
-		}
-		r.mu.Unlock()
+
+	err := cancel(ctx, mode)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e.cancel == nil {
+		return cancelResult(e.info), nil
+	}
+	if err != nil {
 		return CancelResult{}, err
 	}
-	// The registry owns the terminal transition after a backend accepts exact
-	// cancellation. Backend callbacks must not recursively Complete the same
-	// run; a concurrently finishing turn simply makes this Complete a no-op.
-	r.Complete(agentID, req.RunID, RunStateCancelled, StopReasonCancelled)
-	r.mu.Lock()
-	terminal := r.terminal[agentID][req.RunID]
-	if terminal != nil {
-		result := cancelResult(terminal.info)
-		r.mu.Unlock()
-		return result, nil
-	}
-	r.mu.Unlock()
-	return CancelResult{RunID: req.RunID, State: RunStateCancelled, StopReason: StopReasonCancelled}, nil
+	r.completeLocked(e, RunStateCancelled, StopReasonCancelled)
+	return cancelResult(e.info), nil
 }
 
 func (r *RunRegistry) CancelAgent(ctx context.Context, agentID string) error {
+	return r.ClaimAgentCancellation(agentID)(ctx)
+}
+
+// ClaimAgentCancellation captures active runs during a definition commit.
+// The returned cleanup can run after the replacement starts accepting work.
+func (r *RunRegistry) ClaimAgentCancellation(agentID string) func(context.Context) error {
 	if r == nil {
-		return nil
+		return func(context.Context) error { return nil }
 	}
 	agentID = strings.TrimSpace(agentID)
 	r.mu.Lock()
-	ids := make([]string, 0, len(r.active[agentID]))
-	for id, entry := range r.active[agentID] {
+	entries := make([]*runEntry, 0, len(r.active[agentID]))
+	for _, entry := range r.active[agentID] {
 		entry.cancelRequested = true
-		ids = append(ids, id)
+		entries = append(entries, entry)
 	}
 	r.mu.Unlock()
-	if _, ok := ctx.Deadline(); !ok {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), defaultAgentCancelTimeout)
-		defer cancel()
-	}
-	ctx = context.WithValue(ctx, agentRetirementCancellationKey{}, true)
-	var errs []error
-	for _, id := range ids {
-		if err := r.retryCancelAgentRun(ctx, agentID, id); err != nil {
-			errs = append(errs, err)
+	return func(ctx context.Context) error {
+		if _, ok := ctx.Deadline(); !ok {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), defaultAgentCancelTimeout)
+			defer cancel()
 		}
+		ctx = context.WithValue(ctx, agentRetirementCancellationKey{}, true)
+		var errs []error
+		for _, entry := range entries {
+			if err := r.retryCancelAgentRun(ctx, entry); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		return errors.Join(errs...)
 	}
-	return errors.Join(errs...)
 }
 
-func (r *RunRegistry) retryCancelAgentRun(ctx context.Context, agentID, runID string) error {
+func (r *RunRegistry) retryCancelAgentRun(ctx context.Context, entry *runEntry) error {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), defaultAgentCancelTimeout)
 		defer cancel()
 	}
 	for {
-		_, err := r.Cancel(ctx, agentID, CancelRequest{RunID: runID, Mode: CancelModeForce})
+		_, err := r.cancelEntry(ctx, entry, CancelModeForce)
 		if err == nil || errors.Is(err, ErrRunNotFound) {
 			return nil
 		}

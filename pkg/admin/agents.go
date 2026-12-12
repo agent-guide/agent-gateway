@@ -18,7 +18,6 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/configstore"
 	agentroute "github.com/agent-guide/agent-gateway/pkg/gateway/agentroute"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
-	"go.uber.org/zap"
 )
 
 type AgentView struct {
@@ -147,7 +146,6 @@ func (h *Handler) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	previous, _ := manager.Get(r.Context(), id)
 	var a agentpkg.Agent
 	if err := httpjson.Decode(r, &a); err != nil {
 		_ = httpjson.Error(w, http.StatusBadRequest, fmt.Sprintf("decode request: %v", err))
@@ -168,14 +166,6 @@ func (h *Handler) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		_ = httpjson.Error(w, http.StatusInternalServerError, err.Error())
 		return
-	}
-	if h.permissionBroker != nil {
-		h.permissionBroker.DrainAgent(agentexecution.WithPermissionSource(context.Background(), "definition_update"), id)
-	}
-	if h.runRegistry != nil && previous.Runtime.Type != "" && previous.Runtime.Type != updated.Runtime.Type {
-		if err := h.runRegistry.CancelAgent(context.Background(), id); err != nil && h.logger != nil {
-			h.logger.Error("cancel Agent runs after runtime change", zap.String("agent_id", id), zap.Error(err))
-		}
 	}
 	_ = httpjson.Write(w, http.StatusOK, h.agentView(r.Context(), updated, "config_store"))
 }
@@ -201,14 +191,6 @@ func (h *Handler) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = httpjson.Error(w, http.StatusInternalServerError, err.Error())
 		return
-	}
-	if h.permissionBroker != nil {
-		h.permissionBroker.DrainAgent(agentexecution.WithPermissionSource(context.Background(), "agent_delete"), id)
-	}
-	if h.runRegistry != nil {
-		if err := h.runRegistry.CancelAgent(context.Background(), id); err != nil && h.logger != nil {
-			h.logger.Error("cancel Agent runs after deletion", zap.String("agent_id", id), zap.Error(err))
-		}
 	}
 	_ = httpjson.Write(w, http.StatusOK, map[string]any{"status": "deleted", "id": id})
 }

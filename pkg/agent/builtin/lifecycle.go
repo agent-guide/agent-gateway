@@ -41,8 +41,8 @@ func (h *Host) PrepareDefinitions(_ context.Context, agents []agent.Agent) agent
 		var cleanups []agent.DefinitionCleanup
 		for id, old := range h.versions {
 			v, ok := next[id]
-			if h.claimPermissions != nil && (!ok || old != v) {
-				if cleanup := h.claimPermissions(id); cleanup != nil {
+			if h.retireDefinition != nil && (!ok || old != v) {
+				if cleanup := h.retireDefinition(id, !ok); cleanup != nil {
 					cleanups = append(cleanups, cleanup)
 				}
 			}
