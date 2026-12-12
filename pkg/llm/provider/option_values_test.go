@@ -1,6 +1,9 @@
 package provider
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestPositiveIntOptionAcceptsConfigurationRepresentations(t *testing.T) {
 	tests := []struct {
@@ -11,6 +14,9 @@ func TestPositiveIntOptionAcceptsConfigurationRepresentations(t *testing.T) {
 		{name: "string", value: " 128000 ", want: 128000},
 		{name: "int", value: 128000, want: 128000},
 		{name: "int64", value: int64(128000), want: 128000},
+		{name: "bundle integer", value: json.Number("128000"), want: 128000},
+		{name: "bundle integral decimal", value: json.Number("128000.0"), want: 128000},
+		{name: "bundle exponent", value: json.Number("1.28e5"), want: 128000},
 		{name: "integral float", value: float64(128000), want: 128000},
 	}
 	for _, tt := range tests {
@@ -24,7 +30,7 @@ func TestPositiveIntOptionAcceptsConfigurationRepresentations(t *testing.T) {
 }
 
 func TestOptionValueParsersRejectInvalidValues(t *testing.T) {
-	for _, value := range []any{0, -1, 1.5, "many", true} {
+	for _, value := range []any{0, -1, 1.5, "many", true, json.Number("1.5"), json.Number("9223372036854775808")} {
 		if _, err := PositiveIntOption(map[string]any{"limit": value}, "limit", 1); err == nil {
 			t.Errorf("PositiveIntOption(%#v) succeeded, want error", value)
 		}

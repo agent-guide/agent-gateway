@@ -1,9 +1,12 @@
 package provider
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/agent-guide/agent-gateway/internal/strictjson"
 )
 
 // CapabilityOption identifies one provider capability that may be overridden
@@ -50,6 +53,12 @@ func PositiveIntOption(options map[string]any, name string, fallback int) (int, 
 	raw, ok := options[name]
 	if !ok {
 		return fallback, nil
+	}
+	if n, isNumber := raw.(json.Number); isNumber {
+		raw, ok = strictjson.Int(n)
+		if !ok {
+			return 0, fmt.Errorf("option %s must be a positive integer", name)
+		}
 	}
 	value, ok := PositiveIntValue(raw)
 	if !ok {

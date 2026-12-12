@@ -346,3 +346,16 @@ func TestThinkingTypeNoneOmitsField(t *testing.T) {
 func boolPtr(v bool) *bool {
 	return &v
 }
+
+func TestNumericBundleOptionsReachModel(t *testing.T) {
+	cfg := &einodeepseek.ChatModelConfig{}
+	applyOptions(cfg, map[string]any{
+		"max_tokens":       json.Number("1024"),
+		"top_log_probs":    json.Number("2.0"),
+		"temperature":      json.Number("0.25"),
+		"presence_penalty": json.Number("-1"),
+	})
+	if cfg.MaxTokens != 1024 || cfg.TopLogProbs != 2 || cfg.Temperature != 0.25 || cfg.PresencePenalty != -1 {
+		t.Fatalf("numeric provider options ignored: %+v", cfg)
+	}
+}

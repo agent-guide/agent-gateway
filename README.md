@@ -303,6 +303,9 @@ The shared Go Bundle schema, YAML codec, and local validation live in
 [`pkg/gateway/bundle`](pkg/gateway/bundle); apply/export execution lives in
 `pkg/distribution/ctlcmd`.
 
+Use numeric YAML values for supported Provider options such as `context_window`
+and DeepSeek's `max_tokens` and `temperature`.
+
 Use the [Bundle guide](docs/guides/bundle-yaml.md) for dynamic configuration,
 the [Caddyfile reference](docs/reference/caddyfile-reference.md) for the Caddy
 runtime, and the [runtime modes reference](docs/reference/runtime-modes.md) to

@@ -250,6 +250,9 @@ make build
 [`pkg/gateway/bundle`](pkg/gateway/bundle)，apply/export 执行逻辑位于
 `pkg/distribution/ctlcmd`。
 
+Bundle 支持直接用 YAML 数值配置 Provider 支持的 `context_window`，
+以及 DeepSeek 的 `max_tokens` 和 `temperature`。
+
 动态配置见 [Bundle 指南](docs/guides/bundle-yaml.md)，Caddy Runtime 配置见
 [Caddyfile 参考](docs/reference/caddyfile-reference.md)，如何在 `agw` 和 `agwd`
 之间选择见 [Runtime 模式参考](docs/reference/runtime-modes.md)。

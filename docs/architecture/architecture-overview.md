@@ -624,6 +624,8 @@ This is why the project can support operational changes without treating the Cad
 Standalone startup Bundles provide static Providers, ProviderModels,
 LogicalModels and LLM routes. Admin and online Bundle apply manage Agents and
 Agent/MCP routes in the configuration store.
+Generic capability settings and DeepSeek options accept the Bundle decoder’s
+`json.Number` values. Integer settings accept integral decimals and exponents.
 
 The application coordinator in `pkg/gateway/controlplane.go` attaches mutation
 guards to composed managers, so direct calls, Admin and Bundle use the same

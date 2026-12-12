@@ -3,6 +3,7 @@ package deepseek
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 	einomodel "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/agent-guide/agent-gateway/internal/strictjson"
 	"github.com/agent-guide/agent-gateway/pkg/httpclient"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider/openaibase"
@@ -224,6 +226,8 @@ func stringOption(opts map[string]any, key string) string {
 
 func intOption(opts map[string]any, key string) (int, bool) {
 	switch v := opts[key].(type) {
+	case json.Number:
+		return strictjson.Int(v)
 	case int:
 		return v, true
 	case int64:
@@ -240,6 +244,9 @@ func intOption(opts map[string]any, key string) (int, bool) {
 
 func float32Option(opts map[string]any, key string) (float32, bool) {
 	switch v := opts[key].(type) {
+	case json.Number:
+		f, err := strconv.ParseFloat(v.String(), 32)
+		return float32(f), err == nil
 	case float32:
 		return v, true
 	case float64:

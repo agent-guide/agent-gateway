@@ -13,6 +13,9 @@ Important files:
 - `provider.go`: provider request and response types
 - `registry.go`: provider factory registration
 
+Provider option readers must handle `json.Number` from Bundles. Preserve integral
+decimal and exponent forms for integer settings.
+
 Provider config `api_key` values are provider-local fallback configuration.
 They do not register as managed credentials and do not participate in credential scheduling.
 
