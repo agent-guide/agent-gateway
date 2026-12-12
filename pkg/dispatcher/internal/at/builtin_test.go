@@ -125,8 +125,10 @@ func TestBuiltinApprovalAndPublicErrors(t *testing.T) {
 	backend := runtimebackend.NewBuiltinBackend(host, runtimebackend.RuntimeControls{Runs: agentexecution.NewRunRegistry(), Permissions: broker})
 
 	h := handler{logger: zap.NewNop()}
+	generation := [32]byte{1}
 	call := func(data string, status int) string {
 		span, ctx := observer.Begin(t.Context(), usage.InteractionDimensions{RouteKind: "agent", RuntimeType: "builtin", AgentID: a.ID, RouteID: "r", VirtualKeyID: "K"})
+		ctx = agent.WithVirtualKeyGeneration(ctx, generation)
 		r := httptest.NewRequest("POST", "/turn", strings.NewReader(data)).WithContext(ctx)
 		w := httptest.NewRecorder()
 		rec := httpcapture.NewResponseRecorder(w)
@@ -143,6 +145,9 @@ func TestBuiltinApprovalAndPublicErrors(t *testing.T) {
 	if !strings.Contains(first, p.Actions[0].ActionID) || !strings.Contains(first, "permission_required") {
 		t.Fatal(first)
 	}
+	generation[0]++
+	call(fmt.Sprintf(`{"permission":{"request_id":%q,"outcome":"cancel"}}`, p.RequestID), 404)
+	generation[0]--
 	call(fmt.Sprintf(`{"session_id":"s","permission":{"request_id":%q,"decisions":[{"call_id":%q,"outcome":"allow"}]}}`, p.RequestID, p.Actions[0].ActionID), 400)
 	call(fmt.Sprintf(`{"session_id":"s","permission":{"request_id":%q,"decisions":[{"action_id":%q,"outcome":"allow"}]}}`, p.RequestID, p.Actions[0].ActionID), 200)
 	var interrupted, resumed bool

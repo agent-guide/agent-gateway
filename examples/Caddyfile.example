@@ -33,7 +33,8 @@
 # allowed_route_ids to restrict access. Deleting a stored route also revokes
 # its VirtualKey grants. A key that loses its last grant stays disabled until
 # an existing route is explicitly assigned.
-# For builtin Agents, use a distinct VirtualKey per caller. Resume on the same
+# For builtin Agents, use a distinct VirtualKey per caller. Recreating a key
+# with the same ID does not transfer sessions or approvals. Resume on the same
 # AgentRoute with the latest request_id and decisions[].action_id. Configure
 # tools on workflow children in the Bundle. Plain loop defaults to 10 rounds.
 # Admin and Agent route permission decisions require known, unique fields.

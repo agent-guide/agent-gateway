@@ -816,7 +816,10 @@ Child and role models inherit as a unit. Explicit overrides require a route
 ID. The ordinary loop default is 10 rounds. Retry-enabled graphs withhold
 deltas until an attempt succeeds.
 
-Sessions bind the route, VirtualKey, Agent and runtime. Metadata edits retain
+Sessions bind the route, VirtualKey, Agent and runtime. The dispatcher binds
+the selected VirtualKey's digest privately to the Agent Turn Protocol request.
+Recreating a key under the same ID gives the caller a new session scope.
+Usage and attribution retain only the management ID. Metadata edits retain
 history. Runtime changes retire it. The root ADK history after summarization
 is committed on successful completion. History retains whole turns within
 200 messages and 4 MiB. Each Connector Lease gates execution before opening

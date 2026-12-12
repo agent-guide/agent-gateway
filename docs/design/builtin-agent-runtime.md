@@ -244,7 +244,8 @@ The hot path requires no Agent ConfigStore lookup.
   graph replacements for the same Agent. Capacity exhaustion returns 429.
 - Session ownership binds the Agent, runtime definition, ingress route and
   VirtualKey. Callers on a route without a VirtualKey share that route's
-  identity. Use distinct keys for independent callers. Another owner cannot
+  identity. Use distinct keys for independent callers. Reissuing a VirtualKey
+  under an existing ID does not transfer ownership. Another owner cannot
   reuse a live session ID, read its cursor or consume its approval. Runtime
   changes, disabling or removal retire sessions. Metadata-only edits retain
   conversations. Each Agent has up to 128 sessions with a one-hour idle TTL.

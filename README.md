@@ -227,6 +227,7 @@ Agent Turn Protocol requests to `/turn` and `/permission` return HTTP 413
 when the JSON body exceeds 4 MiB.
 
 Builtin sessions belong to the original Agent runtime, route and VirtualKey.
+Recreating a key under the same ID does not transfer sessions or approvals.
 Use separate keys to isolate callers. A keyless route shares one caller scope.
 For interactive tools, read `request_id` and `data.calls[].action_id` from
 the latest permission event. Resume on the same `POST /<agent-route>/turn`

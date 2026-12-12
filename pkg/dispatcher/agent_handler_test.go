@@ -276,7 +276,7 @@ func TestDispatchAgentRouteEndToEnd(t *testing.T) {
 	handler := NewHandler(gw, nil, zap.NewNop(), HandlerOptions{EnableAgent: true})
 	turn := func(body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/agents/unified/turn", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer vk-secret")
+		req.Header.Set("Authorization", "Bearer "+virtualKey.Key)
 		rec := httptest.NewRecorder()
 		if err := handler.Dispatch(rec, req, nil); err != nil {
 			t.Fatalf("Dispatch: %v", err)
@@ -424,6 +424,28 @@ func TestDispatchAgentRouteEndToEnd(t *testing.T) {
 		t.Fatalf("method rejection status/event = %d/%+v", recWrongMethod.Code, methodEvent)
 	}
 
+	const followup = `{"input":"hello","session_id":"original"}`
+	if rec := turn(followup); rec.Code != http.StatusOK {
+		t.Fatalf("start session: %d", rec.Code)
+	}
+	virtualKey.Description = "edited"
+	if err := gw.VirtualKeyManager().Update(ctx, virtualKey.ID, virtualKey); err != nil {
+		t.Fatal(err)
+	}
+	if rec := turn(followup); rec.Code != http.StatusOK {
+		t.Fatalf("unchanged bearer lost its session: %d", rec.Code)
+	}
+	if err := gw.VirtualKeyManager().Delete(ctx, virtualKey.ID); err != nil {
+		t.Fatal(err)
+	}
+	virtualKey.Key = "new-bearer"
+	if err := gw.VirtualKeyManager().Create(ctx, virtualKey); err != nil {
+		t.Fatal(err)
+	}
+	if rec := turn(followup); rec.Code != http.StatusBadRequest {
+		t.Fatalf("replacement key reused the original session: %d", rec.Code)
+	}
+
 	// Changing runtime.type keeps the route id, URL, and VirtualKey allowlist:
 	// the same request now selects the ACP backend using inline runtime config,
 	// without touching the route or key.
@@ -473,7 +495,7 @@ func TestDispatchAgentRouteEndToEnd(t *testing.T) {
 	// With agent dispatch disabled, kind=agent routes pass through untouched.
 	disabledHandler := NewHandler(gw, nil, zap.NewNop(), HandlerOptions{})
 	reqDisabled := httptest.NewRequest(http.MethodPost, "/agents/unified/turn", strings.NewReader(`{"input":"hello"}`))
-	reqDisabled.Header.Set("Authorization", "Bearer vk-secret")
+	reqDisabled.Header.Set("Authorization", "Bearer "+virtualKey.Key)
 	recDisabled := httptest.NewRecorder()
 	if err := disabledHandler.Dispatch(recDisabled, reqDisabled, nil); err != nil {
 		t.Fatalf("Dispatch with agent disabled: %v", err)

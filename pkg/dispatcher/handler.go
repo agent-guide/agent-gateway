@@ -2,6 +2,7 @@ package dispatcher
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/agent-guide/agent-gateway/internal/httpjson"
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
 	"github.com/agent-guide/agent-gateway/internal/statuserr"
+	"github.com/agent-guide/agent-gateway/pkg/agent"
 	"github.com/agent-guide/agent-gateway/pkg/attribution"
 	"github.com/agent-guide/agent-gateway/pkg/dispatcher/internal/a2a"
 	"github.com/agent-guide/agent-gateway/pkg/dispatcher/internal/dispatchhttp"
@@ -223,6 +225,11 @@ func (h *Handler) Dispatch(w http.ResponseWriter, r *http.Request, next NextHand
 	case routecore.RouteKindMCP:
 		return h.dispatchMCP(rec, r, next, cfg)
 	case routecore.RouteKindAgent:
+		if virtualKey != nil && cfg.Protocol == routecore.RouteProtocolAT {
+			// Bind only the credential selected by admission. Clients can
+			// send more than one candidate header on a request.
+			r = r.WithContext(agent.WithVirtualKeyGeneration(r.Context(), sha256.Sum256([]byte(virtualKey.Key))))
+		}
 		return h.dispatchAgent(rec, r, next, cfg)
 	default:
 		return WriteDispatchError(h.logger, string(cfg.Protocol), cfg.ID, "", http.StatusServiceUnavailable, rec, r, "dispatch route", "route kind is not configured", fmt.Errorf("route %q kind %q is not configured", cfg.ID, cfg.Kind))

@@ -192,9 +192,10 @@ LogicalModel（共享候选选择与 fallback）。同一路由不能混用两�
 `null` 或含未知、重复字段时，接口返回 HTTP 400 并保留原有授权。
 Admin 和 Bundle 均将仅大小写不同的 VirtualKey 字段视为重复字段。
 
-Builtin 会话绑定 Agent 运行时、入口路由和 VirtualKey。不同调用方应使用各自的
 Agent Turn Protocol 的 `/turn` 和 `/permission` 请求体超过 4 MiB 时返回 HTTP 413。
 
+Builtin 会话绑定 Agent 运行时、入口路由和 VirtualKey。删除后使用相同 ID 重建的
+密钥无法接续原有会话或审批。不同调用方应使用各自的
 VirtualKey。无密钥路由上的调用方共享同一身份。交互式工具审批时，从最新的
 `permission` 事件读取 `request_id` 和 `data.calls[].action_id`，再向原来的
 `POST /<agent-route>/turn` 提交 `permission.request_id` 和

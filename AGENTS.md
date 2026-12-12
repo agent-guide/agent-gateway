@@ -249,7 +249,8 @@ Cross-cutting invariants:
 
 - Builtin turns execute the admitted snapshot. Resolve live model routes per
   call and keep shared target policies read-only. Bind session and resume to
-  trusted route, VirtualKey, Agent and runtime. Use a fresh request ID per
+  trusted route, issued VirtualKey, Agent and runtime. Reusing a VirtualKey
+  ID must never transfer sessions or approvals. Use a fresh request ID per
   approval round and one action ID per interrupt. Reject malformed Admin
   decision bodies before claiming approvals. AT must reject duplicate
   permission fields before resolving or resuming a request. The broker retains expiry
