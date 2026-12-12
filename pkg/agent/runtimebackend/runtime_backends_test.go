@@ -95,7 +95,7 @@ func TestACPBackendTranslatesOptionsIntoIdentityFreeRuntime(t *testing.T) {
 	if native.owner != a.ID || native.cfg.Launcher != config.Launcher || native.cfg.CWD != config.CWD {
 		t.Fatalf("native owner/config = %q %+v", native.owner, native.cfg)
 	}
-	if native.req.ThreadID != "thread-1" || native.req.SessionID != "session-1" || native.req.CWD != "/workspace/repo" || native.req.Model != "model-b" || !native.req.FreshSession || native.req.ConfigOverrides["turn"] != "yes" {
+	if native.req.ThreadID != "thread-1" || native.req.SessionID != "" || native.req.CWD != "/workspace/repo" || native.req.Model != "model-b" || !native.req.FreshSession || native.req.ConfigOverrides["turn"] != "yes" {
 		t.Fatalf("native request = %+v", native.req)
 	}
 	if len(events) != 3 || events[0].Sequence != 1 || events[2].Event != agentexecution.EventDone || events[2].RunID != req.RunID {

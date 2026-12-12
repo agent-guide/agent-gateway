@@ -370,6 +370,13 @@ func (b *ACPBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req agente
 	if req.SessionID != "" && !b.clientScopes.ownsSession(acpSessionKey{a.ID, req.SessionID, entry.generation}, scope) {
 		return agentexecution.NewError(agentexecution.ErrorSessionNotFound, "session is not available to this client")
 	}
+	if opts.FreshSession {
+		// Authorize the supplied session above, but never charge a failed start to it.
+		req.SessionID = ""
+		ids, _ := agentexecution.IdentitiesFromContext(ctx)
+		ids.SessionID = ""
+		ctx = agentexecution.WithIdentities(ctx, ids)
+	}
 	opts.ThreadID = acpClientThread(scope, opts.ThreadID)
 	ctx = bridgeRuntimeIdentities(ctx)
 	runtimeCfg := entry.config

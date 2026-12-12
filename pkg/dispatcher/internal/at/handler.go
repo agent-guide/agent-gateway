@@ -135,9 +135,7 @@ func (h *handler) serveAgentTurn(w http.ResponseWriter, r *http.Request, backend
 		return writeAgentRuntimePreStreamError(w, r, a, "turn", "", err)
 	}
 	req.Input = strings.TrimSpace(req.Input)
-	if req.Input == "" && req.Permission == nil {
-		return writeAgentRuntimePreStreamError(w, r, a, "turn", req.SessionID, agentexecution.NewError(agentexecution.ErrorInvalidRequest, "input or permission is required"))
-	}
+	requestedSessionID := req.SessionID
 	if a.Runtime.Type == agentpkg.RuntimeTypeACP {
 		var opts struct {
 			ThreadID        string            `json:"thread_id"`
@@ -147,18 +145,25 @@ func (h *handler) serveAgentTurn(w http.ResponseWriter, r *http.Request, backend
 			ConfigOverrides map[string]string `json:"config_overrides"`
 		}
 		if err := agentexecution.DecodeRuntimeOptions(req.Options.Runtime, &opts); err == nil {
+			if opts.FreshSession {
+				// The old ID is only a proof of ownership until the adapter binds a new session.
+				requestedSessionID = ""
+			}
 			usage.SpanFromContext(r.Context()).SetExtension(usage.ACPExtension{
-				ThreadID: strings.TrimSpace(opts.ThreadID), SessionID: strings.TrimSpace(req.SessionID),
+				ThreadID: strings.TrimSpace(opts.ThreadID), SessionID: strings.TrimSpace(requestedSessionID),
 				FreshSession: usage.Bool(opts.FreshSession),
 			})
 		}
 	}
+	if req.Input == "" && req.Permission == nil {
+		return writeAgentRuntimePreStreamError(w, r, a, "turn", requestedSessionID, agentexecution.NewError(agentexecution.ErrorInvalidRequest, "input or permission is required"))
+	}
 	sequencer, err := agentexecution.NewTurnSequencer(r.Context(), backend, a, req)
 	if err != nil {
-		return writeAgentRuntimePreStreamError(w, r, a, "turn", req.SessionID, err)
+		return writeAgentRuntimePreStreamError(w, r, a, "turn", requestedSessionID, err)
 	}
 	req.RunID = sequencer.RunID()
-	r = r.WithContext(bindRuntimeRequestContext(r.Context(), a.ID, a.Runtime.Type, req.RunID, req.SessionID, permissionRequestID(req.Permission)))
+	r = r.WithContext(bindRuntimeRequestContext(r.Context(), a.ID, a.Runtime.Type, req.RunID, requestedSessionID, permissionRequestID(req.Permission)))
 	usage.SpanFromContext(r.Context()).SetExtension(usage.CommonExtension{AgentID: a.ID, RuntimeType: a.Runtime.Type, RunID: req.RunID})
 	dispatchhttp.LogRequestPhase(h.logger, "dispatcher: agent run initialized", r)
 	if a.Runtime.Type == agentpkg.RuntimeTypeACP {

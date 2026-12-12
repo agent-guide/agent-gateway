@@ -487,6 +487,8 @@ func TestDispatchAgentRouteEndToEnd(t *testing.T) {
 // BootstrapOptions.ACPRuntime. It captures the owner key, translated runtime
 // config, and turn request, and emits a minimal native event sequence.
 type agentRouteACPRuntime struct {
+	setupErr          error
+	contextSession    string
 	permissionDrained bool
 	sessionID         string
 	stopReason        string
@@ -496,8 +498,13 @@ type agentRouteACPRuntime struct {
 	retirements       []string
 }
 
-func (r *agentRouteACPRuntime) ServeConfiguredTurn(_ context.Context, owner string, cfg acpsession.Config, req acpsession.TurnRequest, emit acpsession.EventSink) error {
+func (r *agentRouteACPRuntime) ServeConfiguredTurn(ctx context.Context, owner string, cfg acpsession.Config, req acpsession.TurnRequest, emit acpsession.EventSink) error {
 	r.owner, r.cfg, r.req = owner, cfg, req
+	ids, _ := agentexecution.IdentitiesFromContext(ctx)
+	r.contextSession = ids.SessionID
+	if r.setupErr != nil {
+		return r.setupErr
+	}
 	sessionID := r.sessionID
 	if sessionID == "" {
 		sessionID = "native-session"
@@ -667,6 +674,32 @@ func TestDispatchAgentRouteACPTurnSuccess(t *testing.T) {
 		t.Fatalf("fresh session attributed to %q, want %q", got, native.sessionID)
 	}
 	native.sessionID = ""
+
+	native.setupErr = acpsession.ErrCapacityExceeded
+	failed := httptest.NewRecorder()
+	if err := handler.Dispatch(failed, httptest.NewRequest(http.MethodPost, "/agents/acp/turn", strings.NewReader(fresh)), nil); err != nil || failed.Code != http.StatusTooManyRequests {
+		t.Fatalf("fresh setup failure: %v %d %s", err, failed.Code, failed.Body.String())
+	}
+	failedEvents := eventsOfType[usage.ACPUsageEvent](sink.events)
+	last := failedEvents[len(failedEvents)-1]
+	if last.RunID != native.req.RunID || last.SessionID != "" || native.req.SessionID != "" || native.contextSession != "" {
+		t.Fatalf("unbound turn: event=%+v native=%q context=%q", last, native.req.SessionID, native.contextSession)
+	}
+	var found bool
+	for _, run := range gw.RunRegistry().List("acp-agent") {
+		if run.RunID == native.req.RunID {
+			found = run.State == agentexecution.RunStateFailed && run.SessionID == ""
+		}
+	}
+	if !found {
+		t.Fatal("missing unbound failed run")
+	}
+	native.setupErr = nil
+	foreign := httptest.NewRecorder()
+	unknown := strings.Replace(fresh, "native-session", "unknown-session", 1)
+	if err := handler.Dispatch(foreign, httptest.NewRequest(http.MethodPost, "/agents/acp/turn", strings.NewReader(unknown)), nil); err != nil || foreign.Code != http.StatusNotFound {
+		t.Fatalf("unexpected response for unknown session: %v %d", err, foreign.Code)
+	}
 
 	for _, reason := range []string{"cancelled", "permission_required"} {
 		native.stopReason = reason

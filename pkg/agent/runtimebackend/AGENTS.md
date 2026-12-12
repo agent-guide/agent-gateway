@@ -22,7 +22,9 @@ Do not derive ownership from caller-supplied session or permission identifiers.
 ACP's process-local native ownership proof remains separate from HTTP context/task
 claims and concurrent occupancy. Evicted or restart-lost ACP ownership fails
 closed; HTTP claims preserve expiration and continuation rules. Capacity constants
-are separately declared even while both currently equal 1024.
+are separately declared even while both currently equal 1024. A fresh ACP turn
+checks any supplied session ID for ownership, then leaves the run and usage
+unbound until the adapter supplies the actual session ID.
 
 Preserve recursive builtin force/graceful cancellation, ACP permission continuation
 and pagination, native HTTP proxy fidelity and definition-fingerprint retirement.
