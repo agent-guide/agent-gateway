@@ -65,6 +65,11 @@ var (
 // is encoded for the target dialect.
 func ChatCompletionsExtraFieldsFromOptions(policy ChatCompletionsFieldPolicy, opts ...einomodel.Option) map[string]any {
 	fields := map[string]any{}
+	// The OpenAI SDK converts TopP to a scalar with omitempty. Restore an
+	// explicit zero without overriding the upstream default when absent.
+	if topP := einomodel.GetCommonOptions(nil, opts...).TopP; topP != nil && *topP == 0 {
+		fields["top_p"] = *topP
+	}
 
 	if ctx := ResponsesRequestContextFromOptions(opts...); ctx != nil {
 		if format := responseFormatFromResponsesText(ctx.Text); format != nil {

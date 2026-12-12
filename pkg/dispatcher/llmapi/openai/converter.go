@@ -23,8 +23,8 @@ type ChatCompletionRequest struct {
 	ToolChoice          json.RawMessage  `json:"tool_choice,omitempty"`
 	MaxTokens           int              `json:"max_tokens,omitempty"`
 	MaxCompletionTokens int              `json:"max_completion_tokens,omitempty"`
-	Temperature         float64          `json:"temperature,omitempty"`
-	TopP                float64          `json:"top_p,omitempty"`
+	Temperature         *float32         `json:"temperature,omitempty"`
+	TopP                *float32         `json:"top_p,omitempty"`
 	Stream              bool             `json:"stream,omitempty"`
 	Stop                StringList       `json:"stop,omitempty"`
 	ResponseFormat      json.RawMessage  `json:"response_format,omitempty"`
@@ -120,11 +120,11 @@ func (c *Converter) ToInternal(req *ChatCompletionRequest) *provider.ChatRequest
 		msgs = append(msgs, convertMessage(m)...)
 	}
 	var opts []einomodel.Option
-	if req.Temperature != 0 {
-		opts = append(opts, einomodel.WithTemperature(float32(req.Temperature)))
+	if req.Temperature != nil {
+		opts = append(opts, einomodel.WithTemperature(*req.Temperature))
 	}
-	if req.TopP != 0 {
-		opts = append(opts, einomodel.WithTopP(float32(req.TopP)))
+	if req.TopP != nil {
+		opts = append(opts, einomodel.WithTopP(*req.TopP))
 	}
 	maxTokens := req.MaxTokens
 	if req.MaxCompletionTokens > 0 {
