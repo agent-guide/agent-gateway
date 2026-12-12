@@ -196,7 +196,9 @@ Agent Turn Protocol 的 `/turn` 和 `/permission` 请求体超过 4 MiB 时返�
 
 Builtin 会话绑定 Agent 运行时、入口路由和 VirtualKey。删除后使用相同 ID 重建的
 密钥无法接续原有会话或审批。不同调用方应使用各自的
-VirtualKey。无密钥路由上的调用方共享同一身份。交互式工具审批时，从最新的
+VirtualKey。无密钥路由上的调用方共享同一身份。选择连接器工具时，省略内部
+`tools` 字段或使用空列表会开放整个工具目录，列表中的工具名不能为空白。
+交互式工具审批时，从最新的
 `permission` 事件读取 `request_id` 和 `data.calls[].action_id`，再向原来的
 `POST /<agent-route>/turn` 提交 `permission.request_id` 和
 `permission.decisions[].action_id`。模型生成的调用 ID 可能重复。Admin 和 Agent 路由拒绝含未知或

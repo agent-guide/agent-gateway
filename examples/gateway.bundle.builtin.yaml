@@ -128,9 +128,10 @@ agents:
         generation:
           max_tokens: 2048
           temperature: 0.2
-        # Optional MCP tools; every connector_id must appear in
-        # resources.connector_ids. Tool name selection is fail-closed —
-        # a missing tool is an apply-time error, not a silent skip.
+        # Each connector_id must appear in resources.connector_ids.
+        # List nonblank tool names. Omitting the inner tools list or giving
+        # an empty list selects every tool. The host checks named MCP tools
+        # when it loads the remote catalog for the first turn.
         # tools:
         #   - connector_id: mcp-filesystem
         #     tools:

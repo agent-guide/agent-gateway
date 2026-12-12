@@ -266,6 +266,8 @@ Cross-cutting invariants:
   existing route is explicitly granted. Keep Admin, Bundle and offline repair
   consistent. Never prune historical references automatically on startup.
 
+- Builtin tool selections reject blank names. Never normalize an invalid
+  selection into an empty list, which selects the entire catalog.
 - builtin tool dependencies, including custom factories, use Connector Resolver/Lease; observation must preserve full outcomes and execution identity. Internal MCP catalogs require bounded complete pagination; ingress keeps single-page semantics.
 - dependency direction: `pkg/agent` composes the LLM/MCP/ACP/metrics surfaces; the lower packages (`pkg/llm`, `pkg/connector`, `pkg/acp`, `pkg/a2a`) must not depend on `pkg/agent`
 - no config-store reads in per-request hot paths (provider resolution, route matching); manager snapshots are refreshed on mutation

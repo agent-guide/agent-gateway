@@ -30,6 +30,35 @@ func TestBuiltinAgentValidates(t *testing.T) {
 	}
 }
 
+func TestBuiltinToolNamesCannotNormalizeToTheWholeCatalog(t *testing.T) {
+	for _, names := range [][]string{{""}, {"  "}, {"read_file", "\t"}} {
+		for _, kind := range []string{TopologyKindSingle, TopologyKindSequential, TopologyKindPlanExecute} {
+			a := validBuiltinAgent()
+			b := a.Runtime.Builtin
+			b.Tools[0].Tools = names
+			b.Topology.Kind = kind
+			switch kind {
+			case TopologyKindSequential:
+				b.Topology.SubAgents = []BuiltinSubAgent{{Name: "worker", Tools: b.Tools}}
+				b.Tools = nil
+			case TopologyKindPlanExecute:
+				b.Topology.PlanExecute = &BuiltinPlanExecute{Executor: &BuiltinPlanExecuteRole{Tools: b.Tools}}
+				b.Tools = nil
+			}
+			a.Normalize()
+			if err := a.Validate(); err == nil || !strings.Contains(err.Error(), "tool names") {
+				t.Fatalf("%s names %q: %v", kind, names, err)
+			}
+		}
+	}
+	a := validBuiltinAgent()
+	a.Runtime.Builtin.Tools[0].Tools = []string{}
+	a.Normalize()
+	if err := a.Validate(); err != nil {
+		t.Fatalf("explicit catalog selection: %v", err)
+	}
+}
+
 func TestBuiltinValidationRules(t *testing.T) {
 	cases := []struct {
 		name    string

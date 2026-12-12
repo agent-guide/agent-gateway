@@ -120,6 +120,8 @@ merge them or extend the Agent policy to other runtimes in this refactoring.
   10 rounds. Count the root and implicit single leaves in the four-level
   limit. Empty child and role models inherit the complete parent model.
   Nonempty overrides require llm_route_id. Keep offline replacement validation aligned.
+- Preserve blank Connector tool names through normalization so validation
+  rejects them at every node. An empty list selects the entire catalog.
 - `ClientScope` binds trusted route, issued VirtualKey, Agent and runtime.
   Keep the credential digest private to session and approval binding. The
   AT transport rejects duplicate permission fields before claim. The

@@ -236,6 +236,18 @@ func TestInspectBuiltinDecodeFailures(t *testing.T) {
 	}
 }
 
+func TestRepairBuiltinBlankToolName(t *testing.T) {
+	bad := `{"id":"a","name":"a","routes":{"llm_route_ids":["r"]},"resources":{"connector_ids":["docs"]},"runtime":{"type":"builtin","builtin":{"model":{"llm_route_id":"r"},"tools":[{"connector_id":"docs","tools":[" "]}]}}}`
+	records := []Record{{Family: "agents", ID: "a", Data: json.RawMessage(bad)}}
+	if issues := Inspect(records); len(issues) != 1 || !strings.Contains(issues[0].Action, "tool names") {
+		t.Fatalf("issues: %+v", issues)
+	}
+	fixed := strings.Replace(bad, `[" "]`, `["read"]`, 1)
+	if _, err := Apply(records, []Operation{{Family: "agents", ID: "a", Action: "replace", Data: json.RawMessage(fixed)}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRepairBuiltinIncompleteModelOverride(t *testing.T) {
 	bad := `{"id":"a","name":"a","routes":{"llm_route_ids":["r"]},"runtime":{"type":"builtin","builtin":{"model":{"llm_route_id":"r"},"topology":{"kind":"supervisor","sub_agents":[{"name":"child","model":{"model":"other"}}]}}}}`
 	records := []Record{{Family: "agents", ID: "a", Data: json.RawMessage(bad)}}

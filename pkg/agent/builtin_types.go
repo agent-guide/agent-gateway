@@ -355,8 +355,16 @@ func (m *BuiltinModel) normalize() {
 func normalizeToolSelections(tools []BuiltinToolSelection) {
 	for i := range tools {
 		tools[i].ConnectorID = strings.TrimSpace(tools[i].ConnectorID)
-		tools[i].Tools = normalizeIDs(tools[i].Tools)
+		// Preserve invalid entries for validation. Dropping the last name
+		// would turn an explicit selection into the entire Connector catalog.
+		if !hasBlankToolName(tools[i].Tools) {
+			tools[i].Tools = normalizeIDs(tools[i].Tools)
+		}
 	}
+}
+
+func hasBlankToolName(names []string) bool {
+	return slices.ContainsFunc(names, func(name string) bool { return strings.TrimSpace(name) == "" })
 }
 
 func (t *BuiltinTopology) normalize() {
@@ -630,6 +638,9 @@ func validateBuiltinTools(tools []BuiltinToolSelection, connectors map[string]st
 		}
 		if _, ok := connectors[sel.ConnectorID]; !ok {
 			return fmt.Errorf("runtime.builtin tool service %q must appear in resources.connector_ids", sel.ConnectorID)
+		}
+		if hasBlankToolName(sel.Tools) {
+			return fmt.Errorf("runtime.builtin connector %q tool names must not be blank", sel.ConnectorID)
 		}
 	}
 	return nil

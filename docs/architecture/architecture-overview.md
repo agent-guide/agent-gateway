@@ -822,7 +822,9 @@ Recreating a key under the same ID gives the caller a new session scope.
 Usage and attribution retain only the management ID. Metadata edits retain
 history. Runtime changes retire it. The root ADK history after summarization
 is committed on successful completion. History retains whole turns within
-200 messages and 4 MiB. Each Connector Lease gates execution before opening
+200 messages and 4 MiB. Connector tool selections reject blank entries
+before materialization. An omitted or empty list selects the whole catalog.
+Each Connector Lease gates execution before opening
 its usage span, including custom factory calls. The broker owns decisions,
 expiry and one-shot resume. Admin rejects null bodies and unknown or
 repeated decision fields before contacting the broker. AT checks duplicate
