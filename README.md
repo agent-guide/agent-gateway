@@ -218,6 +218,7 @@ writes, which validate resource route existence and kind.
 Use `allowed_route_ids` to restrict a VirtualKey. The Admin API rejects
 null bodies and unknown fields on creation and replacement. Both Admin
 and Bundle reject repeated VirtualKey fields even when their case differs.
+The same rule applies to top-level Bundle fields such as `virtualKeys`.
 Deleting an LLM, MCP or Agent route removes its ID from each VirtualKey in
 the same transaction. Other grants and unrestricted keys stay unchanged.
 A key that loses its last grant is retained and disabled. Assign an existing
@@ -232,7 +233,8 @@ Use separate keys to isolate callers. A keyless route shares one caller scope.
 Within a builtin Connector selection, an omitted or empty `tools` list
 exposes the entire catalog. Blank names are invalid.
 Unknown or duplicate fields in `runtime.builtin` are rejected. Names that
-differ only in case count as duplicates. Set
+differ only in case count as duplicates, including the enclosing `runtime`
+and `builtin` fields. Set
 `permissions.mode` to `interactive` to require approval. The default is
 `auto_approve`.
 For interactive tools, read `request_id` and `data.calls[].action_id` from

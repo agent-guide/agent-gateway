@@ -445,6 +445,8 @@ kind/protocol. VirtualKeys are keyed by ID with a unique index on the bearer key
 VirtualKey create and replacement requests reject null bodies and unknown
 fields before decoding an omitted allowlist as unrestricted. Admin and Bundle
 check duplicate fields using the same case folding as the JSON decoder.
+Bundle decoding also checks each top-level field, so a second list cannot
+overwrite an earlier `virtualKeys` list. Provider option keys remain case-sensitive.
 The control-plane coordinator serializes VirtualKey grant writes with route
 mutations. Deleting a dynamic route checks Agent references and removes its ID
 from every affected VirtualKey in the same SQLite transaction as the deletion.
@@ -828,7 +830,9 @@ history. Runtime changes retire it. The root ADK history after summarization
 is committed on successful completion. History retains whole turns within
 200 messages and 4 MiB. Writes and stored loads reject unknown and duplicate
 fields within `runtime.builtin` before applying defaults. This includes
-repeated policy names with different capitalization. Omitting the
+repeated policy names with different capitalization. The same duplicate
+check covers the enclosing `runtime` and `builtin` fields and the Bundle
+`agents` list. ACP environment keys remain case-sensitive. Omitting the
 permission mode enables automatic approval. Connector tool selections reject blank entries
 before materialization. An omitted or empty list selects the whole catalog.
 Each Connector Lease gates execution before opening

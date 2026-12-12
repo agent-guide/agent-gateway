@@ -10,6 +10,7 @@
 # SQLite config store; providers and routes can be managed through the Admin API
 # or gateway bundles (shared schema: pkg/gateway/bundle).
 # Use Admin or online Bundle apply for Agent definitions and Agent/MCP routes.
+# Declare each Bundle section once, including virtualKeys. Case variants count as duplicates.
 # Bundle Provider options accept YAML numbers, including DeepSeek temperature.
 # Storage and Bundle export preserve the precision of these numbers.
 # Go Admin API callers use pkg/admin/client (package client).
@@ -38,7 +39,8 @@
 # AgentRoute with the latest request_id and decisions[].action_id. Configure
 # runtime.builtin.permissions.mode as interactive for manual approval.
 # Admin and Agent route permission decisions require known, unique fields.
-# Inside runtime.builtin, unknown fields and duplicates (even case variants) are rejected.
+# Define runtime and builtin once per Agent. Case variants count as duplicates.
+# Inside runtime.builtin, unknown and duplicate fields are rejected.
 # Builtin turn and approval timeouts use whole seconds (0 to 9223372036).
 # SSE terminal errors retain session_id and any resume request_id.
 # A builtin turn deadline during a model call yields an SSE backend_timeout error.

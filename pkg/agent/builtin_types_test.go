@@ -552,3 +552,18 @@ func TestBuiltinTimeoutBounds(t *testing.T) {
 		t.Errorf("approval TTL overflow: %v", err)
 	}
 }
+
+func TestStoredAgentRejectsRepeatedBuiltinEnvelopes(t *testing.T) {
+	const prefix = `{"id":"a","name":"a","routes":{"llm_route_ids":["r"]},`
+	const manual = `{"model":{"llm_route_id":"r"},"permissions":{"mode":"interactive"}}`
+	const implicit = `{"model":{"llm_route_id":"r"}}`
+	for _, fields := range []string{
+		`"runtime":{"type":"builtin","builtin":` + manual + `,"Builtin":` + implicit + `}`,
+		`"runtime":{"type":"builtin","builtin":` + manual + `},"Runtime":{"type":"builtin","builtin":` + implicit + `}`,
+		`"runtime":{"type":"builtin","builtin":` + manual + `,"builtin":` + implicit + `}`,
+	} {
+		if _, err := DecodeStoredAgentConfig([]byte(prefix + fields + "}")); err == nil || !strings.Contains(err.Error(), "duplicate") {
+			t.Errorf("expected duplicate rejection for %s, got %v", fields, err)
+		}
+	}
+}

@@ -119,9 +119,27 @@ type Budget struct {
 	MaxTokensPerDay int `json:"max_tokens_per_day,omitempty"`
 }
 
-func DecodeStoredAgentConfig(data []byte) (any, error) {
+// DecodeDefinition checks the enclosing fields before encoding/json can
+// replace an entire builtin policy with a second definition. Keep this
+// separate from Agent, which is also embedded in Admin response views.
+func DecodeDefinition(data []byte) (Agent, error) {
+	v, err := strictjson.Parse(data, len(data), 64)
+	if err != nil {
+		return Agent{}, err
+	}
+	if err := strictjson.CheckUniquePath(v, "runtime", "builtin"); err != nil {
+		return Agent{}, err
+	}
 	var a Agent
 	if err := json.Unmarshal(data, &a); err != nil {
+		return Agent{}, err
+	}
+	return a, nil
+}
+
+func DecodeStoredAgentConfig(data []byte) (any, error) {
+	a, err := DecodeDefinition(data)
+	if err != nil {
 		return nil, err
 	}
 	a.Normalize()

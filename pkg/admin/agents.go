@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -94,14 +95,23 @@ func (h *Handler) handleListAgents(w http.ResponseWriter, r *http.Request) {
 	_ = httpjson.Write(w, http.StatusOK, map[string]any{"items": views})
 }
 
+func decodeAgentDefinition(r *http.Request) (agentpkg.Agent, error) {
+	defer r.Body.Close()
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		return agentpkg.Agent{}, err
+	}
+	return agentpkg.DecodeDefinition(data)
+}
+
 func (h *Handler) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 	manager, err := h.agentManagerOrError()
 	if err != nil {
 		_ = httpjson.Error(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	var a agentpkg.Agent
-	if err := httpjson.Decode(r, &a); err != nil {
+	a, err := decodeAgentDefinition(r)
+	if err != nil {
 		_ = httpjson.Error(w, http.StatusBadRequest, fmt.Sprintf("decode request: %v", err))
 		return
 	}
@@ -146,8 +156,8 @@ func (h *Handler) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
-	var a agentpkg.Agent
-	if err := httpjson.Decode(r, &a); err != nil {
+	a, err := decodeAgentDefinition(r)
+	if err != nil {
 		_ = httpjson.Error(w, http.StatusBadRequest, fmt.Sprintf("decode request: %v", err))
 		return
 	}

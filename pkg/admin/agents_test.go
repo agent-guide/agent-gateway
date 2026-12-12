@@ -874,3 +874,21 @@ func TestAdminSessionReadsCanDiscoverCapabilities(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentWriteRejectsRepeatedBuiltinEnvelope(t *testing.T) {
+	h := &Handler{agentManager: agentpkg.NewManager(newAgentConfigStore())}
+	const raw = `{"id":"worker","name":"Worker","routes":{"llm_route_ids":["r"]},"runtime":{"type":"builtin","builtin":{"model":{"llm_route_id":"r"},"permissions":{"mode":"interactive"}},"Builtin":{"model":{"llm_route_id":"r"}}}}`
+	for _, method := range []string{http.MethodPost, http.MethodPut} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, "/admin/agents", strings.NewReader(raw))
+		if method == http.MethodPost {
+			h.handleCreateAgent(rec, req)
+		} else {
+			req.SetPathValue("id", "worker")
+			h.handleUpdateAgent(rec, req)
+		}
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "duplicate") {
+			t.Errorf("%s: got %d %s", method, rec.Code, rec.Body.String())
+		}
+	}
+}

@@ -135,7 +135,10 @@ func ValidateStruct(data []byte, maxBytes, maxDepth int) error {
 // nested fields. Use only for closed schemas without case-sensitive map keys.
 // Only the duplicate check folds names. The decoder sees the original bytes.
 func DecodeStruct(data []byte, dst any, maxBytes, maxDepth int) error {
-	return decode(data, dst, maxBytes, maxDepth, true)
+	if err := ValidateStruct(data, maxBytes, maxDepth); err != nil {
+		return err
+	}
+	return decodeParsed(data, dst)
 }
 
 // Pick the smallest rune in the same case-folding class as encoding/json.
@@ -149,14 +152,66 @@ func foldRune(r rune) rune {
 	}
 }
 
-func Decode(data []byte, dst any, maxBytes, maxDepth int) error {
-	return decode(data, dst, maxBytes, maxDepth, false)
+// CheckUniquePath checks each component of a struct field path on a
+// Parse result. Arrays apply the remaining path to each element. Leave
+// unrelated objects alone, as they may contain case-sensitive map keys.
+func CheckUniquePath(v any, path ...string) error {
+	if len(path) == 0 {
+		return nil
+	}
+	switch x := v.(type) {
+	case []any:
+		for _, item := range x {
+			if err := CheckUniquePath(item, path...); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		var child any
+		found := false
+		for name, value := range x {
+			if strings.EqualFold(name, path[0]) {
+				if found {
+					return fmt.Errorf("duplicate JSON member %q", path[0])
+				}
+				found, child = true, value
+			}
+		}
+		return CheckUniquePath(child, path[1:]...)
+	}
+	return nil
 }
 
-func decode(data []byte, dst any, maxBytes, maxDepth int, foldNames bool) error {
-	if _, e := parse(data, maxBytes, maxDepth, foldNames); e != nil {
-		return e
+func Decode(data []byte, dst any, maxBytes, maxDepth int) error {
+	if _, err := Parse(data, maxBytes, maxDepth); err != nil {
+		return err
 	}
+	return decodeParsed(data, dst)
+}
+
+// DecodeEnvelope checks all top-level fields and an optional nested
+// struct path. Keys in free-form dictionaries retain their original case.
+func DecodeEnvelope(data []byte, dst any, maxBytes, maxDepth int, path ...string) error {
+	v, err := Parse(data, maxBytes, maxDepth)
+	if err != nil {
+		return err
+	}
+	root, _ := v.(map[string]any)
+	seen := make(map[string]struct{}, len(root))
+	for key := range root {
+		name := strings.Map(foldRune, key)
+		if _, ok := seen[name]; ok {
+			return fmt.Errorf("duplicate JSON member")
+		}
+		seen[name] = struct{}{}
+	}
+	if err := CheckUniquePath(v, path...); err != nil {
+		return err
+	}
+	return decodeParsed(data, dst)
+}
+
+func decodeParsed(data []byte, dst any) error {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	d.UseNumber()

@@ -16,6 +16,7 @@ a route grant returns HTTP 400. Map a missing VirtualKey to HTTP 404
 from the manager result, including concurrent deletion during a write.
 Reject null, unknown or repeated fields in Admin permission decisions before
 invoking a resolver. A malformed request must leave the approval pending.
+Use agent.DecodeDefinition for Agent writes to reject repeated runtime envelopes.
 Leave Agent run and approval retirement to definition listeners. An Admin
 handler must never sweep an Agent ID after a write has published a new definition.
 AgentRoute requests and responses use `at` for Agent Turn Protocol and `a2a`

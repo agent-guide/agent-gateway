@@ -219,6 +219,26 @@ func TestRepairBuiltinUnsupportedWorkflowMiddleware(t *testing.T) {
 	}
 }
 
+func TestInspectRepeatedBuiltinEnvelopes(t *testing.T) {
+	for _, raw := range []string{
+		`{"id":"a","name":"a","routes":{"llm_route_ids":["r"]},"runtime":{"type":"builtin","builtin":{"model":{"llm_route_id":"r"},"permissions":{"mode":"interactive"}},"Builtin":{"model":{"llm_route_id":"r"}}}}`,
+		`{"id":"a","name":"a","runtime":{"type":"builtin","builtin":{}},"Runtime":{"type":"http"}}`,
+	} {
+		records := []Record{{Family: "agents", ID: "a", Data: json.RawMessage(raw)}}
+		if issues := Inspect(records); len(issues) != 1 || issues[0].Field != "record" {
+			t.Fatalf("issues: %+v", issues)
+		}
+		fixed := json.RawMessage(`{"id":"a","name":"a","runtime":{"type":"http","http":{"card_url":"https://example.com/card","protocol":"a2a"}}}`)
+		repaired, err := Apply(records, []Operation{{Family: "agents", ID: "a", Action: "replace", Data: fixed}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := Validate(repaired); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestInspectBuiltinDecodeFailures(t *testing.T) {
 	for _, raw := range []string{
 		`{"id":"a","name":"a","runtime":{"type":"builtin","builtin":{"permissions":{"mod":"interactive"}}}}`,

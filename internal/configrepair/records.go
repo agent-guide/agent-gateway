@@ -44,8 +44,12 @@ func recordKey(values []string) string {
 	return string(data)
 }
 
-func object(data []byte) (map[string]json.RawMessage, error) {
-	if _, err := strictjson.Parse(data, len(data), 64); err != nil {
+func object(data []byte, uniquePath ...string) (map[string]json.RawMessage, error) {
+	v, err := strictjson.Parse(data, len(data), 64)
+	if err != nil {
+		return nil, err
+	}
+	if err := strictjson.CheckUniquePath(v, uniquePath...); err != nil {
 		return nil, err
 	}
 	var obj map[string]json.RawMessage
@@ -146,7 +150,13 @@ func Inspect(records []Record) []Issue {
 			add("id", "duplicate ID across static/dynamic configuration; explicitly rewrite or delete")
 		}
 		seen[key] |= source
-		obj, err := object(r.Data)
+		// A duplicate runtime can also overwrite the discriminator. Check
+		// the enclosing fields before using runtime.type for diagnostics.
+		var path []string
+		if r.Family == "agents" {
+			path = []string{"runtime", "builtin"}
+		}
+		obj, err := object(r.Data, path...)
 		if err != nil {
 			add("record", "invalid JSON object; replace or delete by ID")
 			continue

@@ -1036,3 +1036,36 @@ agents:
 		t.Fatal(err)
 	}
 }
+
+func TestBundleRejectsRepeatedBuiltinEnvelopes(t *testing.T) {
+	for _, raw := range []string{
+		`agents: [{runtime: {type: builtin, Builtin: {permissions: {mode: interactive}}, builtin: {}}}]`,
+		`agents: [{Runtime: {type: builtin, builtin: {permissions: {mode: interactive}}}, runtime: {builtin: {}}}]`,
+		"Agents: [{id: a}]\nagents: [{id: b}]",
+	} {
+		if _, err := DecodeYAML([]byte(raw)); err == nil || !strings.Contains(err.Error(), "duplicate") {
+			t.Errorf("expected duplicate rejection for %s, got %v", raw, err)
+		}
+	}
+	b, err := DecodeYAML([]byte(`agents: [{runtime: {type: acp, acp: {env: {KEY: upper, key: lower}}}}]`))
+	if err != nil || len(b.Agents[0].Runtime.ACP.Env) != 2 {
+		t.Fatalf("case-sensitive ACP environment: %v, %v", b, err)
+	}
+}
+
+func TestBundleRejectsRepeatedRootFields(t *testing.T) {
+	for _, raw := range []string{
+		`VirtualKeys: [{id: a, allowed_route_ids: [chat]}]
+virtualKeys: [{id: a}]`,
+		`providers: [{id: p}]
+Providers: []`,
+	} {
+		if _, err := DecodeYAML([]byte(raw)); err == nil || !strings.Contains(err.Error(), "duplicate") {
+			t.Errorf("expected duplicate rejection for %s, got %v", raw, err)
+		}
+	}
+	b, err := DecodeYAML([]byte(`providers: [{id: p, options: {KEY: upper, key: lower}}]`))
+	if err != nil || len(b.Providers[0].Options) != 2 {
+		t.Fatalf("case-sensitive provider options: %v, %v", b, err)
+	}
+}

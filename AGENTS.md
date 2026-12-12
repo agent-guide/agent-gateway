@@ -270,6 +270,7 @@ Cross-cutting invariants:
 
 - Reject unknown and duplicate fields inside `runtime.builtin` on writes and
   stored loading, including duplicate names that differ only in case.
+  Reject repeated enclosing `runtime` and `builtin` fields before decoding.
   A typo in the permissions policy can enable auto-approval.
 - Builtin tool selections reject blank names. Never normalize an invalid
   selection into an empty list, which selects the entire catalog.
@@ -321,6 +322,7 @@ The main config lives in the global `agent_gateway` block.
 Important current directives:
 
 - internal extensions are independent of Caddyfile and use ConfigStore as their sole configuration source; manage them through Admin API or Bundle apply. Caddyfile/Caddy JSON and standalone static Bundles reject extension configuration
+- Reject repeated Bundle root fields, including case variants of `virtualKeys`.
 - Standalone static Bundles load Providers, optional ProviderModel policies, LogicalModels and
   LLM routes. Manage Agents and Agent/MCP routes through Admin or Bundle apply.
 - `online.agentguide.community.limiter` schema 1 selects a linked backend using

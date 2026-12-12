@@ -191,6 +191,7 @@ LogicalModel（共享候选选择与 fallback）。同一路由不能混用两�
 通过 Admin API 创建或替换 VirtualKey 时，请提交 JSON 对象。请求体为
 `null` 或含未知、重复字段时，接口返回 HTTP 400 并保留原有授权。
 Admin 和 Bundle 均将仅大小写不同的 VirtualKey 字段视为重复字段。
+这条规则也适用于 `virtualKeys` 等 Bundle 顶层字段。
 
 Agent Turn Protocol 的 `/turn` 和 `/permission` 请求体超过 4 MiB 时返回 HTTP 413。
 
@@ -199,6 +200,7 @@ Builtin 会话绑定 Agent 运行时、入口路由和 VirtualKey。删除后使
 VirtualKey。无密钥路由上的调用方共享同一身份。选择连接器工具时，省略内部
 `tools` 字段或使用空列表会开放整个工具目录，列表中的工具名不能为空白。
 `runtime.builtin` 不接受未知字段或重复字段，字段名仅大小写不同也算重复。
+外层的 `runtime` 和 `builtin` 字段也只能各写一次。
 工具审批默认使用 `auto_approve`。
 如需交互式审批，将 `permissions.mode` 设为 `interactive`，从最新的
 `permission` 事件读取 `request_id` 和 `data.calls[].action_id`，再向原来的

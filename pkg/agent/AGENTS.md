@@ -122,7 +122,8 @@ merge them or extend the Agent policy to other runtimes in this refactoring.
   limit. Empty child and role models inherit the complete parent model.
   Nonempty overrides require llm_route_id. Keep offline replacement validation aligned.
 - Decode the complete `runtime.builtin` object strictly, including nested
-  policies. Count case variants of a field as duplicates. Keep offline
+  policies. Count case variants of a field as duplicates, including the
+  enclosing `runtime` and `builtin` fields. Keep offline
   repair available for malformed stored definitions.
 - Preserve blank Connector tool names through normalization so validation
   rejects them at every node. An empty list selects the entire catalog.

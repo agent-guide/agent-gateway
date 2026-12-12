@@ -809,7 +809,7 @@ func yamlNumbers(v any) any {
 func (b *GatewayBundle) UnmarshalJSON(data []byte) error {
 	type plain GatewayBundle
 	var p plain
-	if err := strictjson.Decode(data, &p, 64<<20, 256); err != nil {
+	if err := strictjson.DecodeEnvelope(data, &p, 64<<20, 256, "agents", "runtime", "builtin"); err != nil {
 		return err
 	}
 	*b = GatewayBundle(p)
