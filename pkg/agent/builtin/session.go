@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino/schema"
-	"github.com/google/uuid"
 )
 
 // ErrSessionBusy is returned when waiting for an in-flight turn on the same
@@ -140,9 +139,6 @@ func (s *sessionStore) reserve(ctx context.Context, agentID, sessionID, owner st
 	s.evictForCapLocked(byID)
 	if len(byID) >= maxSessionsPerAgent {
 		return nil, false, ErrSessionLimitExceeded
-	}
-	if sessionID == "" {
-		sessionID = uuid.NewString()
 	}
 	sess := &session{id: sessionID, owner: owner, serial: make(chan struct{}, 1), busy: 1, lastAccess: time.Now()}
 	sess.serial <- struct{}{}

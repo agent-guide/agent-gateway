@@ -9,6 +9,7 @@ import (
 
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/schema"
+	"github.com/google/uuid"
 
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
 	"github.com/agent-guide/agent-gateway/pkg/agent"
@@ -125,6 +126,37 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 			return err
 		}
 	}
+	if sessionID == "" {
+		sessionID = uuid.NewString()
+	}
+	runEmit := correlatedSink(emit, runID, sessionID, requestID)
+	span := usage.SpanFromContext(ctx)
+	ext := usage.BuiltinExtension{Operation: operation, SessionID: sessionID, RunID: runID, PermissionRequestID: requestID}
+	cancelBeforeRun := func() error {
+		ext.ResultStatus = "cancelled"
+		span.SetExtension(ext)
+		if err := runEmit(TurnEvent{Event: EventSession}); err != nil {
+			return err
+		}
+		return runEmit(TurnEvent{Event: EventDone, StopReason: StopReasonCancelled})
+	}
+	activity := &inflightTurn{
+		agentID: a.ID, sessionID: sessionID, runID: runID, requestID: requestID,
+		operation: operation, topologyKind: def.Topology.Kind, startedAt: time.Now().UTC(), stopPreparation: cancel,
+	}
+	if activity.topologyKind == "" {
+		activity.topologyKind = agent.TopologyKindSingle
+	}
+	if limit > 0 {
+		h.activity.register(activity)
+		defer func() {
+			if h.activity.deregister(activity) {
+				// Only an explicit operator cancellation produces these frames.
+				// A timeout or disconnect keeps its original error.
+				err = cancelBeforeRun()
+			}
+		}()
+	}
 	// Keep the pending pin until we own the serial slot. Waiting for it
 	// never consumes an agent concurrency slot.
 	handle, history, err := h.beginSession(ctx, a.ID, sessionID, owner, version, limit)
@@ -135,13 +167,9 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 	if limit > 0 {
 		defer h.finish(a.ID)
 	}
-	sessionID = handle.sessionID()
 	ctx = withBuiltinRunDimensions(ctx, a.ID, runID)
 	ctx = context.WithValue(ctx, depthLimitKey{}, a.Policy.MaxAgentDepth)
-	runEmit := correlatedSink(emit, runID, sessionID, requestID)
-	span := usage.SpanFromContext(ctx)
 	span.SetExtension(usage.CommonExtension{AgentID: a.ID, RuntimeType: agent.RuntimeTypeBuiltin, RunID: runID})
-	ext := usage.BuiltinExtension{Operation: operation, SessionID: sessionID, RunID: runID, PermissionRequestID: requestID}
 	checkpointID := ""
 	defer func() {
 		if checkpointID != "" {
@@ -163,12 +191,7 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 		ext.LinkTraceID, ext.LinkSpanID = pending.linkTraceID, pending.linkSpanID
 		span.AddAnnotation("permission_request_id", requestID)
 		if req.Permission.Outcome == "cancel" {
-			ext.ResultStatus = "cancelled"
-			span.SetExtension(ext)
-			if err := runEmit(TurnEvent{Event: EventSession}); err != nil {
-				return err
-			}
-			return runEmit(TurnEvent{Event: EventDone, StopReason: StopReasonCancelled})
+			return cancelBeforeRun()
 		}
 		if version != pending.version || h.connectorVersion(a) != pending.connectorVersion {
 			return fmt.Errorf("%w: agent definition changed", ErrInvalidRequest)
@@ -226,12 +249,9 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 	}
 	// The first frame publishes the run ID. Its cancellation handle must
 	// already be available even if the transport blocks while flushing it.
-	activity := &inflightTurn{
-		agentID: a.ID, sessionID: sessionID, runID: runID, requestID: requestID,
-		operation: operation, topologyKind: entry.topologyKind, startedAt: time.Now().UTC(), cancel: cancelFn,
+	if !h.activity.startRunner(activity, cancelFn) {
+		return ctx.Err()
 	}
-	h.activity.register(activity)
-	defer h.activity.deregister(activity)
 	if err := runEmit(TurnEvent{Event: EventSession}); err != nil {
 		return err
 	}

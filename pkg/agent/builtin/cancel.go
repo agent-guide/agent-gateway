@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -57,16 +58,19 @@ func (m CancelMode) options() []adk.AgentCancelOption {
 	return []adk.AgentCancelOption{adk.WithAgentCancelMode(adk.CancelImmediate), adk.WithRecursive()}
 }
 
-// inflightTurn is one running ADK turn an operator can cancel.
+// inflightTurn includes session waiting and graph construction. The registry
+// mutex serializes cancellation with handing the run over to the ADK.
 type inflightTurn struct {
-	agentID      string
-	sessionID    string
-	runID        string
-	requestID    string
-	operation    string // "turn" or "resume"
-	topologyKind string
-	startedAt    time.Time
-	cancel       adk.AgentCancelFunc
+	agentID            string
+	sessionID          string
+	runID              string
+	requestID          string
+	operation          string // "turn" or "resume"
+	topologyKind       string
+	startedAt          time.Time
+	stopPreparation    context.CancelFunc
+	cancelledBeforeRun bool
+	cancel             adk.AgentCancelFunc
 }
 
 // InFlightTurnView is the admin view of one running turn.
@@ -99,13 +103,25 @@ func (r *activityRegistry) register(t *inflightTurn) {
 	r.mu.Unlock()
 }
 
-func (r *activityRegistry) deregister(t *inflightTurn) {
+func (r *activityRegistry) startRunner(t *inflightTurn, cancel adk.AgentCancelFunc) bool {
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if t.cancelledBeforeRun {
+		return false
+	}
+	t.stopPreparation = nil
+	t.cancel = cancel
+	return true
+}
+
+func (r *activityRegistry) deregister(t *inflightTurn) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	key := activityKey{t.agentID, t.runID}
 	if r.turns[key] == t {
 		delete(r.turns, key)
 	}
-	r.mu.Unlock()
+	return t.cancelledBeforeRun
 }
 
 func (r *activityRegistry) list() []InFlightTurnView {
@@ -160,8 +176,14 @@ func (r *activityRegistry) cancelRun(agentID, runID string, mode CancelMode) boo
 // ADK commits the request without waiting for teardown. Keep the registration
 // stable until it reports whether cancellation contributed to this run.
 func (t *inflightTurn) requestCancel(mode CancelMode) bool {
-	if t == nil {
+	if t == nil || t.cancelledBeforeRun {
 		return false
+	}
+	if t.stopPreparation != nil {
+		// No model or tool step needs to drain, even for graceful cancellation.
+		t.cancelledBeforeRun = true
+		t.stopPreparation()
+		return true
 	}
 	_, contributed := t.cancel(mode.options()...)
 	return contributed

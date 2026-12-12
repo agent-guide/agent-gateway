@@ -414,3 +414,76 @@ func TestCancelRunAtFirstSessionEvent(t *testing.T) {
 		t.Fatalf("err=%v events=%v", err, sink.names())
 	}
 }
+
+func TestCancelRunBeforeRunnerStarts(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		mode           CancelMode
+		waitForSession bool
+	}{
+		{"session wait", CancelModeForce, true},
+		{"cold build", CancelModeGraceful, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := testAgent("triage")
+			resolver := &blockingResolver{started: make(chan struct{}), release: make(chan struct{})}
+			h := NewHost(Config{Models: resolver})
+			defer h.CloseContext(context.Background())
+			defer close(resolver.release)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			if tc.waitForSession {
+				holder, _, err := h.beginSession(ctx, a.ID, "s", "", Version(a), 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer holder.release()
+			}
+			sink := &collectedEvents{}
+			done := make(chan error, 1)
+			go func() {
+				done <- h.ServeDefinition(ctx, a, TurnRequest{RunID: "waiting", SessionID: "s", Input: "hello"}, sink.sink)
+			}()
+			if tc.waitForSession {
+				for {
+					h.sessions.mu.Lock()
+					waiting := h.sessions.agents[a.ID]["s"].busy == 2
+					h.sessions.mu.Unlock()
+					if waiting {
+						break
+					}
+					select {
+					case <-ctx.Done():
+						t.Fatal("turn did not wait for the session")
+					case <-time.After(time.Millisecond):
+					}
+				}
+			} else {
+				select {
+				case <-resolver.started:
+				case <-ctx.Done():
+					t.Fatal("build did not start")
+				}
+			}
+			if ok, err := h.CancelRun(a.ID, "waiting", tc.mode); err != nil || !ok {
+				t.Fatalf("cancel before runner start = %v, %v", ok, err)
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-ctx.Done():
+				t.Fatal("cancellation did not unblock the turn")
+			}
+			end := sink.byName(EventDone)
+			if len(sink.names()) != 2 || len(sink.byName(EventSession)) != 1 || len(end) != 1 ||
+				end[0].RunID != "waiting" || end[0].SessionID != "s" || end[0].StopReason != StopReasonCancelled {
+				t.Fatalf("events = %v, done = %+v", sink.names(), end)
+			}
+			if len(h.ListInFlight()) != 0 || h.State(a.ID).InflightTurns != 0 || h.State(a.ID).Materialized {
+				t.Fatal("cancelled turn left active work or published a graph")
+			}
+		})
+	}
+}

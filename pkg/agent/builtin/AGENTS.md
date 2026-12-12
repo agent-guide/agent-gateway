@@ -27,7 +27,8 @@ runtime structure belongs in `docs/architecture/architecture-overview.md`.
   an ad-hoc durable checkpoint format; follow the design document's persistence
   plan.
 - Every fresh or resumed turn must register cancellation by
-  `(agent_id, run_id)`. Session cancellation requires one unambiguous run
+  `(agent_id, run_id)` before session waits and graph construction.
+  Session cancellation requires one unambiguous run
   across draining and current graphs. Cancellation discards the uncommitted partial
   exchange and emits `done` with `stop_reason: "cancelled"`.
   Both force and graceful cancellation must propagate recursively into nested
