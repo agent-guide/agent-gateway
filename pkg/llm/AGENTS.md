@@ -13,7 +13,8 @@ Important files:
 - `provider.go`: provider request and response types
 - `registry.go`: provider factory registration
 
-Provider option readers must handle `json.Number` from Bundles. Preserve integral
+ProviderOptions decodes numbers as `json.Number` across storage, Admin
+and Bundle to keep exact values through export and reapply. Preserve integral
 decimal and exponent forms for integer settings.
 
 Provider config `api_key` values are provider-local fallback configuration.

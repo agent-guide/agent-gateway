@@ -39,8 +39,8 @@ func TestProviderConfigsEqualComparesOptionValuesOnTheWire(t *testing.T) {
 	if !providerConfigsEqual(current, desired) {
 		t.Error("empty options would force a provider update")
 	}
-	// The Admin client decodes option numbers as float64, while the Bundle
-	// decoder preserves json.Number until it sends the request.
+	// Go callers can populate options with native numeric types. The
+	// Bundle decoder preserves json.Number until it sends the request.
 	current.Options = map[string]any{"context_window": float64(1000000)}
 	desired.Options["context_window"] = json.Number("1000000")
 	if !providerConfigsEqual(current, desired) {
@@ -315,5 +315,35 @@ agents:
 	}
 	if got := writes.Load(); got != 1 {
 		t.Fatalf("got %d agent writes, want only the actual change", got)
+	}
+}
+
+func TestReapplyPreservesExactProviderOptions(t *testing.T) {
+	const data = `providers:
+  - id: local
+    provider_type: openai
+    options: {count: 9007199254740993, nested: [2.00, 1e03]}
+`
+	desired, err := bundlepkg.DecodeYAML([]byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/admin/llm/provider_types":
+			_, _ = w.Write([]byte(`{"items":[{"provider_type":"openai","enabled":true}]}`))
+		case "/admin/llm/providers":
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": desired.Providers})
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer srv.Close()
+	client := adminclient.New(adminclient.Config{BaseURL: srv.URL})
+	var action string
+	err = applyProviders(t.Context(), client, desired, func(_, _, a string, err error) { action = a })
+	if err != nil || action != "skip" {
+		t.Fatalf("reapply action=%s, err=%v", action, err)
 	}
 }

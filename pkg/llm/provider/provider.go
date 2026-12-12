@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -77,6 +78,21 @@ func ModelCapabilitiesFromProviderSummary(c ProviderCapabilities) ModelCapabilit
 	}
 }
 
+// ProviderOptions preserves JSON numbers through storage, Admin views and
+// Bundle export. Individual providers convert them to the required types.
+type ProviderOptions map[string]any
+
+func (o *ProviderOptions) UnmarshalJSON(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var options map[string]any
+	if err := dec.Decode(&options); err != nil {
+		return err
+	}
+	*o = options
+	return nil
+}
+
 // ProviderConfig contains configuration for a provider instance.
 type ProviderConfig struct {
 	// Id is the unique provider config ID.
@@ -94,7 +110,7 @@ type ProviderConfig struct {
 	// Network contains HTTP client configuration (timeout, retry, proxy).
 	Network NetworkConfig `json:"network"`
 	// Options holds provider-specific extra configuration.
-	Options map[string]any `json:"options,omitempty"`
+	Options ProviderOptions `json:"options,omitempty"`
 	// CreatedAt is set when the dynamic provider config is first persisted.
 	CreatedAt time.Time `json:"created_at"`
 	// UpdatedAt is bumped on every persisted create/update. It is used as the

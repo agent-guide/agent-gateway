@@ -65,7 +65,7 @@ stub on loopback and its event checks content-free. External distributions own
 fixture configuration, probe routes, sinks and backends.
 
 Skip Provider and Agent writes when normalized JSON matches. Compare
-numeric Provider options without rounding the desired value. An empty optional tools
+numeric Provider options without rounding either side through float64. An empty optional tools
 list must survive Bundle reapplication without retiring pending approvals.
 
 Apply VirtualKeys after all route families. Preserve `route_grant_required`

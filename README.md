@@ -317,7 +317,8 @@ The shared Go Bundle schema, YAML codec, and local validation live in
 `pkg/distribution/ctlcmd`.
 
 Use numeric YAML values for supported Provider options such as `context_window`
-and DeepSeek's `max_tokens` and `temperature`.
+and DeepSeek's `max_tokens` and `temperature`. Storage and Bundle export preserve
+large integers and decimal precision in Provider options.
 
 Use the [Bundle guide](docs/guides/bundle-yaml.md) for dynamic configuration,
 the [Caddyfile reference](docs/reference/caddyfile-reference.md) for the Caddy

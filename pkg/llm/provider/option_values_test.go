@@ -72,3 +72,15 @@ func TestCapabilitiesFromOptionsRejectsUnknownCapability(t *testing.T) {
 		t.Fatal("CapabilitiesFromOptions() succeeded for unknown capability")
 	}
 }
+
+func TestStoredProviderOptionsKeepExactNumbers(t *testing.T) {
+	const opts = `{"count":9007199254740993,"nested":[2.00,1e03]}`
+	got, err := DecodeStoredProviderConfig([]byte(`{"id":"a","options":` + opts + `}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(got.(*ProviderConfig).Options)
+	if err != nil || string(raw) != opts {
+		t.Fatalf("stored options = %s, %v", raw, err)
+	}
+}

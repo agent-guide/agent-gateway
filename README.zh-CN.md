@@ -263,7 +263,8 @@ make build
 `pkg/distribution/ctlcmd`。
 
 Bundle 支持直接用 YAML 数值配置 Provider 支持的 `context_window`，
-以及 DeepSeek 的 `max_tokens` 和 `temperature`。
+以及 DeepSeek 的 `max_tokens` 和 `temperature`。保存和导出 Bundle 时，
+Provider 选项中的大整数和小数会保留原有精度。
 
 动态配置见 [Bundle 指南](docs/guides/bundle-yaml.md)，Caddy Runtime 配置见
 [Caddyfile 参考](docs/reference/caddyfile-reference.md)，如何在 `agw` 和 `agwd`

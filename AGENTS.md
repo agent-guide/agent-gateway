@@ -320,7 +320,8 @@ Important current directives:
   refresh; request admission always uses the current prepared handle
 - `provider_types` is startup-only provider type availability; when omitted all registered provider types are enabled
 - providers use `provider_type <name>`
-- Provider option readers must handle Bundle numbers decoded as `json.Number`.
+- Provider options preserve `json.Number` through storage, Admin and Bundle
+  export. Provider option readers must handle that representation.
 - LLM `type: models` routes expose named `provider-model` bindings (Provider ID + upstream model) or `logical-model` references (`logical_model_id`). Concrete targets and logical candidates can use upstream discovery without a ProviderModel record. Explicit route exposure controls client access. LogicalModel owns scheduling, fallback and per-candidate capability overrides. Caddyfile/Caddy JSON and standalone static Bundles accept optional ProviderModel policies and LogicalModel declarations. Static models are read-only through Admin; static/dynamic identity conflicts fail loading. Old inline logical definitions require offline `extract-models` repair.
 - LLM routes use `protocol <openai|anthropic|cc>` and MCP routes use `protocol mcp`. Agent ingress routes use Agent Turn Protocol (`protocol: at`, the default) or native A2A (`protocol: a2a`, HTTP Agent Path A). SQLite store registration upgrades legacy AgentRoute protocol values before loading the routes. See `docs/design/http-agent-runtime.md`.
 - `runtime.acp.launcher` names a deployment-owned ACP v1 stdio adapter. A launcher
