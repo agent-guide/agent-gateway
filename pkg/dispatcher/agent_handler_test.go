@@ -667,6 +667,15 @@ func TestDispatchAgentRouteACPTurnSuccess(t *testing.T) {
 		if got := events[len(events)-1].ResultStatus; got != reason {
 			t.Fatalf("native outcome = %q, recorded = %q", reason, got)
 		}
+		var finished bool
+		for _, run := range gw.RunRegistry().List("acp-agent") {
+			if run.RunID == native.req.RunID {
+				finished = !run.FinishedAt.IsZero() && run.StopReason == reason
+			}
+		}
+		if !finished {
+			t.Fatalf("ACP run remained active or lost terminal reason %q", reason)
+		}
 	}
 }
 

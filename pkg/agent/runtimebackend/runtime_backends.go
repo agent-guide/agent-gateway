@@ -378,7 +378,7 @@ func (b *ACPBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req agente
 		ThreadID: opts.ThreadID, SessionID: req.SessionID, Input: req.Input, CWD: opts.CWD,
 		Model: opts.Model, FreshSession: opts.FreshSession, ConfigOverrides: cloneStringMap(opts.ConfigOverrides),
 	}
-	terminalState, stopReason, suspended := agentexecution.RunStateCompleted, "", false
+	terminalState, stopReason := agentexecution.RunStateCompleted, ""
 	if b.runs != nil {
 		if err := b.runs.Begin(a.ID, a.Runtime.Type, req.RunID, req.SessionID, func(cancelCtx context.Context, mode agentexecution.CancelMode) error {
 			if mode != agentexecution.CancelModeForce {
@@ -417,9 +417,9 @@ func (b *ACPBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req agente
 			return err
 		}
 		defer func() {
-			if !suspended {
-				b.runs.Complete(a.ID, req.RunID, terminalState, stopReason)
-			}
+			// ACP permissions can only resume on the active stream. No
+			// native stop reason leaves a resumable run after it closes.
+			b.runs.Complete(a.ID, req.RunID, terminalState, stopReason)
 		}()
 	}
 	// ACP decisions belong to this stream. The adapter can finish a prompt
@@ -443,7 +443,6 @@ func (b *ACPBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req agente
 		}
 		if ev.Event == agentexecution.EventDone {
 			stopReason = ev.StopReason
-			suspended = ev.StopReason == agentexecution.StopReasonPermissionRequired
 			if ev.StopReason == agentexecution.StopReasonCancelled {
 				terminalState = agentexecution.RunStateCancelled
 			}
