@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cloudwego/eino/schema"
 	"go.uber.org/zap"
@@ -291,6 +292,24 @@ func TestDispatchAgentRouteEndToEnd(t *testing.T) {
 	}
 	if recNoKey.Code != http.StatusUnauthorized {
 		t.Fatalf("missing key status = %d, want 401", recNoKey.Code)
+	}
+
+	for _, rejected := range []virtualkeypkg.VirtualKey{
+		{Disabled: true},
+		{ExpiresAt: time.Unix(1, 0).UTC(), AllowedRouteIDs: []string{routeID}},
+		{AllowedRouteIDs: []string{"chat-main"}},
+	} {
+		if err := gw.VirtualKeyManager().Update(ctx, virtualKey.ID, rejected); err != nil {
+			t.Fatal(err)
+		}
+		rec := turn(`{"input":"hello"}`)
+		events := eventsOfType[usage.BuiltinUsageEvent](sink.events)
+		if rec.Code != http.StatusUnauthorized || len(events) == 0 || events[len(events)-1].StatusCode != rec.Code {
+			t.Fatalf("rejected key status = %d, want 401 on the wire and in usage", rec.Code)
+		}
+	}
+	if err := gw.VirtualKeyManager().Update(ctx, virtualKey.ID, virtualKey); err != nil {
+		t.Fatal(err)
 	}
 
 	const unmatchedPath = "/agents/unified/extra"

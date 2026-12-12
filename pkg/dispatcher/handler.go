@@ -138,8 +138,9 @@ func (h *Handler) Dispatch(w http.ResponseWriter, r *http.Request, next NextHand
 	}
 	if err != nil {
 		span, _ := h.gateway.UsageObserver().Begin(r.Context(), baseDims)
-		defer span.Finish(usage.InteractionOutcome{Success: false, StatusCode: statuserr.StatusCode(err, http.StatusUnauthorized), ErrorType: "virtual_key_rejected"})
-		return WriteDispatchError(h.logger, "", cfg.ID, "", 0, rec, r, "resolve virtual key", "", err,
+		status := statuserr.StatusCode(err, http.StatusUnauthorized)
+		defer span.Finish(usage.InteractionOutcome{Success: false, StatusCode: status, ErrorType: "virtual_key_rejected"})
+		return WriteDispatchError(h.logger, "", cfg.ID, "", status, rec, r, "resolve virtual key", "", err,
 			zap.Bool("require_virtual_key", cfg.AuthPolicy.RequireVirtualKey),
 			zap.Bool("auth_header_present", strings.TrimSpace(r.Header.Get("Authorization")) != ""),
 			zap.Bool("x_api_key_present", strings.TrimSpace(r.Header.Get("x-api-key")) != ""),
