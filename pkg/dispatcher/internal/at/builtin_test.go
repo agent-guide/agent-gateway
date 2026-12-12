@@ -187,3 +187,41 @@ type failedModel struct{ hitlModel }
 func (*failedModel) Stream(context.Context, []*schema.Message, ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
 	return nil, fmt.Errorf("internal-test-error")
 }
+
+// A buffered HTTP writer can accept the frame and fail only at Flush.
+type failingFlushWriter struct {
+	*httptest.ResponseRecorder
+	event string
+}
+
+func (w *failingFlushWriter) FlushError() error {
+	if strings.Contains(w.Body.String(), "event: "+w.event+"\n") {
+		return fmt.Errorf("peer disconnected")
+	}
+	return nil
+}
+
+func TestApprovalFlushFailureRetiresContinuation(t *testing.T) {
+	for _, event := range []string{agentexecution.EventPermission, agentexecution.EventDone} {
+		t.Run(event, func(t *testing.T) {
+			a := hitlAgent()
+			host := builtinhost.NewHost(builtinhost.Config{
+				Models: hitlModelResolver{model: &hitlModel{}}, Tools: &hitlTools{},
+			})
+			broker := agentexecution.NewPermissionBroker()
+			defer broker.Close(context.Background())
+			runs := agentexecution.NewRunRegistry()
+			backend := runtimebackend.NewBuiltinBackend(host, runtimebackend.RuntimeControls{Runs: runs, Permissions: broker})
+			w := &failingFlushWriter{httptest.NewRecorder(), event}
+			r := httptest.NewRequest("POST", "/turn", strings.NewReader(`{"input":"hi","session_id":"s"}`))
+			h := handler{logger: zap.NewNop()}
+			if err := h.serveAgentTurn(w, r, backend, a); err != nil {
+				t.Fatal(err)
+			}
+			entries := runs.List(a.ID)
+			if !strings.Contains(w.Body.String(), "event: "+event+"\n") || len(entries) != 1 || entries[0].State != agentexecution.RunStateFailed || len(broker.List(a.ID)) != 0 || len(host.Runtime().PendingPermissions) != 0 {
+				t.Fatalf("failed %s delivery: runs=%+v broker=%d host=%d", event, entries, len(broker.List(a.ID)), len(host.Runtime().PendingPermissions))
+			}
+		})
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -418,6 +419,10 @@ func (s *agentSSESink) emit(ev agentexecution.TurnEvent) error {
 	if _, err := fmt.Fprintf(s.w, "event: %s\ndata: %s\n\n", name, payload); err != nil {
 		return err
 	}
-	_ = s.flusher.Flush()
+	// A buffered write can succeed even when the client disconnects. Propagate
+	// transport failures so the backend retires undelivered approvals.
+	if err := s.flusher.Flush(); !errors.Is(err, http.ErrNotSupported) {
+		return err
+	}
 	return nil
 }
