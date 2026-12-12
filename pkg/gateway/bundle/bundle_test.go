@@ -535,6 +535,7 @@ virtualKeys:
   - id: vk-a
     allowed_route_ids:
       - missing-route
+      - " route-a "
   - id: vk-a
 `))
 	if err != nil {
@@ -559,6 +560,7 @@ virtualKeys:
 		`providerModels["openai-main/gpt-4.1"]: duplicate provider_id/upstream_model`,
 		`llmRoutes["route-a"]: duplicate id`,
 		`virtualKeys["vk-a"]: allowed_route_id "missing-route" does not exist in bundle routes`,
+		`virtualKeys["vk-a"]: allowed_route_id " route-a " does not exist in bundle routes`,
 		`virtualKeys["vk-a"]: duplicate id`,
 	} {
 		if !strings.Contains(err.Error(), want) {

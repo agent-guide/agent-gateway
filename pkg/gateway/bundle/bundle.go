@@ -483,15 +483,13 @@ func (b *GatewayBundle) validate() error {
 			continue
 		}
 		for _, routeID := range b.VirtualKeys[i].AllowedRouteIDs {
-			trimmedRouteID := strings.TrimSpace(routeID)
-			if trimmedRouteID == "" {
+			if strings.TrimSpace(routeID) == "" {
 				errs.Append(fmt.Errorf("virtualKeys[%q]: allowed_route_ids entries must not be empty", id))
 				continue
 			}
-			if len(allRouteIDs) > 0 {
-				if _, ok := allRouteIDs[trimmedRouteID]; !ok {
-					errs.Append(fmt.Errorf("virtualKeys[%q]: allowed_route_id %q does not exist in bundle routes", id, trimmedRouteID))
-				}
+			// Apply submits grants verbatim. Use the same exact match as admission.
+			if _, ok := allRouteIDs[routeID]; len(allRouteIDs) > 0 && !ok {
+				errs.Append(fmt.Errorf("virtualKeys[%q]: allowed_route_id %q does not exist in bundle routes", id, routeID))
 			}
 		}
 	}
