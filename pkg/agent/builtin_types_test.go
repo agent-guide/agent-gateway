@@ -528,3 +528,27 @@ func TestBuiltinTopologyDepthIncludesImplicitSingle(t *testing.T) {
 		node = node.SubAgents[0].Topology
 	}
 }
+
+func TestBuiltinTimeoutBounds(t *testing.T) {
+	a := validBuiltinAgent()
+	limit := int64(9223372036) // last whole second representable in time.Duration
+	if int64(int(limit+1)) != limit+1 {
+		t.Skip("timeout fields are narrower than time.Duration seconds")
+	}
+	b := a.Runtime.Builtin
+	b.Limits = &BuiltinLimits{TurnTimeoutSeconds: int(limit)}
+	b.Permissions = &BuiltinPermissions{Mode: PermissionModeInteractive, TimeoutSeconds: int(limit)}
+	a.Normalize()
+	if err := a.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	b.Limits.TurnTimeoutSeconds++
+	if err := a.Validate(); err == nil || !strings.Contains(err.Error(), "turn_timeout_seconds") {
+		t.Errorf("turn deadline overflow: %v", err)
+	}
+	b.Limits.TurnTimeoutSeconds = 0
+	b.Permissions.TimeoutSeconds++
+	if err := a.Validate(); err == nil || !strings.Contains(err.Error(), "permissions.timeout_seconds") {
+		t.Errorf("approval TTL overflow: %v", err)
+	}
+}

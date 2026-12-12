@@ -209,6 +209,7 @@ VirtualKey。无密钥路由上的调用方共享同一身份。选择连接器�
 拓扑最多四层，根节点和省略拓扑的叶节点都占一层。子节点或角色省略模型配置时
 继承父节点模型，覆盖模型时需指定 `llm_route_id`。
 普通 `loop` 默认最多运行 10 轮。启用重试的执行图会在当前消息生成成功后再发送增量。
+Builtin 轮次和审批超时均按整秒配置，范围为 0 至 9223372036，0 表示使用默认值。
 模型调用期间超过 `turn_timeout_seconds` 时，SSE 流以 `backend_timeout` 错误结束。
 终止错误事件保留会话事件中的 `session_id` 和恢复审批时的 `request_id`。
 详见 [Builtin 运行时指南](docs/design/builtin-agent-runtime.md#9-interrupt-and-human-in-the-loop-tool-permissions)。

@@ -114,6 +114,7 @@ merge them or extend the Agent policy to other runtimes in this refactoring.
   fully-qualified `auto_approve_tools` validated against tools declared
   anywhere in the topology), and fail-closed `limits`
   (`max_concurrent_turns`, `turn_timeout_seconds`).
+- Reject builtin turn and approval timeouts that overflow time.Duration.
 - Validate effective inherited models before publication. Reject planexecute
   retry, tools on non-executing workflow parents, and enabled middleware on
   sequential, loop, parallel and planexecute roots. Plain loop defaults to

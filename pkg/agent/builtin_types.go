@@ -2,10 +2,12 @@ package agent
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/agent-guide/agent-gateway/internal/strictjson"
 )
@@ -307,6 +309,10 @@ type BuiltinPatchToolCalls struct {
 	Enabled bool `json:"enabled"`
 }
 
+// Both segment deadlines and pending permission TTLs are converted to
+// time.Duration by the Host. Reject overflow before publishing a definition.
+const maxBuiltinTimeoutSeconds = math.MaxInt64 / int64(time.Second)
+
 // BuiltinLimits bound a builtin agent's execution; both are fail-closed
 // (reject, not queue). Zero values take the host defaults.
 type BuiltinLimits struct {
@@ -443,6 +449,9 @@ func (a Agent) validateBuiltin() error {
 		if b.Limits.MaxConcurrentTurns < 0 || b.Limits.TurnTimeoutSeconds < 0 {
 			return fmt.Errorf("runtime.builtin.limits values must be non-negative")
 		}
+		if int64(b.Limits.TurnTimeoutSeconds) > maxBuiltinTimeoutSeconds {
+			return fmt.Errorf("runtime.builtin.limits.turn_timeout_seconds must not exceed %d", maxBuiltinTimeoutSeconds)
+		}
 	}
 	if err := validateBuiltinPermissions(b.Permissions, collectToolSelections(b)); err != nil {
 		return err
@@ -493,6 +502,9 @@ func validateBuiltinPermissions(p *BuiltinPermissions, tools []BuiltinToolSelect
 	}
 	if p.TimeoutSeconds < 0 || p.MaxPending < 0 {
 		return fmt.Errorf("runtime.builtin.permissions values must be non-negative")
+	}
+	if int64(p.TimeoutSeconds) > maxBuiltinTimeoutSeconds {
+		return fmt.Errorf("runtime.builtin.permissions.timeout_seconds must not exceed %d", maxBuiltinTimeoutSeconds)
 	}
 	if len(p.AutoApproveTools) > 0 && !p.Interactive() {
 		return fmt.Errorf("runtime.builtin.permissions.auto_approve_tools requires mode %q", PermissionModeInteractive)

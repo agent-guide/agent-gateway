@@ -33,6 +33,8 @@ to the children that use them. Disable root middleware for sequential,
 parallel, loop and planexecute. Remove inherited retry from planexecute
 or supply a model without retry on that node. Include `llm_route_id` in each
 nonempty child or role model override, or omit the model to inherit it.
+If a timeout exceeds 9223372036 seconds, check the units and replace it
+with the intended whole seconds. Zero selects the default.
 Correct unknown or duplicate fields in `runtime.builtin` in the replacement
 record. Use `permissions.mode: interactive` for manual approval. Omitting
 the mode enables automatic approval. Replace blank Connector tool names

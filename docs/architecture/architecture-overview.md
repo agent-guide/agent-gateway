@@ -802,7 +802,9 @@ new approval ID supplied by the runtime.
 #### Builtin execution
 
 The backend passes the admitted definition to `Host.ServeDefinition`.
-Each fresh or resumed segment has its own deadline. Both paths share
+Each fresh or resumed segment has its own deadline. The Agent validator
+rejects turn or approval timeouts outside the nonnegative whole seconds
+representable by `time.Duration`. Zero selects the default. Both paths share
 session serialization, per-Agent concurrency accounting across graph
 generations and terminal error mapping. A segment deadline during model
 execution produces a terminal `backend_timeout` error even when the provider

@@ -270,3 +270,20 @@ func TestRepairBuiltinIncompleteModelOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRepairBuiltinTimeoutOverflow(t *testing.T) {
+	for _, policy := range []string{
+		`"limits":{"turn_timeout_seconds":9223372037}`,
+		`"permissions":{"mode":"interactive","timeout_seconds":9223372037}`,
+	} {
+		raw := `{"id":"a","name":"a","routes":{"llm_route_ids":["r"]},"runtime":{"type":"builtin","builtin":{"model":{"llm_route_id":"r"},` + policy + `}}}`
+		records := []Record{{Family: "agents", ID: "a", Data: json.RawMessage(raw)}}
+		if issues := Inspect(records); len(issues) != 1 || issues[0].Field != "runtime.builtin" {
+			t.Fatalf("undetected timeout overflow in %s: %+v", policy, issues)
+		}
+		fixed := strings.Replace(raw, "9223372037", "600", 1)
+		if _, err := Apply(records, []Operation{{Family: "agents", ID: "a", Action: "replace", Data: json.RawMessage(fixed)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
