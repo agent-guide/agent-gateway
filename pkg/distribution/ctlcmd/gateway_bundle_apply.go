@@ -344,21 +344,33 @@ func applyVirtualKeys(ctx context.Context, client *adminclient.Client, bundle *b
 		return err
 	}
 	current := map[string]adminclient.VirtualKey{}
+	ambiguous := map[string]bool{}
 	for _, item := range items {
 		id := strings.TrimSpace(item.ID)
 		if id == "" {
-			record("virtual_key", item.Key, "error", fmt.Errorf("virtual_key with key %q has empty id", item.Key))
+			record("virtual_key", "", "error", fmt.Errorf("virtual_key has empty id"))
 			continue
 		}
-		if existing, exists := current[id]; exists && existing.Key != item.Key {
-			record("virtual_key", id, "error", fmt.Errorf("virtual_key id %q is ambiguous across keys %q and %q", id, existing.Key, item.Key))
+		if _, exists := current[id]; exists {
+			ambiguous[id] = true
+			record("virtual_key", id, "error", fmt.Errorf("virtual_key id %q is ambiguous", id))
 			continue
 		}
 		current[id] = item
 	}
 	for _, desired := range bundle.VirtualKeys {
 		id := desired.ID
-		item, ok := current[id]
+		lookupID := strings.TrimSpace(id)
+		if ambiguous[lookupID] {
+			continue
+		}
+		item, ok := current[lookupID]
+		// Bundle validation compares trimmed IDs, but Admin stores the exact ID.
+		// Never create a colliding key or change a different identity.
+		if ok && item.ID != id {
+			record("virtual_key", id, "error", fmt.Errorf("virtual_key id %q differs from an existing id only by whitespace", id))
+			continue
+		}
 		if !ok {
 			req := bundleVirtualKeyConfig(desired)
 			if _, err := client.CreateVirtualKey(ctx, req); err != nil {

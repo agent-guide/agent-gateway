@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -111,5 +112,59 @@ func TestApplyExtensionsPreservesLargeIntegerChanges(t *testing.T) {
 				t.Fatalf("writes=%d", writes)
 			}
 		})
+	}
+}
+
+func TestApplyVirtualKeysRejectsAmbiguousInventoryWithoutPrintingBearers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected write for ambiguous ID: %s", r.Method)
+		}
+		_, _ = w.Write([]byte(`{"items":[{"id":"vk","key":"secret-one"},{"id":" vk ","key":"secret-two"},{"id":"","key":"secret-three"}]}`))
+	}))
+	defer srv.Close()
+	client := adminclient.New(adminclient.Config{BaseURL: srv.URL})
+	bundle := &bundlepkg.GatewayBundle{VirtualKeys: []bundlepkg.BundleVirtualKey{{ID: "vk", Disabled: true}}}
+	var failures int
+	err := applyVirtualKeys(t.Context(), client, bundle, func(_, id, action string, err error) {
+		if action != "error" || err == nil {
+			t.Errorf("unexpected action %q", action)
+			return
+		}
+		failures++
+		if strings.Contains(id, "secret-") || strings.Contains(err.Error(), "secret-") {
+			t.Error("apply diagnostics contain a bearer value")
+		}
+	})
+	if err != nil || failures != 2 {
+		t.Fatalf("failures=%d, err=%v", failures, err)
+	}
+}
+
+func TestApplyVirtualKeysMatchesExactInventoryID(t *testing.T) {
+	for _, tc := range []struct{ stored, desired, action string }{
+		{"vk", " vk ", "error"},
+		{" vk ", "vk", "error"},
+		{" vk ", " vk ", "skip"},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				t.Errorf("unexpected %s for stored %q and desired %q", r.Method, tc.stored, tc.desired)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{map[string]string{"id": tc.stored, "key": "generated"}}})
+		}))
+		client := adminclient.New(adminclient.Config{BaseURL: srv.URL})
+		bundle := &bundlepkg.GatewayBundle{VirtualKeys: []bundlepkg.BundleVirtualKey{{ID: tc.desired}}}
+		var got string
+		err := applyVirtualKeys(t.Context(), client, bundle, func(_, _, action string, err error) {
+			got = action
+			if (err != nil) != (tc.action == "error") {
+				t.Errorf("unexpected action %q, error %v", action, err)
+			}
+		})
+		srv.Close()
+		if err != nil || got != tc.action {
+			t.Errorf("stored %q desired %q: action=%q, want %q, err=%v", tc.stored, tc.desired, got, tc.action, err)
+		}
 	}
 }
