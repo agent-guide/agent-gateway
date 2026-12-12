@@ -10,7 +10,8 @@ application managers; every internal, HTTP and Bundle entry must share them.
 Do not restore reference checking or multi-store mutations in HTTP handlers.
 Use the gateway's shared route and VirtualKey managers for all writes.
 A missing grant target or an attempt to enable a key that still requires
-a route grant returns HTTP 400.
+a route grant returns HTTP 400. Map a missing VirtualKey to HTTP 404
+from the manager result, including concurrent deletion during a write.
 AgentRoute requests and responses use `at` for Agent Turn Protocol and `a2a`
 for native A2A. An omitted or empty request protocol defaults to `at`.
 

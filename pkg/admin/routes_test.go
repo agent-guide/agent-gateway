@@ -1451,6 +1451,12 @@ func TestVirtualKeyCRUD(t *testing.T) {
 	if err != nil || !revoked.Disabled || !revoked.RouteGrantRequired || len(revoked.AllowedRouteIDs) != 0 {
 		t.Fatalf("route deletion did not revoke the key: %v", err)
 	}
+	for _, cold := range []bool{false, true} {
+		if cold {
+			g.VirtualKeyManager().Reset()
+		}
+		request(http.MethodPost, "/admin/virtual_keys", `{"id":"vk-test"}`, http.StatusConflict)
+	}
 	request(http.MethodPost, path+"/enable", "", http.StatusBadRequest)
 	request(http.MethodPut, path, `{"disabled":true,"route_grant_required":false}`, http.StatusOK)
 	request(http.MethodPut, path, `{"disabled":false,"allowed_route_ids":[]}`, http.StatusBadRequest)
@@ -1728,6 +1734,28 @@ func TestLLMRouteEnableDisable(t *testing.T) {
 	}
 	if enabled.Disabled {
 		t.Fatal("route disabled = true, want false")
+	}
+}
+
+func TestVirtualKeyUpdateAfterConcurrentDelete(t *testing.T) {
+	store := &testVirtualKeyStore{items: map[string]*virtualkeypkg.VirtualKey{
+		"vk": {ID: "vk", Key: "k"},
+	}}
+	var keys *virtualkeypkg.VirtualKeyManager
+	keys = virtualkeypkg.NewVirtualKeyManager(store, func(ctx context.Context, _ configmgr.MutationAction, id string, _ *virtualkeypkg.VirtualKey, apply func(context.Context) error) error {
+		// A delete wins the race before the update acquires its mutation lock.
+		if err := keys.Delete(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		return apply(ctx)
+	})
+	h := Handler{virtualKeyManager: keys}
+	req := httptest.NewRequest(http.MethodPut, "/admin/virtual_keys/vk", strings.NewReader(`{"disabled":true}`))
+	req.SetPathValue("id", "vk")
+	rec := httptest.NewRecorder()
+	h.handleUpdateVirtualKey(rec, req)
+	if rec.Code != http.StatusNotFound || store.items["vk"] != nil {
+		t.Fatalf("update after deletion returned %d, want 404 and no key", rec.Code)
 	}
 }
 

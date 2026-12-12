@@ -174,7 +174,9 @@ Example response:
 
 VirtualKey notes:
 
-- `id` is the stable management identifier
+- `id` is the stable management identifier. Creating a duplicate returns
+  HTTP 409 and preserves the existing bearer. Reading, replacing, deleting,
+  enabling or disabling a missing VirtualKey returns HTTP 404.
 - `key` is the bearer credential value clients must send on requests
 - `created_at` and `updated_at` are server-managed fields
 - `allowed_route_ids` grants access to existing LLM, MCP or Agent routes,

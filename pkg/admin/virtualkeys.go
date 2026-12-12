@@ -69,15 +69,12 @@ func (h *Handler) handleCreateVirtualKey(w http.ResponseWriter, r *http.Request)
 	}
 
 	if err := manager.Create(r.Context(), key); err != nil {
-		if writeControlPlaneError(w, err) {
-			return
-		}
-		_ = httpjson.Error(w, http.StatusInternalServerError, err.Error())
+		writeVirtualKeyError(w, err)
 		return
 	}
 	created, err := manager.GetByID(r.Context(), key.ID)
 	if err != nil {
-		_ = httpjson.Error(w, http.StatusInternalServerError, err.Error())
+		writeVirtualKeyError(w, err)
 		return
 	}
 	_ = httpjson.Write(w, http.StatusCreated, created)
@@ -92,11 +89,7 @@ func (h *Handler) handleGetVirtualKey(w http.ResponseWriter, r *http.Request) {
 
 	item, err := manager.GetByID(r.Context(), r.PathValue("id"))
 	if err != nil {
-		if errors.Is(err, virtualkeypkg.ErrVirtualKeyNotConfigured) {
-			_ = httpjson.Error(w, http.StatusNotFound, "virtual key not found")
-			return
-		}
-		_ = httpjson.Error(w, http.StatusInternalServerError, err.Error())
+		writeVirtualKeyError(w, err)
 		return
 	}
 	_ = httpjson.Write(w, http.StatusOK, virtualKeyViewFromKey(item))
@@ -135,25 +128,13 @@ func (h *Handler) handleUpdateVirtualKey(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if _, err := manager.GetByID(r.Context(), pathID); err != nil {
-		if errors.Is(err, virtualkeypkg.ErrVirtualKeyNotConfigured) {
-			_ = httpjson.Error(w, http.StatusNotFound, "virtual key not found")
-			return
-		}
-		_ = httpjson.Error(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
 	if err := manager.Update(r.Context(), key.ID, key); err != nil {
-		if writeControlPlaneError(w, err) {
-			return
-		}
-		_ = httpjson.Error(w, http.StatusInternalServerError, err.Error())
+		writeVirtualKeyError(w, err)
 		return
 	}
 	updated, err := manager.GetByID(r.Context(), key.ID)
 	if err != nil {
-		_ = httpjson.Error(w, http.StatusInternalServerError, err.Error())
+		writeVirtualKeyError(w, err)
 		return
 	}
 	_ = httpjson.Write(w, http.StatusOK, updated)
@@ -168,7 +149,7 @@ func (h *Handler) handleDeleteVirtualKey(w http.ResponseWriter, r *http.Request)
 
 	id := r.PathValue("id")
 	if err := manager.Delete(r.Context(), id); err != nil {
-		_ = httpjson.Error(w, http.StatusInternalServerError, err.Error())
+		writeVirtualKeyError(w, err)
 		return
 	}
 	_ = httpjson.Write(w, http.StatusOK, map[string]string{"status": "deleted", "id": id})
@@ -191,23 +172,31 @@ func (h *Handler) handleSetVirtualKeyDisabled(w http.ResponseWriter, r *http.Req
 
 	keyID := r.PathValue("id")
 	if err := manager.SetDisabled(r.Context(), keyID, disabled); err != nil {
-		if writeControlPlaneError(w, err) {
-			return
-		}
-		if errors.Is(err, virtualkeypkg.ErrVirtualKeyNotConfigured) {
-			_ = httpjson.Error(w, http.StatusNotFound, "virtual key not found")
-			return
-		}
-		_ = httpjson.Error(w, http.StatusInternalServerError, err.Error())
+		writeVirtualKeyError(w, err)
 		return
 	}
 
 	updated, err := manager.GetByID(r.Context(), keyID)
 	if err != nil {
-		_ = httpjson.Error(w, http.StatusInternalServerError, err.Error())
+		writeVirtualKeyError(w, err)
 		return
 	}
 	_ = httpjson.Write(w, http.StatusOK, virtualKeyViewFromKey(updated))
+}
+
+func writeVirtualKeyError(w http.ResponseWriter, err error) {
+	if writeControlPlaneError(w, err) {
+		return
+	}
+	if errors.Is(err, virtualkeypkg.ErrVirtualKeyExists) {
+		_ = httpjson.Error(w, http.StatusConflict, err.Error())
+		return
+	}
+	if errors.Is(err, virtualkeypkg.ErrVirtualKeyNotConfigured) {
+		_ = httpjson.Error(w, http.StatusNotFound, "virtual key not found")
+		return
+	}
+	_ = httpjson.Error(w, http.StatusInternalServerError, err.Error())
 }
 
 func virtualKeyViewFromKey(key virtualkeypkg.VirtualKey) VirtualKeyView {

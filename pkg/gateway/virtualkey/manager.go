@@ -14,6 +14,7 @@ import (
 var (
 	ErrVirtualKeyNotCarried    = errors.New("virtual key is not carried")
 	ErrVirtualKeyNotConfigured = errors.New("virtual key is not configured")
+	ErrVirtualKeyExists        = errors.New("virtual key id already exists")
 )
 
 type VirtualKeyListOptions struct {
@@ -192,6 +193,13 @@ func (m *VirtualKeyManager) Create(ctx context.Context, key VirtualKey) error {
 func (m *VirtualKeyManager) create(ctx context.Context, key VirtualKey) error {
 	m.mutations.Lock()
 	defer m.mutations.Unlock()
+	// Serialize the identity check with writes, including for keys that
+	// have not been loaded since startup.
+	if _, err := m.GetByID(ctx, key.ID); err == nil {
+		return ErrVirtualKeyExists
+	} else if !errors.Is(err, ErrVirtualKeyNotConfigured) {
+		return err
+	}
 	m.cacheFills.Lock()
 	err := m.base.Create(ctx, key)
 	m.cacheFills.Unlock()
