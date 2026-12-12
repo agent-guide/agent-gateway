@@ -125,29 +125,33 @@ func matchEndpoint(path string) endpoint {
 	return endpoint{operation: "transcript", method: http.MethodGet, sessionID: id}
 }
 
-func (h *handler) serveAgentTurn(w http.ResponseWriter, r *http.Request, backend agentexecution.Backend, a agentpkg.Agent) error {
+// Read through EOF before decoding so malformed input and unknown lengths
+// cannot hide a body limit violation behind an ordinary JSON error.
+func readAgentBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 	body := r.Body
 	if body == nil {
 		body = http.NoBody
 	}
-	var input io.Reader = http.MaxBytesReader(w, body, maxRequestBodyBytes)
+	return io.ReadAll(http.MaxBytesReader(w, body, maxRequestBodyBytes))
+}
+
+func (h *handler) serveAgentTurn(w http.ResponseWriter, r *http.Request, backend agentexecution.Backend, a agentpkg.Agent) error {
+	raw, err := readAgentBody(w, r)
 	// Builtin turns have a closed schema. Check the entire envelope so a
 	// repeated permission or nested outcome cannot replace a prior decision.
 	// Other runtimes may have case-sensitive maps in options.runtime.
-	if a.Runtime.Type == agentpkg.RuntimeTypeBuiltin {
-		raw, err := io.ReadAll(input)
-		if err == nil {
-			err = strictjson.ValidateStruct(raw, maxRequestBodyBytes, 64)
-		}
-		if err != nil {
-			return writeAgentRuntimePreStreamError(w, r, a, "turn", "", agentexecution.WrapError(agentexecution.ErrorInvalidRequest, "invalid turn request", err))
-		}
-		input = bytes.NewReader(raw)
+	if err == nil && a.Runtime.Type == agentpkg.RuntimeTypeBuiltin {
+		err = strictjson.ValidateStruct(raw, maxRequestBodyBytes, 64)
+	}
+	if err != nil {
+		setAgentOperationExtension(r.Context(), a, "turn", "", "error")
+		usage.SpanFromContext(r.Context()).AddAnnotation("error_type", string(agentexecution.ErrorInvalidRequest))
+		return httpjson.Error(w, dispatchhttp.RequestBodyErrorStatus(err, http.StatusBadRequest), "invalid request")
 	}
 	// The AgentRouteConfig wire accepts only the common fields plus the versioned
 	// options envelope; unknown top-level, envelope, or selected-runtime
 	// fields fail with unsupported_option instead of being ignored (§6.5).
-	req, err := agentexecution.DecodeTurnRequest(input)
+	req, err := agentexecution.DecodeTurnRequest(bytes.NewReader(raw))
 	if err != nil {
 		return writeAgentRuntimePreStreamError(w, r, a, "turn", "", err)
 	}
@@ -255,11 +259,7 @@ func serveAgentPermission(w http.ResponseWriter, r *http.Request, backend agente
 	if !ok || !caps.Permissions.Interactive || caps.Permissions.ResumeMode != agentexecution.PermissionResumeActiveStream {
 		return writeAgentRuntimePreStreamError(w, r, a, "permission", "", agentexecution.NewError(agentexecution.ErrorCapabilityNotSupported, "permission resolution is not supported on this route"))
 	}
-	body := r.Body
-	if body == nil {
-		body = http.NoBody
-	}
-	payload, err := io.ReadAll(http.MaxBytesReader(w, body, maxRequestBodyBytes))
+	payload, err := readAgentBody(w, r)
 	var decision *agentexecution.PermissionDecision
 	if err == nil {
 		err = strictjson.DecodeStruct(payload, &decision, maxRequestBodyBytes, 64)

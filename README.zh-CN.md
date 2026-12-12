@@ -192,6 +192,8 @@ LogicalModel（共享候选选择与 fallback）。同一路由不能混用两�
 `null` 或含未知、重复字段时，接口返回 HTTP 400 并保留原有授权。
 Admin 和 Bundle 均将仅大小写不同的 VirtualKey 字段视为重复字段。
 
+Agent Turn Protocol 的 `/turn` 和 `/permission` 请求体超过 4 MiB 时返回 HTTP 413。
+
 Admin 和 Agent 路由拒绝含未知或
 重复字段的审批决定，Admin 也会拒绝 `null` 请求体。更正后可重新提交。
 终止错误事件保留会话事件中的 `session_id` 和恢复审批时的 `request_id`。

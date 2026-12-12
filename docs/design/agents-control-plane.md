@@ -654,8 +654,8 @@ GET  /<agent-route>/sessions
 GET  /<agent-route>/sessions/{session_id}/transcript
 ```
 
-`POST /<agent-route>/permission` validates the entire JSON request body before
-resolving a permission. Requests over 4 MiB return 413. Malformed JSON and
+`POST /<agent-route>/turn` and `POST /<agent-route>/permission` validate the
+complete request body before execution. Requests over 4 MiB return 413. Malformed JSON and
 trailing JSON values return 400.
 
 ACP-specific optional fields and capabilities continue through the adapter. Likewise,

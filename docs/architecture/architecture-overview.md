@@ -783,6 +783,9 @@ An ACP Agent owns its execution config under `Agent.runtime.acp`, and
 diagnostics, and attribution. Native `/admin/acp/runtime` diagnostics remain
 Agent-keyed.
 
+Agent Turn Protocol reads up to 4 MiB for `/turn` and `/permission`.
+Larger bodies return HTTP 413 before runtime dispatch, including requests
+without a declared length.
 The sequencer fills missing terminal
 session and request IDs from that segment’s session event, preserving any
 new approval ID supplied by the runtime.

@@ -113,3 +113,24 @@ func TestAgentRouteSessionReadsCanDiscoverCapabilities(t *testing.T) {
 		t.Fatalf("first transcript status=%d body=%s err=%v", transcript.Code, transcript.Body, err)
 	}
 }
+
+func TestOversizedTurnIsRejectedBeforeDispatch(t *testing.T) {
+	// Include a complete valid object in the first 4 MiB, then overflow
+	// while checking for the end of an unknown-length request.
+	const turn = `{"input":"hi"}`
+	raw := turn + strings.Repeat(" ", maxRequestBodyBytes+1-len(turn))
+	for _, runtime := range []string{agentpkg.RuntimeTypeBuiltin, agentpkg.RuntimeTypeACP, agentpkg.RuntimeTypeHTTP} {
+		t.Run(runtime, func(t *testing.T) {
+			a := agentpkg.Agent{ID: "worker", Runtime: agentpkg.Runtime{Type: runtime}}
+			req := httptest.NewRequest(http.MethodPost, "/turn", strings.NewReader(raw))
+			req.ContentLength = -1
+			rec := httptest.NewRecorder()
+			if err := (&handler{}).serveAgentTurn(rec, req, nil, a); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != http.StatusRequestEntityTooLarge {
+				t.Fatalf("oversize status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}

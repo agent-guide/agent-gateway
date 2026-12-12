@@ -291,6 +291,7 @@ http://127.0.0.1:8080 {
 	agent_route_dispatcher {
 		# LLM bodies default to 16 MiB. Optional 64 MiB override (integer bytes):
 		# max_llm_request_body_bytes 67108864
+		# AT /turn and /permission have a separate 4 MiB body limit (HTTP 413).
 		# The `agent` option serves Agent Turn Protocol (at) for all Agent runtimes
 		# and native A2A (a2a) for HTTP Agents. Set protocol to at or a2a when
 		# creating routes through Admin or a GatewayBundle. A2A Card GET is public.

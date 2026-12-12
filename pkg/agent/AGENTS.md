@@ -32,6 +32,7 @@ merge them or extend the Agent policy to other runtimes in this refactoring.
   `AgentGateway` registers the shipping ACP and builtin adapters during
   bootstrap. Public ACP/builtin turns enter through Agent Turn Protocol
   (`protocol: at`) routes and share the run sequencer and identity bridge.
+  AT enforces the 4 MiB request limit before turn and permission decoding.
   Preserve session and resume IDs from the backend session event on
   synthesized terminals. Keep explicit new approval IDs intact.
   Only cursor-owning backends persist a continuation on permission_required.

@@ -345,6 +345,8 @@ Important current directives:
   fingerprints. Offline export converts legacy Agents using built-in adapters.
   Custom executables and reserved-name overrides require explicit repairs.
 - `agent_route_dispatcher` uses `llm_api <name>`, `mcp`, and `agent`
+- Agent Turn Protocol `/turn` and `/permission` reject bodies over 4 MiB
+  with HTTP 413, including unknown lengths.
 - dispatcher `max_llm_request_body_bytes` (Caddyfile/Caddy JSON) and standalone
   `--max-llm-request-body-bytes` bound the received LLM JSON body. Omitted/zero
   uses 16 MiB; negative values fail validation. Keep the host settings aligned,
