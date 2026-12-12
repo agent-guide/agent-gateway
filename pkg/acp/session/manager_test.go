@@ -718,3 +718,40 @@ func TestRetireOwnerClosesIdleAndDrainsActive(t *testing.T) {
 		t.Fatal("reap touched an unrelated owner instance")
 	}
 }
+
+func TestFreshTurnDoesNotRedirectExplicitSession(t *testing.T) {
+	m := newTestManager()
+	defer m.Close()
+	cfg := testRuntimeConfig(t)
+	cfg.Normalize()
+	turn := func(id string, fresh bool) string {
+		t.Helper()
+		var sessionID string
+		req := TurnRequest{ThreadID: "thread", SessionID: id, FreshSession: fresh, Input: "hi"}
+		err := m.serveTurn(t.Context(), cfg, req, func(ev TurnEvent) error {
+			if ev.Event == "session" {
+				sessionID = ev.SessionID
+			}
+			return nil
+		}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sessionID
+	}
+	if got := turn("previous", false); got != "previous" {
+		t.Fatalf("loaded %q", got)
+	}
+	if got := turn("previous", true); got != "sess-1" {
+		t.Fatalf("fresh session = %q", got)
+	}
+	if got := turn("previous", false); got != "previous" {
+		t.Fatalf("previous session redirected to %q", got)
+	}
+	if got := turn("sess-1", false); got != "sess-1" {
+		t.Fatalf("new session resumed as %q", got)
+	}
+	if n := len(m.ListInstances()); n != 2 {
+		t.Fatalf("got %d pooled instances, want 2", n)
+	}
+}

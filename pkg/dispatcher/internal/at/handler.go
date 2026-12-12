@@ -203,8 +203,14 @@ func (h *handler) serveAgentTurn(w http.ResponseWriter, r *http.Request, backend
 	result, serveErr := sequencer.ServeSegment(r.Context(), backend, a, req, emit)
 	dispatchhttp.LogRequestPhase(h.logger, "dispatcher: agent run completed", r,
 		zap.Int64("duration_ms", time.Since(segmentStart).Milliseconds()), zap.Bool("success", serveErr == nil && outcome.Load().(string) != "cancelled" && outcome.Load().(string) != "error"), zap.String("outcome", outcome.Load().(string)))
+	// Keep the ACP session ID published by the backend when a fresh
+	// session replaces the one requested at dispatch.
+	sessionID := req.SessionID
+	if a.Runtime.Type == agentpkg.RuntimeTypeACP {
+		sessionID = ""
+	}
 	if serveErr != nil {
-		setAgentOperationExtension(r.Context(), a, "turn", req.SessionID, "error")
+		setAgentOperationExtension(r.Context(), a, "turn", sessionID, "error")
 		code, _ := agentexecution.ErrorCodeOf(serveErr)
 		if !result.Started {
 			usage.SpanFromContext(r.Context()).AddAnnotation("error_type", string(code))
@@ -213,7 +219,7 @@ func (h *handler) serveAgentTurn(w http.ResponseWriter, r *http.Request, backend
 		usage.SpanFromContext(r.Context()).AddAnnotation("error_type", string(code))
 	}
 	if serveErr == nil || outcome.Load().(string) == "cancelled" {
-		setAgentOperationExtension(r.Context(), a, "turn", req.SessionID, outcome.Load().(string))
+		setAgentOperationExtension(r.Context(), a, "turn", sessionID, outcome.Load().(string))
 	}
 	return nil
 }

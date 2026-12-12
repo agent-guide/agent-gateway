@@ -487,6 +487,7 @@ func TestDispatchAgentRouteEndToEnd(t *testing.T) {
 // BootstrapOptions.ACPRuntime. It captures the owner key, translated runtime
 // config, and turn request, and emits a minimal native event sequence.
 type agentRouteACPRuntime struct {
+	sessionID   string
 	stopReason  string
 	owner       string
 	cfg         acpsession.Config
@@ -496,7 +497,11 @@ type agentRouteACPRuntime struct {
 
 func (r *agentRouteACPRuntime) ServeConfiguredTurn(_ context.Context, owner string, cfg acpsession.Config, req acpsession.TurnRequest, emit acpsession.EventSink) error {
 	r.owner, r.cfg, r.req = owner, cfg, req
-	if err := emit(acpsession.TurnEvent{Event: agentexecution.EventSession, SessionID: "native-session"}); err != nil {
+	sessionID := r.sessionID
+	if sessionID == "" {
+		sessionID = "native-session"
+	}
+	if err := emit(acpsession.TurnEvent{Event: agentexecution.EventSession, SessionID: sessionID}); err != nil {
 		return err
 	}
 	if err := emit(acpsession.TurnEvent{Event: agentexecution.EventContent, Text: "acp answer"}); err != nil {
@@ -637,6 +642,19 @@ func TestDispatchAgentRouteACPTurnSuccess(t *testing.T) {
 		turnEvent.ThreadID != "thread-1" || turnEvent.SessionID != "native-session" {
 		t.Fatalf("typed acp extension = %+v", turnEvent)
 	}
+
+	native.sessionID = "new-session"
+	fresh := `{"input":"restart","session_id":"native-session","options":{"version":"v1","runtime":{"thread_id":"thread-1","fresh_session":true}}}`
+	freshReq := httptest.NewRequest(http.MethodPost, "/agents/acp/turn", strings.NewReader(fresh))
+	freshRec := httptest.NewRecorder()
+	if err := handler.Dispatch(freshRec, freshReq, nil); err != nil || freshRec.Code != http.StatusOK {
+		t.Fatalf("fresh turn: %v %s", err, freshRec.Body.String())
+	}
+	freshEvents := eventsOfType[usage.ACPUsageEvent](sink.events)
+	if got := freshEvents[len(freshEvents)-1].SessionID; got != native.sessionID {
+		t.Fatalf("fresh session attributed to %q, want %q", got, native.sessionID)
+	}
+	native.sessionID = ""
 
 	for _, reason := range []string{"cancelled", "permission_required"} {
 		native.stopReason = reason

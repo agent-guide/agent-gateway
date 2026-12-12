@@ -288,6 +288,11 @@ func (m *Manager) serveTurn(ctx context.Context, cfg Config, req TurnRequest, em
 	defer func() { finish(errors.Join(turnErr, diagnosticErr)) }()
 	req.ThreadID = strings.TrimSpace(req.ThreadID)
 	req.SessionID = strings.TrimSpace(req.SessionID)
+	if req.FreshSession {
+		// session/new returns a different wire ID. Never pool its process under
+		// the previous session's explicit address.
+		req.SessionID = ""
+	}
 	req.Input = strings.TrimSpace(req.Input)
 	if req.ThreadID == "" {
 		return fmt.Errorf("thread_id is required")

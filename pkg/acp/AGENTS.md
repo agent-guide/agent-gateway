@@ -75,6 +75,8 @@ status belong in `docs/architecture/acp-architecture.md`.
 - Preserve the shared HTTP error contract: missing Agent is `404`,
   client-correctable input represented by `acpsession.ErrInvalidRequest` is
   `400`, and agent/transport failure is `502`.
+- A fresh turn uses the thread scope even if an old session ID is supplied.
+  Keep explicit session bindings and usage aligned with native IDs.
 - Pool changes must preserve dead-instance eviction, idle cleanup, instance
   caps, and scope rebind: a session-addressed turn adopts the live instance
   already bound to that session rather than spawning a second process.
