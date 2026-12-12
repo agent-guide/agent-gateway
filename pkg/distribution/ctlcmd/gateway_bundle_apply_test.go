@@ -55,6 +55,17 @@ func TestProviderConfigsEqualComparesOptionValuesOnTheWire(t *testing.T) {
 	if providerConfigsEqual(current, desired) {
 		t.Error("comparison rounded away an integer change")
 	}
+	current.Options = map[string]any{"nested": []any{1.0, map[string]any{"max_tokens": 1000}, 0.125}}
+	desired.Options = map[string]any{"nested": []any{json.Number("1.0"), map[string]any{"max_tokens": json.Number("1e3")}, json.Number("125e-3")}}
+	if !providerConfigsEqual(current, desired) {
+		t.Fatal("equivalent decimal and exponent forms forced an update")
+	}
+	for _, value := range []any{"0.125", nil, json.Number("0.125000000000000001")} {
+		desired.Options["nested"].([]any)[2] = value
+		if providerConfigsEqual(current, desired) {
+			t.Fatalf("missed option change to %#v", value)
+		}
+	}
 }
 
 func TestApplyAgentRoutesStripsExportedManagedTimestamps(t *testing.T) {

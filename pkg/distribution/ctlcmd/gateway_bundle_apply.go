@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"math/big"
 	"reflect"
 	"sort"
 	"strings"
@@ -409,9 +411,43 @@ func providerConfigsEqual(a, b provider.ProviderConfig) bool {
 	// unchanged provider would invalidate its runtime fingerprint.
 	a.CreatedAt, a.UpdatedAt = time.Time{}, time.Time{}
 	b.CreatedAt, b.UpdatedAt = time.Time{}, time.Time{}
-	// Bundle options use json.Number, while Admin returns float64. Compare
-	// their JSON values without rounding the desired numbers through float64.
-	return sameConfigJSON(a, b)
+	// Admin can return 1 or 1000 for Bundle options written as 1.0 or 1e3.
+	// Marshal for deterministic field order and omitempty semantics, then
+	// compare differing number tokens without rounding through float64.
+	left, err := json.Marshal(a)
+	if err != nil {
+		return false
+	}
+	right, err := json.Marshal(b)
+	if err != nil {
+		return false
+	}
+	if bytes.Equal(left, right) {
+		return true
+	}
+	x, y := json.NewDecoder(bytes.NewReader(left)), json.NewDecoder(bytes.NewReader(right))
+	x.UseNumber()
+	y.UseNumber()
+	for {
+		l, le := x.Token()
+		r, re := y.Token()
+		if le != nil || re != nil {
+			return le == io.EOF && re == io.EOF
+		}
+		if l == r {
+			continue
+		}
+		ln, lok := l.(json.Number)
+		rn, rok := r.(json.Number)
+		if !lok || !rok {
+			return false
+		}
+		lv, lok := new(big.Rat).SetString(ln.String())
+		rv, rok := new(big.Rat).SetString(rn.String())
+		if !lok || !rok || lv.Cmp(rv) != 0 {
+			return false
+		}
+	}
 }
 
 func sameConfigJSON[T any](current, desired T) bool {
