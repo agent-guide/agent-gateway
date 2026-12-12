@@ -6,29 +6,23 @@ command, not from `agw version`, which reports the embedded Caddy version.
 
 ## Select a preview explicitly
 
-Choose the exact tag when downloading a preview; GitHub's latest-release
-selection and container `latest` tags select stable releases. For example,
-download the macOS arm64 preview archive and its matching checksums with:
+Starting with [v0.8.0-preview.3](https://github.com/agent-guide/agent-gateway/releases/tag/v0.8.0-preview.3),
+previews provide source archives only. Download the ZIP or tar.gz for the exact
+tag. With the Go toolchain from `go.mod` and Make installed, you can build the
+gateway, daemon and CLI locally.
 
 ```sh
-version=0.8.0-preview.1
-asset=agent-gateway-v${version}-darwin-arm64.tar.gz
-base=https://github.com/agent-guide/agent-gateway/releases/download/v${version}
-curl -LO "$base/$asset"
-curl -LO "$base/SHA256SUMS"
-grep " $asset\$" SHA256SUMS | shasum -a 256 -c -
-tar -xzf "$asset"
-cd "${asset%.tar.gz}"
+version=0.8.0-preview.3
+curl -fL "https://github.com/agent-guide/agent-gateway/archive/refs/tags/v${version}.tar.gz" -o "agent-gateway-${version}.tar.gz"
+tar -xzf "agent-gateway-${version}.tar.gz"
+cd "agent-gateway-${version}"
+make build
+./agw manifest
 ```
 
-Use `linux-amd64`, `linux-arm64` or `darwin-amd64` for other supported hosts;
-Linux can use `sha256sum -c -`. All three binary manifests must report
-`0.8.0-preview.1`. The container tag is
-`ghcr.io/agent-guide/agent-gateway:v0.8.0-preview.1`; the first-run asset is
-`agent-gateway-first-run-v0.8.0-preview.1.tar.gz` from the same release.
-Read the [upgrade steps](upgrade.md#upgrading-to-v080-preview1) before opening
-an existing database. Then follow the installation and authentication steps
-below using the chosen preview instead of the stable example version.
+Check for `0.8.0-preview.3` in the manifest and read the
+[upgrade steps](upgrade.md) before opening an existing database. GitHub's
+latest release and container `latest` tags continue to select stable versions.
 
 ## Download and verify an archive
 

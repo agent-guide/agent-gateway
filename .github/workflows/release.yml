@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing immutable preview tag to resume
+        description: Historical preview tag with published images to resume
         required: true
       source_run_id:
         description: Release run whose only failure was first-run packaging
@@ -39,13 +39,7 @@ jobs:
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Validate tag and manifest identity
+      - name: Validate tag, release notes and source version
         id: version
         shell: bash
         run: |
@@ -63,6 +57,45 @@ jobs:
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
           test -s "docs/releases/$GITHUB_REF_NAME.md"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          grep -Fxq "RELEASE_VERSION?=$version" Makefile
+          grep -Fq "const version = \"$version\"" pkg/distribution/assembly.go
+
+  publish-preview:
+    needs: preflight
+    if: needs.preflight.outputs.prerelease == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish only the source archives provided by GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false \
+            --title "$GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md" \
+            --target "$GITHUB_SHA"
+
+  verify-stable:
+    needs: preflight
+    if: needs.preflight.outputs.prerelease == 'false'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Validate manifest identity
+        shell: bash
+        env:
+          version: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
           go run ./cmd/agwd manifest > "$RUNNER_TEMP/runtime-manifest.json"
           jq -e --arg version "$version" \
             '.edition.version == $version and all(.modules[]; .version == $version)' \
@@ -81,7 +114,7 @@ jobs:
         run: make test-extension-consumer-candidate COMMUNITY_COMMIT="$GITHUB_SHA"
 
   archives:
-    needs: preflight
+    needs: [preflight, verify-stable]
     strategy:
       fail-fast: false
       matrix:
@@ -121,7 +154,7 @@ jobs:
           retention-days: 7
 
   images:
-    needs: preflight
+    needs: [preflight, verify-stable]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -295,7 +328,7 @@ jobs:
         run: test "$GATEWAY_OUTCOME" = success && test "$FIXTURE_OUTCOME" = success
 
   source-sbom:
-    needs: preflight
+    needs: [preflight, verify-stable]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

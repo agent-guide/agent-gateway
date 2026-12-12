@@ -59,6 +59,9 @@ func TestReleaseWorkflowPreviewPolicy(t *testing.T) {
 	}
 	var classify string
 	for _, step := range preflight.Steps {
+		if step.ID != "version" && !strings.HasPrefix(step.Uses, "actions/checkout@") {
+			t.Fatal("preflight must only check out and validate the tagged source")
+		}
 		if step.ID == "version" {
 			var found bool
 			classify, _, found = strings.Cut(step.Run, "test -s ")
@@ -105,6 +108,32 @@ func TestReleaseWorkflowPreviewPolicy(t *testing.T) {
 				t.Fatalf("classification = %q, want %q", got, want)
 			}
 		})
+	}
+	preview := workflow.Jobs["publish-preview"]
+	if !slices.Equal(preview.Needs, []string{"preflight"}) || preview.If != "needs.preflight.outputs.prerelease == 'true'" {
+		t.Fatal("source publication must require a validated preview tag")
+	}
+	if len(preview.Steps) != 2 || !strings.HasPrefix(preview.Steps[0].Uses, "actions/checkout@") {
+		t.Fatal("preview publication must only check out source and create the prerelease")
+	}
+	// Capture the actual argument list. Any positional asset would add a download
+	// alongside GitHub's automatically generated ZIP and tar.gz archives.
+	cmd := exec.Command("bash", "-eu", "-c", "gh() { printf '%s\\n' \"$@\"; }\n"+preview.Steps[1].Run)
+	cmd.Env = []string{"GITHUB_REF_NAME=v0.8.0-preview.9", "GITHUB_SHA=abc123"}
+	args, err := cmd.CombinedOutput()
+	want := []string{"release", "create", "v0.8.0-preview.9", "--verify-tag", "--prerelease", "--latest=false",
+		"--title", "v0.8.0-preview.9", "--notes-file", "docs/releases/v0.8.0-preview.9.md", "--target", "abc123"}
+	if err != nil || string(args) != strings.Join(want, "\n")+"\n" {
+		t.Fatalf("unexpected preview publication command: %v\n%s", err, args)
+	}
+	stable := workflow.Jobs["verify-stable"]
+	if !slices.Equal(stable.Needs, []string{"preflight"}) || stable.If != "needs.preflight.outputs.prerelease == 'false'" {
+		t.Fatal("compiled release checks must require a stable tag")
+	}
+	for _, name := range []string{"archives", "images", "source-sbom"} {
+		if !slices.Contains(workflow.Jobs[name].Needs, "verify-stable") {
+			t.Errorf("%s must require stable verification", name)
+		}
 	}
 	publish := workflow.Jobs["publish-release"]
 	if !slices.Contains(publish.Needs, "preflight") {

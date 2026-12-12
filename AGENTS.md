@@ -61,8 +61,9 @@ must be labeled as roadmap on the pages.
 ## Build & Run
 
 Releases use `vX.Y.Z-preview.N` or stable `vX.Y.Z` tags with matching
-`docs/releases/<tag>.md`. Both run the same release gates; previews are GitHub
-prereleases and never advance GitHub/container `latest`. See
+`docs/releases/<tag>.md`. Previews publish only GitHub's source archives as
+prereleases and never advance GitHub/container `latest`. Stable tags run the
+full binary, container and first-run release gates. See
 `docs/development/README.md` for candidate preparation.
 
 Offline configuration inspection, repair batch export, and transactional repairs use

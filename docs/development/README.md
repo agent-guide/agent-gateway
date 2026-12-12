@@ -8,9 +8,8 @@ Current development pages:
 
 ## Release verification
 
-Use two release forms: `vX.Y.Z-preview.N` for evaluation and `vX.Y.Z` for a
-stable release. A stable version can follow any preview directly; alpha, beta
-and rc stages are not required. Each tag runs the same automated release gates.
+Use `vX.Y.Z-preview.N` for evaluation and `vX.Y.Z` for a stable release.
+A stable version can follow any preview directly.
 
 For each candidate, update the Community version in
 `pkg/distribution/assembly.go` and its version test, the Makefile release
@@ -19,21 +18,24 @@ changes since the preceding published release, migration steps, known limits
 and verification evidence; update the release index and remove those entries
 from `unreleased.md`. Keep README language versions aligned.
 
-Commit the candidate, run the checks below plus `make verify-adoption` and
+Push the version tag only when ready to publish. The workflow checks the tag,
+commit, release notes, Makefile and Community version. Starting with
+`v0.8.0-preview.3`, preview tags publish a GitHub prerelease with only the
+automatic ZIP and tar.gz source downloads. The preview workflow skips
+compilation and image publishing and leaves all `latest` pointers unchanged.
+Check that both archives contain the tagged source.
+
+For stable releases, run the checks below plus `make verify-adoption` and
 `make verify-release-archive`, and validate the exact commit with the immutable
-consumer gate. Push the version tag only when preparing to publish. The release
-workflow validates the tag, checks manifests against it and requires matching
-release notes. It publishes preview tags as GitHub prereleases with explicit
-version/SHA image tags, without moving GitHub's latest release or either
-container `latest`. Stable tags can advance `latest` after public verification.
-
-Before tagging, also run `make verify-first-run-archive` with immutable
+consumer gate. Before tagging, also run `make verify-first-run-archive` with immutable
 `GATEWAY_IMAGE_REF` and `FIXTURE_IMAGE_REF` values. Packaging pins those digests
-even when the source walkthrough defaults to a different stable version.
+even when the source walkthrough defaults to a different stable version. Stable
+tags also check both manifests and can advance `latest` after public verification.
 
-Never move a tag that has become publicly downloadable. If the only failed
-release step is first-run packaging, the Release workflow's manual dispatch can
-resume a preview using the original run ID, tag and two verified image digests.
+Never move a tag that has become publicly downloadable. For historical previews
+that published images, if the only failed release step is first-run packaging,
+the Release workflow's manual dispatch can resume publication using the original
+run ID, tag and two verified image digests.
 Run it from a revision containing the packaging fix. Recovery verifies the
 original source/archive/image gates, retains the tagged runtime source and
 artifacts, checks the public image identities, rebuilds only the first-run
