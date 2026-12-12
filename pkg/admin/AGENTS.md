@@ -14,6 +14,8 @@ repeated fields, including case variants, before the manager sees a replacement 
 A missing grant target or an attempt to enable a key that still requires
 a route grant returns HTTP 400. Map a missing VirtualKey to HTTP 404
 from the manager result, including concurrent deletion during a write.
+Reject null, unknown or repeated fields in Admin permission decisions before
+invoking a resolver. A malformed request must leave the approval pending.
 AgentRoute requests and responses use `at` for Agent Turn Protocol and `a2a`
 for native A2A. An omitted or empty request protocol defaults to `at`.
 

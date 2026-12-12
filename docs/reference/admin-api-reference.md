@@ -345,6 +345,9 @@ Logical run cancellation and permission decisions use the common Agent
 endpoints. The builtin runtime family is diagnostic only; it does not expose a
 second session-keyed control operation.
 
+Submit an Admin decision as a JSON object. A null body or unknown or
+duplicate field returns HTTP 400 and leaves the request open for correction.
+
 ## Metrics
 
 - `GET /admin/metrics`

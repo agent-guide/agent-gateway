@@ -786,6 +786,8 @@ Agent-keyed.
 The sequencer fills missing terminal
 session and request IDs from that segment’s session event, preserving any
 new approval ID supplied by the runtime.
+Admin rejects null bodies and unknown or
+repeated decision fields before contacting the broker.
 
 ## Linked module configuration
 

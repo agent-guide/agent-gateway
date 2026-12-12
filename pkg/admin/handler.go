@@ -11,6 +11,7 @@ import (
 	"github.com/agent-guide/agent-gateway/internal/httpcapture"
 	"github.com/agent-guide/agent-gateway/internal/httplog"
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
+	"github.com/agent-guide/agent-gateway/internal/strictjson"
 	acpsession "github.com/agent-guide/agent-gateway/pkg/acp/session"
 	agentpkg "github.com/agent-guide/agent-gateway/pkg/agent"
 	builtinpkg "github.com/agent-guide/agent-gateway/pkg/agent/builtin"
@@ -31,6 +32,25 @@ import (
 
 // MaxRequestBodyBytes is the shared received-byte limit for every Admin route.
 const MaxRequestBodyBytes = 4 * 1024 * 1024
+
+// A missing grant list or decision list carries policy meaning. Reject null
+// and ambiguous fields before applying defaults to these closed schemas.
+func decodeAdminObject[T any](r *http.Request, name string) (T, error) {
+	defer r.Body.Close()
+	var zero T
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return zero, err
+	}
+	var value *T
+	if err := strictjson.DecodeStruct(body, &value, MaxRequestBodyBytes, 64); err != nil {
+		return zero, err
+	}
+	if value == nil {
+		return zero, fmt.Errorf("%s must be an object", name)
+	}
+	return *value, nil
+}
 
 // Handler handles Admin API requests under /admin/.
 type Handler struct {

@@ -142,11 +142,25 @@ func TestResolveBuiltinAgentPermissionRequiresNewStreamResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &Handler{agentManager: agentpkg.NewManager(store), runtimeRegistry: registry}
-	req := httptest.NewRequest(http.MethodPost, "/admin/agents/a1/permissions/perm-1", strings.NewReader(`{"outcome":"allow"}`))
-	req.SetPathValue("id", "a1")
-	req.SetPathValue("request_id", "perm-1")
-	rec := httptest.NewRecorder()
-	h.handleResolveAgentPermission(rec, req)
+	submit := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/admin/agents/a1/permissions/perm-1", strings.NewReader(body))
+		req.SetPathValue("id", "a1")
+		req.SetPathValue("request_id", "perm-1")
+		rec := httptest.NewRecorder()
+		h.handleResolveAgentPermission(rec, req)
+		return rec
+	}
+	for _, body := range []string{
+		`null`,
+		`{"decision":[{"action_id":"a","outcome":"allow"}]}`,
+		`{"decisions":[{"call_id":"a","outcome":"allow"}]}`,
+		`{"decisions":[{"action_id":"a","outcome":"deny","Outcome":"allow"}]}`,
+	} {
+		if rec := submit(body); rec.Code != http.StatusBadRequest || backend.resolved {
+			t.Fatalf("invalid decision %s: status=%d resolved=%v", body, rec.Code, backend.resolved)
+		}
+	}
+	rec := submit(`{"decisions":[{"action_id":"a","outcome":"allow"}]}`)
 	if rec.Code != http.StatusOK || !backend.resolved {
 		t.Fatalf("status=%d resolved=%v body=%s", rec.Code, backend.resolved, rec.Body.String())
 	}

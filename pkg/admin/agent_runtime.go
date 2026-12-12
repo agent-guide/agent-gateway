@@ -169,8 +169,8 @@ func (h *Handler) handleResolveAgentPermission(w http.ResponseWriter, r *http.Re
 	span := h.beginAgentControlAudit(r, a, "permission", runID, sessionID, pathID)
 	auditStatus, auditError := http.StatusOK, ""
 	defer func() { finishAgentControlAudit(span, a.Runtime.Type, auditStatus, auditError) }()
-	var decision agentexecution.PermissionDecision
-	if err := httpjson.Decode(r, &decision); err != nil {
+	decision, err := decodeAdminObject[agentexecution.PermissionDecision](r, "permission decision")
+	if err != nil {
 		auditStatus, auditError = http.StatusBadRequest, string(agentexecution.ErrorInvalidRequest)
 		writeRuntimeError(w, agentexecution.NewError(agentexecution.ErrorInvalidRequest, "invalid permission decision"))
 		return
