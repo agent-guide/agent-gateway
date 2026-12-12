@@ -2,6 +2,7 @@ package openai
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	einojsonschema "github.com/eino-contrib/jsonschema"
@@ -75,6 +76,7 @@ type ToolDefinition struct {
 type ToolFunction struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
+	Strict      *bool           `json:"strict,omitempty"`
 	Parameters  json.RawMessage `json:"parameters,omitempty"`
 }
 
@@ -152,6 +154,40 @@ func (c *Converter) ToInternal(req *ChatCompletionRequest) *provider.ChatRequest
 		Messages: msgs,
 		Options:  opts,
 	}
+}
+
+// Only requests with explicit strictness need native tool replay. Keep the
+// whole ordered array, including sibling tools and their original schemas.
+func strictToolState(req *ChatCompletionRequest, body []byte) (*provider.ProtocolState, error) {
+	if !slices.ContainsFunc(req.Tools, func(tool ToolDefinition) bool { return tool.Function.Strict != nil }) {
+		return nil, nil
+	}
+	var raw struct {
+		Tools []json.RawMessage `json:"tools"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, err
+	}
+	requirements, err := provider.NewProtocolRequirementSet(map[provider.ProtocolFeature][]provider.RequirementReason{
+		provider.FeatureOpenAIChatStrictTools: {provider.ReasonOpenAIChatStrictTools},
+	})
+	if err != nil {
+		return nil, err
+	}
+	state := &provider.ProtocolState{Requirements: requirements}
+	for i, tool := range raw.Tools {
+		state.Envelopes = append(state.Envelopes, provider.NativeEnvelope{
+			Dialect: provider.ProtocolDialectOpenAIChat, Scope: provider.NativeScopeRequest, Kind: provider.NativeKindToolDefinition,
+			Location: provider.NativeLocation{ToolIndex: i}, Raw: tool,
+		})
+	}
+	if len(req.ToolChoice) > 0 {
+		state.Envelopes = append(state.Envelopes, provider.NativeEnvelope{
+			Dialect: provider.ProtocolDialectOpenAIChat, Scope: provider.NativeScopeRequest, Kind: provider.NativeKindToolChoice,
+			Raw: append(json.RawMessage(nil), req.ToolChoice...),
+		})
+	}
+	return state, nil
 }
 
 func chatExtraFields(req *ChatCompletionRequest) *provider.ChatExtraFields {

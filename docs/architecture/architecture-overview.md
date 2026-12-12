@@ -553,6 +553,13 @@ accept but ignore `codex`. Anthropic, Gemini and Ollama ignore this option witho
 strict validation. This setting is distinct from route ingress protocol and ACP
 runtime type; see the [support matrix](../design/provider-compatibility.md).
 
+Chat Completions treats an explicit `function.strict` boolean as a request
+requirement named `openai.chat.strict_tools`. The dispatcher attaches it to
+both route selection and the request protocol state. Only the `openai`
+provider advertises this feature. It sends the original ordered tool array
+and tool choice for both streaming and non-streaming requests. Tools with
+omitted or null strictness retain normal candidate selection.
+
 Responses function namespaces are lowered at the provider execution boundary,
 not in generic route selection. The Responses-via-Chat adapter automatically
 uses immutable per-execution tool maps; native Responses keeps the original

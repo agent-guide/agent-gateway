@@ -94,6 +94,11 @@ differential overlay, stream folding, and duplicate-fragment validation.
 `einomodel` carries request state through one impl-specific option and folds
 response/stream transport state into persistent history before returning it.
 
+OpenAI Chat Completions attaches `openai.chat.strict_tools` for explicit
+`function.strict` booleans. The `openai` provider replays all request-scoped
+tool declarations and the choice together, preserving the original schemas.
+Keep ordinary tools portable and Responses-via-Chat validation independent.
+
 The Messages AST derives one immutable `ProtocolRequirementSet`, including
 bounded reasons, before generic conversion. Route selection performs only set
 inclusion against the provider type's registered atomic feature set. Server-tool

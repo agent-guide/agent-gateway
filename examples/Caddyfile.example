@@ -54,6 +54,9 @@
 # Unconfirmed Agent/Provider writes expose GET .../{id}/mutation and
 # POST .../{id}/recover under their Admin family; recovery does not replay writes.
 #
+# Chat Completions with explicit function.strict requires a provider that
+# preserves strict tools. Use provider_type openai for these requests.
+#
 # Responses-via-Chat automatically flattens ordinary function namespaces with
 # reversible aliases. Native Responses providers (openai/grok/codex) preserve
 # them by default; set `option responses_tool_namespaces flatten` in a provider

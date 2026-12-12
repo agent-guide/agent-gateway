@@ -23,6 +23,7 @@ type ProviderTypeSetting struct {
 // providers capable of preserving the same upstream protocol dialect.
 type ProtocolDialect string
 
+const ProtocolDialectOpenAIChat ProtocolDialect = "openai.chat"
 const ProtocolDialectAnthropic ProtocolDialect = "anthropic"
 
 // ProviderTypeCapabilities describes protocol-level fidelity that is stable

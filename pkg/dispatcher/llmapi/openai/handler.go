@@ -130,6 +130,14 @@ func (h *Handler) PrepareLLMApiRequest(r *http.Request) (*dispatcher.PreparedLLM
 		RequireStreaming: req.Stream,
 		RequireTools:     len(req.Tools) > 0,
 	}
+	state, err := strictToolState(&req, body)
+	if err != nil {
+		return nil, llmroutepkg.RequestRequirements{}, fmt.Errorf("prepare chat tools: %w", err)
+	}
+	if state != nil {
+		prepared.ChatRequest.ProtocolState = state
+		requestRequirements.ProtocolRequirements = provider.CloneProtocolRequirementSet(state.Requirements)
+	}
 	usage.SpanFromContext(r.Context()).SetExtension(usage.LLMExtension{
 		LLMAPI:           h.Name(),
 		APIOperation:     "chat_completions",

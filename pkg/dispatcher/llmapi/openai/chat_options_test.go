@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -67,6 +68,54 @@ func TestChatSamplingOnWire(t *testing.T) {
 					t.Fatalf("got temperature=%s top_p=%s, want %q and %q", got["temperature"], got["top_p"], tc.temperature, tc.topP)
 				}
 			})
+		}
+	}
+}
+
+func TestChatStrictToolReplay(t *testing.T) {
+	const tools = `[{"type":"function","function":{"name":"save","strict":true,"parameters":{"type":"object","required":["n"],"properties":{"n":{"type":"integer","minimum":9007199254740993}},"additionalProperties":false}}},{"type":"function","function":{"name":"preview","strict":false}},{"type":"function","function":{"name":"cancel"}}]`
+	const choice = `{"type":"function","function":{"name":"save"}}`
+	const body = `{"model":"m","messages":[{"role":"user","content":"hi"}],"parallel_tool_calls":false,"tools":` + tools + `,"tool_choice":` + choice + `}`
+	got := captureChatRequest(t, ingress.NewHandler(), "/v1/chat/completions", body)
+	decode := func(raw string) any {
+		d := json.NewDecoder(strings.NewReader(raw))
+		d.UseNumber()
+		var value any
+		if err := d.Decode(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	if !reflect.DeepEqual(decode(string(got["tools"])), decode(tools)) || !reflect.DeepEqual(decode(string(got["tool_choice"])), decode(choice)) || string(got["parallel_tool_calls"]) != "false" {
+		t.Fatalf("tools=%s choice=%s parallel=%s", got["tools"], got["tool_choice"], got["parallel_tool_calls"])
+	}
+}
+
+func TestChatStrictToolRequirements(t *testing.T) {
+	for _, flag := range []string{``, `,"strict":null`, `,"strict":true`, `,"strict":false`} {
+		body := `{"model":"m","stream":true,"tools":[{"type":"function","function":{"name":"save"` + flag + `}}]}`
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+		p, route, err := ingress.NewHandler().PrepareLLMApiRequest(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := p.ChatRequest.ProtocolState
+		if flag == "" || strings.Contains(flag, "null") {
+			if state != nil || !route.ProtocolRequirements.Empty() {
+				t.Fatalf("%q should remain portable", flag)
+			}
+			continue
+		}
+		if state == nil || !route.ProtocolRequirements.Equal(state.Requirements) || !route.RequireTools || !route.RequireStreaming {
+			t.Fatalf("%q: missing or inconsistent requirements", flag)
+		}
+		missing := provider.MissingProtocolFeatures(route.ProtocolRequirements, nil)
+		if len(missing) != 1 || missing[0] != provider.FeatureOpenAIChatStrictTools {
+			t.Fatalf("unsupported provider missing %v", missing)
+		}
+		caps := provider.CapabilitiesForProviderType("openai")
+		if len(provider.MissingProtocolFeatures(route.ProtocolRequirements, caps.ProtocolFeatures)) != 0 {
+			t.Fatal("openai cannot serve strict tools")
 		}
 	}
 }

@@ -171,6 +171,11 @@ Responsibilities:
 - convert HTTP payloads into `provider.ChatRequest`
 - convert provider responses back to protocol-specific JSON or SSE
 
+OpenAI Chat Completions requests with an explicit boolean `function.strict`
+require `openai.chat.strict_tools`. Preserve the full ordered tool declarations
+and choice in request-scoped protocol state. The `openai` provider replays them
+for both ordinary and streaming calls.
+
 Responses function namespaces use reversible execution-local flattening in
 Responses-via-Chat; native Responses defaults to preservation. Native endpoint
 providers `openai`, `grok`, and `codex` accept

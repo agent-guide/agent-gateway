@@ -256,6 +256,12 @@ with a `backend_timeout` error. Terminal errors retain the `session_id` and
 any resume `request_id` from the session event. See the
 [builtin runtime guide](docs/design/builtin-agent-runtime.md#9-interrupt-and-human-in-the-loop-tool-permissions).
 
+For Chat Completions, use an `openai` provider when specifying
+`tools[].function.strict` as `true` or `false`. The gateway forwards the
+complete tool definitions and choice. Routes skip candidates that cannot
+forward this field and reject the request if none qualify. The upstream
+model enforces the schema.
+
 Responses function namespaces retain distinct tool identities, including same-name
 functions in different groups. Responses-via-Chat flattens them with reversible
 aliases. Native Responses preserves namespaces by default; native endpoint

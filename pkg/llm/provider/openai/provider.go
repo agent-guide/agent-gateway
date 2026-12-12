@@ -3,6 +3,7 @@ package openai
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -20,6 +21,10 @@ import (
 
 func init() {
 	provider.RegisterProviderFactory("openai", New)
+	provider.RegisterProviderTypeCapabilities("openai", provider.ProviderTypeCapabilities{
+		Dialect:          provider.ProtocolDialectOpenAIChat,
+		ProtocolFeatures: map[provider.ProtocolFeature]struct{}{provider.FeatureOpenAIChatStrictTools: {}},
+	})
 }
 
 type Provider struct {
@@ -131,6 +136,7 @@ func (p *Provider) newChatModel(ctx context.Context, req *provider.ChatRequest) 
 	}
 	opts := append([]einomodel.Option(nil), state.Options...)
 	extraFields := provider.ChatCompletionsExtraFieldsFromOptions(provider.OpenAIChatCompletionsFields, state.Options...)
+	extraFields = replayChatTools(extraFields, state.ProtocolState)
 	if p.CCCompat {
 		provider.StripCCUnsupportedChatFields(extraFields)
 	}
@@ -138,6 +144,37 @@ func (p *Provider) newChatModel(ctx context.Context, req *provider.ChatRequest) 
 		opts = append(opts, einoopenai.WithExtraFields(extraFields))
 	}
 	return chatModel, state.Messages, opts, nil
+}
+
+func replayChatTools(fields map[string]any, state *provider.ProtocolState) map[string]any {
+	if state == nil {
+		return fields
+	}
+	// Eino's ToolInfo cannot express function.strict. Replay the original
+	// declarations and choice together on both Generate and Stream.
+	var tools []json.RawMessage
+	var choice json.RawMessage
+	for _, envelope := range state.Envelopes {
+		if envelope.Scope != provider.NativeScopeRequest || envelope.Dialect != provider.ProtocolDialectOpenAIChat {
+			continue
+		}
+		switch envelope.Kind {
+		case provider.NativeKindToolDefinition:
+			tools = append(tools, envelope.Raw)
+		case provider.NativeKindToolChoice:
+			choice = envelope.Raw
+		}
+	}
+	if len(tools) > 0 {
+		if fields == nil {
+			fields = make(map[string]any)
+		}
+		fields["tools"] = tools
+		if len(choice) > 0 {
+			fields["tool_choice"] = choice
+		}
+	}
+	return fields
 }
 
 func (p *Provider) Capabilities() provider.ProviderCapabilities {

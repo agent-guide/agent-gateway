@@ -13,6 +13,7 @@ const (
 	ProtocolFeatureClassModeSelection ProtocolFeatureClass = "mode_selection"
 	ProtocolFeatureClassRequirement   ProtocolFeatureClass = "requirement"
 
+	FeatureOpenAIChatStrictTools        ProtocolFeature = "openai.chat.strict_tools"
 	FeatureAnthropicServerToolRequest   ProtocolFeature = "anthropic.server_tool_request"
 	FeatureAnthropicNativeResponse      ProtocolFeature = "anthropic.native_response"
 	FeatureAnthropicNativeHistoryReplay ProtocolFeature = "anthropic.native_history_replay"
@@ -24,6 +25,7 @@ const (
 type RequirementReason string
 
 const (
+	ReasonOpenAIChatStrictTools    RequirementReason = "openai_chat_function_strict"
 	ReasonAnthropicServerTool      RequirementReason = "anthropic_server_tool"
 	ReasonAnthropicNativeHistory   RequirementReason = "anthropic_native_history"
 	ReasonAnthropicSignedReasoning RequirementReason = "anthropic_signed_reasoning"
@@ -184,6 +186,7 @@ func MissingProtocolFeatures(required ProtocolRequirementSet, supported map[Prot
 }
 
 func init() {
+	RegisterProtocolFeature(ProtocolFeatureDefinition{ID: FeatureOpenAIChatStrictTools, Dialect: ProtocolDialectOpenAIChat, Class: ProtocolFeatureClassRequirement})
 	RegisterProtocolFeature(ProtocolFeatureDefinition{ID: FeatureAnthropicServerToolRequest, Dialect: ProtocolDialectAnthropic, Class: ProtocolFeatureClassRequirement})
 	RegisterProtocolFeature(ProtocolFeatureDefinition{ID: FeatureAnthropicNativeResponse, Dialect: ProtocolDialectAnthropic, Class: ProtocolFeatureClassRequirement})
 	RegisterProtocolFeature(ProtocolFeatureDefinition{ID: FeatureAnthropicNativeHistoryReplay, Dialect: ProtocolDialectAnthropic, Class: ProtocolFeatureClassRequirement, DependsOn: []ProtocolFeature{FeatureAnthropicNativeResponse}})
