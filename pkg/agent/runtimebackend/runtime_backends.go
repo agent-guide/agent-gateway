@@ -791,7 +791,7 @@ func (b *BuiltinBackend) storeBuiltinContinuation(token string, continuation bui
 
 type builtinTurnServer interface {
 	ServeDefinition(context.Context, agentpkg.Agent, builtinhost.TurnRequest, builtinhost.EventSink) error
-	LoadContinuationCursor(agentpkg.Agent, string) (builtinhost.ContinuationCursor, bool)
+	LoadContinuationCursor(context.Context, agentpkg.Agent, string) (builtinhost.ContinuationCursor, bool)
 	StoreContinuationCursor(string, string, builtinhost.ContinuationCursor) bool
 }
 
@@ -1174,7 +1174,7 @@ func (b *BuiltinBackend) Health(_ context.Context, a agentpkg.Agent) (agentexecu
 }
 
 func (b *BuiltinBackend) LoadContinuationCursor(ctx context.Context, a agentpkg.Agent, requestID string) (agentexecution.EventCursor, error) {
-	cursor, ok := b.host.LoadContinuationCursor(a, strings.TrimSpace(requestID))
+	cursor, ok := b.host.LoadContinuationCursor(ctx, a, strings.TrimSpace(requestID))
 	if !ok {
 		return agentexecution.EventCursor{}, agentexecution.NewError(agentexecution.ErrorPermissionNotFound, "permission continuation not found")
 	}

@@ -180,7 +180,7 @@ func (h *checkpointBuiltinHost) ExpirePermission(agentID, requestID string) bool
 	return true
 }
 
-func (h *checkpointBuiltinHost) LoadContinuationCursor(a agent.Agent, requestID string) (builtinhost.ContinuationCursor, bool) {
+func (h *checkpointBuiltinHost) LoadContinuationCursor(_ context.Context, a agent.Agent, requestID string) (builtinhost.ContinuationCursor, bool) {
 	return h.cursor, a.ID == "a1" && requestID == "perm-1" && h.cursor.RunID != ""
 }
 

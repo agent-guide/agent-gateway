@@ -126,9 +126,9 @@ func (h *Host) StoreContinuationCursor(agentID, requestID string, cursor Continu
 	return h.permissions.storeCursor(agentID, requestID, cursor)
 }
 
-// LoadContinuationCursor checks the admitted definition before returning run identity.
-func (h *Host) LoadContinuationCursor(a agent.Agent, requestID string) (ContinuationCursor, bool) {
-	p, ok := h.permissions.lookup(a.ID, requestID)
+// LoadContinuationCursor checks the trusted caller before returning run identity.
+func (h *Host) LoadContinuationCursor(ctx context.Context, a agent.Agent, requestID string) (ContinuationCursor, bool) {
+	p, ok := h.permissions.lookup(a.ID, requestID, agent.ClientScope(ctx, a))
 	if !ok || p.version != Version(a) || p.eventCursor.RunID == "" {
 		return ContinuationCursor{}, false
 	}

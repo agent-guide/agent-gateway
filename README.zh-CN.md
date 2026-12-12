@@ -185,8 +185,6 @@ LogicalModel（共享候选选择与 fallback）。同一路由不能混用两�
 [模型路由指南](docs/guides/logical-model-routing.md)与
 [完整示例](examples/gateway.bundle.llm.logical-model.yaml)。
 
-Builtin 模型调用使用最新发布的路由。模型仅在上游明确返回 429 或 5xx 时重试。
-
 删除 LLM、MCP 或 Agent 路由时，网关在同一事务中从所有 VirtualKey
 移除该路由 ID。其他授权和原本不限路由的密钥保持不变。失去最后一条授权的
 密钥会保留并禁用。重新启用前，需在 `allowed_route_ids` 中指定已有路由。
@@ -194,6 +192,8 @@ Builtin 模型调用使用最新发布的路由。模型仅在上游明确返回
 `null` 或含未知、重复字段时，接口返回 HTTP 400 并保留原有授权。
 Admin 和 Bundle 均将仅大小写不同的 VirtualKey 字段视为重复字段。
 
+Builtin 会话绑定 Agent 运行时、入口路由和 VirtualKey。不同调用方应使用各自的
+VirtualKey。无密钥路由上的调用方共享同一身份。
 Agent Turn Protocol 的 `/turn` 和 `/permission` 请求体超过 4 MiB 时返回 HTTP 413。
 
 Admin 和 Agent 路由拒绝含未知或

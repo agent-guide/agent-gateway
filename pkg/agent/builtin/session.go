@@ -38,7 +38,8 @@ const (
 )
 
 type session struct {
-	id string
+	id    string
+	owner string
 	// serial is a capacity-1 slot held for the full duration of a turn on
 	// this session; acquisition selects against the caller's context.
 	serial chan struct{}
@@ -57,7 +58,8 @@ type session struct {
 	taskBoard *planTaskBoard
 }
 
-// sessionStore keys sessions by agent id then session id.
+// sessionStore keys sessions by agent id then session id. It survives
+// metadata updates. Runtime changes retire the old owner and conversation.
 type sessionStore struct {
 	mu     sync.Mutex
 	agents map[string]map[string]*session
@@ -75,13 +77,13 @@ type sessionHandle struct {
 }
 
 // Serialize each session before competing for agent capacity.
-func (h *Host) beginSession(ctx context.Context, agentID, sessionID string, version DefinitionVersion, limit int) (*sessionHandle, []*schema.Message, error) {
+func (h *Host) beginSession(ctx context.Context, agentID, sessionID, owner string, version DefinitionVersion, limit int) (*sessionHandle, []*schema.Message, error) {
 	h.mu.Lock()
 	if h.closed || h.tracked && h.versions[agentID] != version {
 		h.mu.Unlock()
 		return nil, nil, fmt.Errorf("%w: builtin definition retired", ErrInvalidRequest)
 	}
-	sess, created, err := h.sessions.reserve(agentID, sessionID)
+	sess, created, err := h.sessions.reserve(agentID, sessionID, owner)
 	h.mu.Unlock()
 	if err != nil {
 		return nil, nil, err
@@ -104,12 +106,15 @@ func (h *Host) beginSession(ctx context.Context, agentID, sessionID string, vers
 	return handle, append([]*schema.Message(nil), sess.messages...), nil
 }
 
-func (s *sessionStore) reserve(agentID, sessionID string) (*session, bool, error) {
+func (s *sessionStore) reserve(agentID, sessionID, owner string) (*session, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	byID := s.agents[agentID]
 	s.evictExpiredLocked(byID)
 	if sess := byID[sessionID]; sess != nil {
+		if sess.owner != owner {
+			return nil, false, fmt.Errorf("%w: session unavailable", ErrInvalidRequest)
+		}
 		sess.busy++
 		return sess, false, nil
 	}
@@ -124,7 +129,7 @@ func (s *sessionStore) reserve(agentID, sessionID string) (*session, bool, error
 	if sessionID == "" {
 		sessionID = uuid.NewString()
 	}
-	sess := &session{id: sessionID, serial: make(chan struct{}, 1), busy: 1, lastAccess: time.Now()}
+	sess := &session{id: sessionID, owner: owner, serial: make(chan struct{}, 1), busy: 1, lastAccess: time.Now()}
 	sess.serial <- struct{}{}
 	byID[sessionID] = sess
 	return sess, true, nil

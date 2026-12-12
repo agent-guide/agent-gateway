@@ -215,8 +215,6 @@ VirtualKey authorization remain independent. Admin deletion rejects LLM and MCP 
 still referenced by an Agent. The check and deletion are serialized with Agent
 writes, which validate resource route existence and kind.
 
-Builtin model calls use the latest published route. Model retries require an explicit 429 or 5xx response.
-
 Use `allowed_route_ids` to restrict a VirtualKey. The Admin API rejects
 null bodies and unknown fields on creation and replacement. Both Admin
 and Bundle reject repeated VirtualKey fields even when their case differs.
@@ -228,6 +226,8 @@ route in `allowed_route_ids` before enabling the key again.
 Agent Turn Protocol requests to `/turn` and `/permission` return HTTP 413
 when the JSON body exceeds 4 MiB.
 
+Builtin sessions belong to the original Agent runtime, route and VirtualKey.
+Use separate keys to isolate callers. A keyless route shares one caller scope.
 Admin and Agent routes reject unknown or duplicate
 decision fields without consuming the approval. Admin also rejects null bodies.
 Topologies support four levels including the root and implicit leaves.

@@ -11,6 +11,7 @@ import (
 	model "github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/agent-guide/agent-gateway/internal/observability/usage"
 	"github.com/agent-guide/agent-gateway/pkg/agent"
 )
 
@@ -62,6 +63,22 @@ func TestDefaultLoopLimit(t *testing.T) {
 	err := h.ServeTurn(t.Context(), "a", TurnRequest{Input: "q"}, (&collectedEvents{}).sink)
 	if err != nil || count.Load() != 10 {
 		t.Fatalf("loops=%d err=%v", count.Load(), err)
+	}
+}
+
+func TestSessionOwner(t *testing.T) {
+	a := testAgent("a")
+	m := replyModel("ok")
+	h := regressionHost(a, &fakeModelResolver{model: m}, nil)
+	for _, key := range []string{"A", "B"} {
+		ctx := usage.ContextWithDimensions(t.Context(), usage.InteractionDimensions{RouteID: "r", VirtualKeyID: key})
+		err := h.ServeTurn(ctx, "a", TurnRequest{Input: "message-" + key, SessionID: "shared"}, (&collectedEvents{}).sink)
+		if key == "A" && err != nil || key == "B" && !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("%s: err=%v", key, err)
+		}
+	}
+	if len(m.requests) != 1 {
+		t.Fatal("foreign session reached model")
 	}
 }
 
@@ -182,6 +199,46 @@ func TestColdBuildSharedAndWaiterCanCancel(t *testing.T) {
 	}
 	if r.calls.Load() != 1 {
 		t.Fatalf("cold builds=%d", r.calls.Load())
+	}
+}
+
+func TestSessionRetirementFencesLateRequests(t *testing.T) {
+	ctx := usage.ContextWithDimensions(t.Context(), usage.InteractionDimensions{RouteID: "r", VirtualKeyID: "k"})
+	a := testAgent("a")
+	h := regressionHost(a, &fakeModelResolver{model: replyModel("answer")}, nil)
+	publish := func(a agent.Agent) {
+		if cleanup := h.PrepareDefinitions(ctx, []agent.Agent{a})(); cleanup != nil {
+			cleanup(ctx)
+		}
+	}
+	run := func(a agent.Agent) error {
+		return h.ServeDefinition(ctx, a, TurnRequest{SessionID: "s", Input: "question"}, (&collectedEvents{}).sink)
+	}
+	publish(a)
+	if err := run(a); err != nil {
+		t.Fatal(err)
+	}
+	a.Name = "new display name"
+	publish(a)
+	if err := run(a); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(h.sessions.agents["a"]["s"].messages); got != 4 {
+		t.Fatalf("metadata update lost history: %d messages", got)
+	}
+	old := a
+	def := *a.Runtime.Builtin
+	def.SystemPrompt = "changed runtime"
+	a.Runtime.Builtin = &def
+	publish(a)
+	if err := run(old); !errors.Is(err, ErrInvalidRequest) || h.sessions.sessionCount("a") != 0 {
+		t.Fatalf("retired definition reserved a session: %v", err)
+	}
+	if err := run(a); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(h.sessions.agents["a"]["s"].messages); got != 2 {
+		t.Fatalf("runtime update retained old history: %d messages", got)
 	}
 }
 

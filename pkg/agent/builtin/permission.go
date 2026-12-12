@@ -168,6 +168,7 @@ type pendingCall struct {
 
 type pendingPermission struct {
 	requestID   string
+	owner       string
 	agentID     string
 	sessionID   string
 	runID       string
@@ -238,12 +239,13 @@ func (r *permissionRegistry) register(p *pendingPermission, maxPending int) bool
 	return false
 }
 
-// Return a copy while the registry may still update its cursor.
-func (r *permissionRegistry) lookup(agentID, requestID string) (*pendingPermission, bool) {
+// lookup checks ownership before exposing even the session or cursor. The
+// returned copy is immutable while the registry may still update its cursor.
+func (r *permissionRegistry) lookup(agentID, requestID, owner string) (*pendingPermission, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p := r.byRequest[requestID]
-	if p == nil || p.agentID != agentID {
+	if p == nil || p.agentID != agentID || p.owner != owner {
 		return nil, false
 	}
 	copy := *p

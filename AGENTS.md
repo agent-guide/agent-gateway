@@ -248,7 +248,8 @@ Cross-cutting invariants:
   ProviderModels; no sequential fallback or secret cascade is permitted.
 
 - Builtin turns execute the admitted snapshot. Resolve live model routes per
-  call and keep shared target policies read-only.
+  call and keep shared target policies read-only. Bind session and resume to
+  trusted route, VirtualKey, Agent and runtime.
 - Reject malformed Admin decision bodies before claiming approvals.
   AT must reject duplicate permission fields before resolving or resuming a request.
   Synthesized terminal events retain the backend session and resume IDs.

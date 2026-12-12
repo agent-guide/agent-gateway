@@ -471,7 +471,7 @@ func TestServeTurnPermissionExpiryFailsClosed(t *testing.T) {
 	}
 	// The session is no longer suspended: new input proceeds.
 	sink := &collectedEvents{}
-	if err := host.ServeTurn(t.Context(), "gated", TurnRequest{SessionID: sessionID, Input: "retry"}, sink.sink); err != nil {
+	if err := host.ServeTurn(turnCtx, "gated", TurnRequest{SessionID: sessionID, Input: "retry"}, sink.sink); err != nil {
 		t.Fatalf("post-expiry turn error = %v", err)
 	}
 	if dones := sink.byName(EventDone); len(dones) != 1 || dones[0].StopReason != StopReasonPermissionRequired {

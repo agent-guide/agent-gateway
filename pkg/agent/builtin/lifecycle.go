@@ -38,8 +38,8 @@ func (h *Host) PrepareDefinitions(_ context.Context, agents []agent.Agent) agent
 			return nil
 		}
 		var removed []string
-		for id := range h.versions {
-			if _, ok := next[id]; !ok {
+		for id, old := range h.versions {
+			if v, ok := next[id]; !ok || v.runtime != old.runtime {
 				removed = append(removed, id)
 			}
 		}

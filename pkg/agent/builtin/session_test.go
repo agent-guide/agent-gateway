@@ -16,7 +16,7 @@ func TestSessionReuseAtCapKeepsHistory(t *testing.T) {
 	host := NewHost(Config{})
 	ctx := context.Background()
 
-	h, _, err := host.beginSession(ctx, "triage", "first", DefinitionVersion{}, 0)
+	h, _, err := host.beginSession(ctx, "triage", "first", "", DefinitionVersion{}, 0)
 	if err != nil {
 		t.Fatalf("begin(first) error = %v", err)
 	}
@@ -25,7 +25,7 @@ func TestSessionReuseAtCapKeepsHistory(t *testing.T) {
 
 	// Fill the agent to the cap; "first" is now the oldest idle session.
 	for i := 1; i < maxSessionsPerAgent; i++ {
-		h, _, err := host.beginSession(ctx, "triage", fmt.Sprintf("filler-%03d", i), DefinitionVersion{}, 0)
+		h, _, err := host.beginSession(ctx, "triage", fmt.Sprintf("filler-%03d", i), "", DefinitionVersion{}, 0)
 		if err != nil {
 			t.Fatalf("begin(filler %d) error = %v", i, err)
 		}
@@ -35,7 +35,7 @@ func TestSessionReuseAtCapKeepsHistory(t *testing.T) {
 		t.Fatalf("sessionCount = %d, want %d", got, maxSessionsPerAgent)
 	}
 
-	h2, history, err := host.beginSession(ctx, "triage", "first", DefinitionVersion{}, 0)
+	h2, history, err := host.beginSession(ctx, "triage", "first", "", DefinitionVersion{}, 0)
 	if err != nil {
 		t.Fatalf("begin(first) at cap error = %v", err)
 	}
@@ -48,7 +48,7 @@ func TestSessionReuseAtCapKeepsHistory(t *testing.T) {
 	}
 
 	// A genuinely new session at the cap still evicts exactly one idle session.
-	h3, _, err := host.beginSession(ctx, "triage", "brand-new", DefinitionVersion{}, 0)
+	h3, _, err := host.beginSession(ctx, "triage", "brand-new", "", DefinitionVersion{}, 0)
 	if err != nil {
 		t.Fatalf("begin(brand-new) at cap error = %v", err)
 	}
@@ -62,7 +62,7 @@ func TestPendingPermissionSessionIsNotEvictedAtCap(t *testing.T) {
 	host := NewHost(Config{})
 	ctx := context.Background()
 
-	h, _, err := host.beginSession(ctx, "triage", "pending", DefinitionVersion{}, 0)
+	h, _, err := host.beginSession(ctx, "triage", "pending", "", DefinitionVersion{}, 0)
 	if err != nil {
 		t.Fatalf("begin(pending) error = %v", err)
 	}
@@ -71,7 +71,7 @@ func TestPendingPermissionSessionIsNotEvictedAtCap(t *testing.T) {
 	h.release()
 
 	for i := 1; i < maxSessionsPerAgent; i++ {
-		h, _, err := host.beginSession(ctx, "triage", fmt.Sprintf("filler-%03d", i), DefinitionVersion{}, 0)
+		h, _, err := host.beginSession(ctx, "triage", fmt.Sprintf("filler-%03d", i), "", DefinitionVersion{}, 0)
 		if err != nil {
 			t.Fatalf("begin(filler %d) error = %v", i, err)
 		}
@@ -80,13 +80,13 @@ func TestPendingPermissionSessionIsNotEvictedAtCap(t *testing.T) {
 
 	// Creating another session at the cap must evict an ordinary idle session,
 	// never the suspended permission session.
-	h, _, err = host.beginSession(ctx, "triage", "brand-new", DefinitionVersion{}, 0)
+	h, _, err = host.beginSession(ctx, "triage", "brand-new", "", DefinitionVersion{}, 0)
 	if err != nil {
 		t.Fatalf("begin(brand-new) error = %v", err)
 	}
 	h.release()
 
-	h, history, err := host.beginSession(ctx, "triage", "pending", DefinitionVersion{}, 0)
+	h, history, err := host.beginSession(ctx, "triage", "pending", "", DefinitionVersion{}, 0)
 	if err != nil {
 		t.Fatalf("begin(pending) after cap eviction error = %v", err)
 	}

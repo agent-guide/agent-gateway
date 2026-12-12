@@ -237,6 +237,12 @@ The hot path requires no Agent ConfigStore lookup.
   The default timeout is 600 seconds. Same-session requests serialize before
   taking a slot. The default limit of four active segments applies across
   graph replacements for the same Agent. Capacity exhaustion returns 429.
+- Session ownership binds the Agent, runtime definition, ingress route and
+  VirtualKey. Callers on a route without a VirtualKey share that route's
+  identity. Use distinct keys for independent callers. Another owner cannot
+  reuse a live session ID, read its cursor or consume its approval. Runtime
+  changes, disabling or removal retire sessions. Metadata-only edits retain
+  conversations. Each Agent has up to 128 sessions with a one-hour idle TTL.
 - Sessions keep up to 200 messages. Task boards, conversations and Runner
   checkpoints are process-local. Restart loses them.
 - The common sequencer maps errors to fixed public payloads. A synchronous

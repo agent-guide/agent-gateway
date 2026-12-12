@@ -95,13 +95,14 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 	if version == (DefinitionVersion{}) {
 		return fmt.Errorf("%w: invalid definition", ErrInvalidRequest)
 	}
+	owner := agent.ClientScope(ctx, a)
 	runID, sessionID := req.RunID, req.SessionID
 	operation, requestID := "turn", ""
 	var pending *pendingPermission
 	var targets map[string]any
 	if perm := req.Permission; perm != nil {
 		operation, requestID = "resume", strings.TrimSpace(perm.RequestID)
-		p, ok := h.permissions.lookup(a.ID, requestID)
+		p, ok := h.permissions.lookup(a.ID, requestID, owner)
 		if !ok || sessionID != "" && sessionID != p.sessionID || runID != "" && runID != p.runID {
 			return fmt.Errorf("%w: permission request not found or expired", ErrInvalidRequest)
 		}
@@ -121,7 +122,7 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 	}
 	// Keep the pending pin until we own the serial slot. Waiting for it
 	// never consumes an agent concurrency slot.
-	handle, history, err := h.beginSession(ctx, a.ID, sessionID, version, limit)
+	handle, history, err := h.beginSession(ctx, a.ID, sessionID, owner, version, limit)
 	if err != nil {
 		return err
 	}
