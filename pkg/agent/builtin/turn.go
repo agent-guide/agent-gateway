@@ -265,6 +265,11 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 		}
 	}
 	err = driveIter(iter, runEmit, &result)
+	// A provider can return an opaque transport error when the segment
+	// deadline interrupts a call. Keep the gateway timeout observable.
+	if ctx.Err() == context.DeadlineExceeded {
+		err = context.DeadlineExceeded
+	}
 	span.SetExtension(usage.BuiltinExtension{ModelSteps: usage.Int(result.modelSteps), ToolSteps: usage.Int(result.toolSteps), EventCounts: result.eventCounts})
 	if err != nil {
 		// A force cancel can reach MessageStream.Recv before the Runner

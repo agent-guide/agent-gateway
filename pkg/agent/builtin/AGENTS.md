@@ -47,7 +47,8 @@ runtime structure belongs in `docs/architecture/architecture-overview.md`.
   delegation once, just like a declared child.
 - Use ADK `ShouldRetry` only for `provider.UpstreamError` with status 429
   or 5xx. Skip local HTTP errors. Discard failed attempt deltas and let the public
-  sequencer emit sanitized terminal errors.
+  sequencer emit sanitized terminal errors. Preserve segment deadlines as
+  backend timeouts even if the provider loses the cancellation cause.
 
 ## Permissions and middleware
 

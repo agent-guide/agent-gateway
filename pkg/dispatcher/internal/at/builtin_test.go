@@ -237,3 +237,31 @@ func TestApprovalFlushFailureRetiresContinuation(t *testing.T) {
 		})
 	}
 }
+
+// Some provider adapters report an opaque transport error when the turn
+// context expires. The client should still see the gateway's own timeout.
+type timeoutModel struct{ hitlModel }
+
+func (*timeoutModel) Stream(ctx context.Context, _ []*schema.Message, _ ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+	<-ctx.Done()
+	return nil, fmt.Errorf("transport stopped")
+}
+
+func TestBuiltinTurnDeadlineReportsBackendTimeout(t *testing.T) {
+	a := hitlAgent()
+	a.Runtime.Builtin.Tools = nil
+	a.Runtime.Builtin.Limits = &agent.BuiltinLimits{TurnTimeoutSeconds: 1}
+	host := builtinhost.NewHost(builtinhost.Config{Models: hitlModelResolver{model: &timeoutModel{}}})
+	defer host.CloseContext(context.Background())
+	backend := runtimebackend.NewBuiltinBackend(host)
+	h := handler{logger: zap.NewNop()}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/turn", strings.NewReader(`{"input":"wait"}`))
+	if err := h.serveAgentTurn(w, r, backend, a); err != nil {
+		t.Fatal(err)
+	}
+	body := w.Body.String()
+	if strings.Count(body, "event: error") != 1 || !strings.Contains(body, `"error_type":"backend_timeout"`) || strings.Contains(body, "transport stopped") || strings.Contains(body, "event: done") {
+		t.Fatalf("terminal response: %s", body)
+	}
+}

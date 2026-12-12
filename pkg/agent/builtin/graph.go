@@ -70,8 +70,12 @@ func (h *Host) entry(ctx context.Context, a agent.Agent, version DefinitionVersi
 func (h *Host) buildEntry(ctx context.Context, a agent.Agent, key buildKey, build *graphBuild) (_ *hostEntry, err error) {
 	defer func() {
 		h.mu.Lock()
-		if ctx.Err() == nil {
+		if cause := ctx.Err(); cause == nil {
 			build.err = err
+		} else if err != nil {
+			// Discovery may return an opaque transport error on timeout.
+			// Only the builder inherits its cancellation, never its waiters.
+			err = cause
 		}
 		delete(h.builds, key)
 		close(build.done)

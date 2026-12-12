@@ -247,7 +247,8 @@ At runtime, `policy.max_agent_depth` also applies to the default
 `general-purpose` child in a `deep` topology.
 Omit a nested model to inherit it or supply `llm_route_id` with the override.
 Plain `loop` topologies default to 10 rounds. Retry-enabled graphs buffer
-each message until its attempt succeeds.
+each message until its attempt succeeds. If `turn_timeout_seconds` expires
+during a model call, the SSE stream ends with a `backend_timeout` error.
 Terminal errors retain the `session_id` and any resume `request_id`
 from the session event. See the
 [builtin runtime guide](docs/design/builtin-agent-runtime.md#9-interrupt-and-human-in-the-loop-tool-permissions).

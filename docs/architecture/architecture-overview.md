@@ -804,7 +804,9 @@ new approval ID supplied by the runtime.
 The backend passes the admitted definition to `Host.ServeDefinition`.
 Each fresh or resumed segment has its own deadline. Both paths share
 session serialization, per-Agent concurrency accounting across graph
-generations and terminal error mapping. Exact-run cancellation interrupts
+generations and terminal error mapping. A segment deadline during model
+execution produces a terminal `backend_timeout` error even when the provider
+loses the timeout cause. Exact-run cancellation interrupts
 session waits and graph construction. Once the runner starts, cancellation
 propagates recursively through ADK. Cold builders coalesce by Agent,
 canonical definition fingerprint and Connector generation. Each model call

@@ -255,6 +255,7 @@ Cross-cutting invariants:
   decision bodies before claiming approvals. AT must reject duplicate
   permission fields before resolving or resuming a request. The broker retains expiry
   for Admin decisions until resume. Never expose private checkpoint keys.
+  Preserve backend_timeout on a segment deadline during model execution.
   Synthesized terminal events retain the backend session and resume IDs.
   Count implicit single nodes in the four-level topology limit. Nonempty
   nested model overrides require a declared llm_route_id.

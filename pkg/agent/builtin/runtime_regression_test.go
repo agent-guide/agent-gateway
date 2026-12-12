@@ -357,22 +357,26 @@ func (r *deadlineResolver) ResolveChatModel(ctx context.Context, _ string, _ str
 	_, r.seen = ctx.Deadline()
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		// A dependency can lose the context error during teardown.
+		return nil, errors.New("resolver connection closed")
 	case <-time.After(1100 * time.Millisecond):
 		return replyModel("ok"), nil
 	}
 }
 
 func TestColdBuildRespectsDeadline(t *testing.T) {
-	a := testAgent("a")
-	a.Runtime.Builtin.Limits = &agent.BuiltinLimits{TurnTimeoutSeconds: 1}
-	r := &deadlineResolver{}
-	h := NewHost(Config{Agents: &fakeAgentSource{agents: map[string]agent.Agent{a.ID: a}}, Models: r})
-	start := time.Now()
-	err := h.ServeTurn(t.Context(), "a", TurnRequest{Input: "hello"}, (&collectedEvents{}).sink)
-	if !r.seen || !errors.Is(err, context.DeadlineExceeded) || h.State("a").Materialized {
-		t.Fatalf("deadline=%v total=%v err=%v", r.seen, time.Since(start), err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		a := testAgent("a")
+		a.Runtime.Builtin.Limits = &agent.BuiltinLimits{TurnTimeoutSeconds: 1}
+		r := &deadlineResolver{}
+		h := NewHost(Config{Models: r})
+		defer h.CloseContext(context.Background())
+		start := time.Now()
+		err := h.ServeDefinition(t.Context(), a, TurnRequest{Input: "hello"}, (&collectedEvents{}).sink)
+		if !r.seen || !errors.Is(err, context.DeadlineExceeded) || h.State("a").Materialized || time.Since(start) != time.Second {
+			t.Fatalf("deadline=%v total=%v err=%v", r.seen, time.Since(start), err)
+		}
+	})
 }
 
 func TestDefinitionFingerprintAtEqualTimestamp(t *testing.T) {
