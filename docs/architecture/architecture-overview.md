@@ -796,6 +796,13 @@ without a declared length.
 The sequencer fills missing terminal
 session and request IDs from that segment’s session event, preserving any
 new approval ID supplied by the runtime.
+
+#### Builtin execution
+
+Each model call resolves the published route with its actual streaming and tool requirements.
+The Host retains the routing managers from bootstrap. It can finish a live
+lookup while gateway shutdown holds the lifecycle lock and waits for turns.
+
 Admin rejects null bodies and unknown or
 repeated decision fields before contacting the broker. AT checks duplicate
 fields across the builtin turn envelope and in ACP permission decisions.

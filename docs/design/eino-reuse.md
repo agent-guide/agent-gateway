@@ -282,10 +282,9 @@ compiled-in builtin factory SPI described in the runtime design.
 
 Two neutral bridge libraries connect gateway resources to ADK:
 
-- `pkg/llm/provider/einomodel` presents a gateway
-  `provider.Provider`—preferably a `RoutedProvider`—as an eino
-  `model.ToolCallingChatModel`, preserving credential scheduling, route
-  candidate fallback, and usage attribution.
+- `pkg/llm/provider/einomodel` adapts the Chat and StreamChat methods to an
+  Eino `model.ToolCallingChatModel`. The builtin gateway implementation
+  retains a route ID and constructs a routed provider for each call.
 - `pkg/connector/einotool` presents gateway-managed MCP service tools as eino
   `InvokableTool` values. Name selection is fail-closed: a missing selected
   tool is a materialization error.

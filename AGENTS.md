@@ -247,7 +247,7 @@ Cross-cutting invariants:
   blocks LLM routes and Provider credentials and atomically removes its
   ProviderModels; no sequential fallback or secret cascade is permitted.
 
-- Resolve route targets without mutating shared model policies.
+- Resolve live builtin model routes per call and keep shared target policies read-only.
 
 - Reject malformed Admin decision bodies before claiming approvals.
   AT must reject duplicate permission fields before resolving or resuming a request.

@@ -286,7 +286,11 @@ invalidate affected caches even when bypassing resolver CRUD wrappers. Match-tab
 publication and invalidators are bounded in-memory work; invalidators must not
 perform I/O or reenter mutations. Materializer epochs fence late cache builds.
 
-ResolveTarget must leave shared policies untouched.
+Cached builtin models retain the route ID and bootstrap-owned routing
+managers. Never reacquire the gateway lifecycle lock inside a builtin turn,
+as shutdown holds it while waiting for the Host to drain. Each Generate or Stream resolves
+the current published snapshot with the effective tool and streaming
+requirements. ResolveTarget must leave shared policies untouched.
 
 Gateway exposes the single common RouteConfigManager; route-kind resolvers
 share that manager rather than retaining duplicate per-kind manager getters.

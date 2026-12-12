@@ -36,8 +36,6 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 	virtualkeypkg "github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
-	einomodelbridge "github.com/agent-guide/agent-gateway/pkg/llm/provider/einomodel"
-	einocomponentmodel "github.com/cloudwego/eino/components/model"
 	"go.uber.org/zap"
 )
 
@@ -206,7 +204,7 @@ func (g *AgentGateway) Bootstrap(ctx context.Context, opts BootstrapOptions) err
 	// Concrete runtime assembly consumes only explicitly injected capabilities.
 	backends, err := runtimebackend.Assemble(ctx, runtimebackend.AssemblyOptions{
 		Agents: g.agentManager, Credentials: g.credentialManager,
-		Builtin:      builtinpkg.Config{Models: routedChatModelResolver{gateway: g}, Tools: g.connectorManager, Observer: g.usageObserver},
+		Builtin:      builtinpkg.Config{Models: g.modelRoutingLocked(), Tools: g.connectorManager, Observer: g.usageObserver},
 		Registry:     g.runtimeRegistry,
 		Controls:     runtimebackend.RuntimeControls{Runs: g.runRegistry, Permissions: g.permissionBroker, Logger: opts.Logger},
 		ACPLaunchers: launchers.byName, ACPRuntime: opts.ACPRuntime, HTTPBackend: opts.HTTPBackend,
@@ -504,30 +502,6 @@ func (g *AgentGateway) ResolveRoute(ctx context.Context, r *http.Request) (*llmr
 	return route, nil
 }
 
-func (g *AgentGateway) NewRoutedProvider(route *llmroutepkg.LLMRoute, requestRequirements llmroutepkg.RequestRequirements) (*RoutedProvider, error) {
-	resolver := g.providerResolver()
-	if resolver == nil {
-		return nil, statuserr.New(http.StatusServiceUnavailable, "provider resolver is not configured")
-	}
-	if route == nil {
-		return nil, statuserr.New(http.StatusServiceUnavailable, "llm route is not configured")
-	}
-	var modelCatalog llmroutepkg.ModelCatalogResolver
-	if catalog := g.ModelCatalog(); catalog != nil {
-		modelCatalog = catalog
-	}
-	return &RoutedProvider{
-		route:               route,
-		requestRequirements: requestRequirements,
-		providerResolver:    resolver,
-		providerConfigs:     g.ProviderManager(),
-		modelCatalog:        modelCatalog,
-		credentialMgr:       g.CredentialManager(),
-		scheduler:           g.CredentialScheduler(),
-		logger:              g.logger,
-	}, nil
-}
-
 func (g *AgentGateway) ResolveVirtualKey(ctx context.Context, httpReq *http.Request, r routecore.RouteConfig) (*virtualkeypkg.VirtualKey, error) {
 	if !r.AuthPolicy.RequireVirtualKey {
 		return nil, nil
@@ -562,12 +536,6 @@ func (g *AgentGateway) ResolveVirtualKey(ctx context.Context, httpReq *http.Requ
 		return &virtualKey, nil
 	}
 	return nil, lastErr
-}
-
-func (g *AgentGateway) providerResolver() ProviderResolver {
-	g.mu.RLock()
-	defer g.mu.RUnlock()
-	return g.providerManager
 }
 
 func (g *AgentGateway) configureConfigStoreBackend(configStoreBackend configstore.ConfigStoreBackend) {
@@ -719,34 +687,6 @@ func (l agentRouteLookup) AgentRouteIDsForAgent(ctx context.Context, agentID str
 		}
 	}
 	return ids, nil
-}
-
-// routedChatModelResolver implements the builtin host's ChatModelResolver:
-// every builtin model reference resolves through an LLM route into a
-// RoutedProvider wrapped by the einomodel bridge, so credential scheduling,
-// candidate fallback, and usage attribution apply unchanged to in-process
-// agents.
-type routedChatModelResolver struct {
-	gateway *AgentGateway
-}
-
-func (r routedChatModelResolver) ResolveChatModel(ctx context.Context, llmRouteID, model string, requireTools bool) (einocomponentmodel.ToolCallingChatModel, error) {
-	resolver := r.gateway.LLMRouteResolver()
-	if resolver == nil {
-		return nil, fmt.Errorf("llm route resolver is not configured")
-	}
-	route, err := resolver.ResolveByID(ctx, llmRouteID)
-	if err != nil {
-		return nil, err
-	}
-	if route == nil {
-		return nil, fmt.Errorf("llm route %q not found", llmRouteID)
-	}
-	routed, err := r.gateway.NewRoutedProvider(route, llmroutepkg.RequestRequirements{Model: model, RequireTools: requireTools})
-	if err != nil {
-		return nil, err
-	}
-	return einomodelbridge.New(routed, model)
 }
 
 func (g *AgentGateway) configureVirtualKeyManager(ctx context.Context, configStoreBackend configstore.ConfigStoreBackend) error {

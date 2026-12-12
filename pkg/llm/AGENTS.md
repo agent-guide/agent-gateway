@@ -52,9 +52,10 @@ Built-in provider runtime packages:
 eino bridge (a standalone library, one of the PB0 prerequisites of the
 builtin agent runtime — see `docs/design/builtin-agent-runtime.md` §11):
 
-- `pkg/llm/provider/einomodel`: presents a `provider.Provider` (preferably a
-  `*gateway.RoutedProvider`, so credential scheduling, candidate fallback,
-  and usage attribution apply) as an eino `model.ToolCallingChatModel`
+- `pkg/llm/provider/einomodel` adapts the narrow `ChatProvider` interface
+  to `model.ToolCallingChatModel`. Preserve bound and per-call tools. The
+  Gateway supplies a live route adapter to keep scheduling, fallback and
+  usage attribution current for every builtin call.
 
 The sibling bridge `pkg/connector/einotool` presents gateway-managed MCP tools as
 eino `InvokableTool`s — see `pkg/connector/AGENTS.md`.

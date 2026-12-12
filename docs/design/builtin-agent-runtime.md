@@ -95,21 +95,13 @@ compile-time capability, runtime configuration.
 
 Schema rules:
 
-- **`model` resolves through an LLM route**, not a raw provider. The host
-  enters ADK via the provider → `ToolCallingChatModel` adapter over the
-  route's `RoutedProvider`, so credential scheduling, candidate fallback,
-  retry classification, and LLM usage events apply unchanged. The referenced
-  route must appear in `routes.llm_route_ids` and may be shared by multiple
-  Agents and direct clients. Usage follows the trusted executing `agent_id`,
-  per [agent attribution](agents-control-plane.md#56-agent-attribution). The
-  optional `retry` block (`max_retries`, 1–5) adds node-level ADK retry on
-  top: RoutedProvider's fallback advances between candidates within one
-  call, and `retry` re-runs the whole call after that fallback is exhausted,
-  with retryability mirroring the gateway's failure classification (429 and
-  5xx only) and the ADK default backoff. Sub-agents inherit it with the
-  model reference; planexecute role models reject it (the eino prebuilt
-  exposes no retry seam — validated at apply time, backstopped at
-  materialization for the inherited path).
+- **`model`** names an LLM route listed in `routes.llm_route_ids`.
+  Each Generate or Stream call resolves its current published snapshot.
+  Credential scheduling and candidate fallback use that snapshot for the
+  entire call. Shared routes retain usage attribution to the executing Agent.
+- **`model.retry.max_retries`** accepts 1–5. ADK retries a complete routed
+  call after candidate fallback. Sub-agents inherit the retry policy with
+  the model reference. Planexecute role models do not support retries.
 - **`tools` reference gateway-managed MCP services** and enter ADK via the
   MCP → `InvokableTool` adapter over `pkg/connector` — in-process, no HTTP
   loopback. MCP tool policy applies exactly as it does for route-dispatched

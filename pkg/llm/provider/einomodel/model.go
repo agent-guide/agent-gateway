@@ -20,10 +20,16 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 )
 
-// ChatModel adapts a provider.Provider to model.ToolCallingChatModel. The
+// ChatProvider is the subset of the provider contract needed by Eino.
+type ChatProvider interface {
+	Chat(context.Context, *provider.ChatRequest) (*provider.ChatResponse, error)
+	StreamChat(context.Context, *provider.ChatRequest) (*schema.StreamReader[*schema.Message], error)
+}
+
+// ChatModel adapts a ChatProvider to model.ToolCallingChatModel. The
 // zero value is not usable; construct with New.
 type ChatModel struct {
-	provider     provider.Provider
+	provider     ChatProvider
 	defaultModel string
 	// boundOpts carries options baked in by WithTools; per-call options are
 	// appended after them so the call site wins on conflicts.
@@ -36,7 +42,7 @@ var _ einomodel.ToolCallingChatModel = (*ChatModel)(nil)
 // when neither the bound nor the per-call options carry a model name; for a
 // RoutedProvider it is the route target name (logical model in model-target
 // routes, including concrete ProviderModel targets).
-func New(p provider.Provider, defaultModel string) (*ChatModel, error) {
+func New(p ChatProvider, defaultModel string) (*ChatModel, error) {
 	if p == nil {
 		return nil, fmt.Errorf("einomodel: provider is nil")
 	}
