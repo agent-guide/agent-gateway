@@ -98,9 +98,7 @@ func (m *Manager) Close() {
 		delete(m.instances, scope)
 	}
 	m.mu.Unlock()
-	for _, inst := range victims {
-		_ = inst.close()
-	}
+	closeInstances(victims)
 }
 
 const scopeSep = "\x00"
@@ -179,9 +177,7 @@ func (m *Manager) CloseThread(ownerID, threadID string) int {
 		}
 	}
 	m.mu.Unlock()
-	for _, inst := range victims {
-		_ = inst.close()
-	}
+	closeInstances(victims)
 	return len(victims)
 }
 
@@ -206,9 +202,7 @@ func (m *Manager) CloseOwner(ownerID string) int {
 		}
 	}
 	m.mu.Unlock()
-	for _, inst := range victims {
-		_ = inst.close()
-	}
+	closeInstances(victims)
 	return len(victims)
 }
 
@@ -272,11 +266,7 @@ func (m *Manager) RetireOwnerDeferred(ownerID, keepFingerprint string) (int, fun
 		delete(m.instances, scope)
 	}
 	m.mu.Unlock()
-	cleanup := func() {
-		for _, inst := range victims {
-			_ = inst.close()
-		}
-	}
+	cleanup := func() { closeInstances(victims) }
 	return len(victims) + marked, cleanup
 }
 
@@ -549,7 +539,7 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 	if err != nil {
 		return nil, err
 	}
-	var stale *instance
+	var stale []*instance
 	// ServeTurn holds the per-scope activity lock for the whole turn, so only one
 	// turn resolves a given scope at a time and the janitor skips active scopes;
 	// no other goroutine mutates this scope's pool entry while we are here.
@@ -570,7 +560,7 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 			return inst, nil
 		}
 		delete(m.instances, scope)
-		stale = item.instance
+		stale = append(stale, item.instance)
 	} else if inst, err := m.adoptSessionInstanceLocked(scope, fingerprint, cfg, req); err != nil {
 		m.mu.Unlock()
 		return nil, err
@@ -583,14 +573,21 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 	// seconds and other threads must see the slot until publication or failure.
 	if cfg.MaxInstances > 0 {
 		count := m.ownerInstanceCountLocked(cfg.OwnerID) + m.starting[cfg.OwnerID]
-		if count == cfg.MaxInstances && stale == nil && (req.FreshSession || req.SessionID != "") {
-			if stale = m.takeIdleSessionLocked(scope, fingerprint); stale != nil {
+		if count >= cfg.MaxInstances {
+			// Reclaim dead and expired slots before displacing a live session.
+			victims := m.collectIdleLocked(cfg.OwnerID, time.Now().UTC())
+			stale = append(stale, victims...)
+			count -= len(victims)
+		}
+		if count == cfg.MaxInstances && len(stale) == 0 && (req.FreshSession || req.SessionID != "") {
+			if idle := m.takeIdleSessionLocked(scope, fingerprint); idle != nil {
+				stale = append(stale, idle)
 				count--
 			}
 		}
 		if count >= cfg.MaxInstances {
 			m.mu.Unlock()
-			_ = stale.close()
+			closeInstances(stale)
 			return nil, fmt.Errorf("%w: owner %q reached max_instances %d", ErrCapacityExceeded, cfg.OwnerID, cfg.MaxInstances)
 		}
 		if m.starting == nil {
@@ -599,7 +596,7 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 		m.starting[cfg.OwnerID]++
 	}
 	m.mu.Unlock()
-	_ = stale.close()
+	closeInstances(stale)
 
 	diagnostic(ctx, "instance creating")
 	inst, err := newInstance(ctx, cfg, req, m.permissions, m.sessionObserver(cfg.OwnerID, fingerprint), m.notifyObserver)
@@ -793,9 +790,19 @@ func (m *Manager) janitor() {
 // whose process has already exited. Instances with an active turn are left
 // alone; the active turn owns them until it releases the scope.
 func (m *Manager) reapIdle(now time.Time) {
-	var victims []*instance
 	m.mu.Lock()
+	victims := m.collectIdleLocked("", now)
+	m.mu.Unlock()
+	closeInstances(victims)
+}
+
+// An empty owner selects all pools for the periodic janitor.
+func (m *Manager) collectIdleLocked(ownerID string, now time.Time) []*instance {
+	var victims []*instance
 	for scope, item := range m.instances {
+		if ownerID != "" && ScopeOwnerID(scope) != ownerID {
+			continue
+		}
 		if item == nil || item.instance == nil {
 			delete(m.instances, scope)
 			continue
@@ -806,10 +813,18 @@ func (m *Manager) reapIdle(now time.Time) {
 		victims = append(victims, item.instance)
 		delete(m.instances, scope)
 	}
-	m.mu.Unlock()
+	return victims
+}
+
+func closeInstances(victims []*instance) {
 	for _, inst := range victims {
 		_ = inst.close()
 	}
+}
+
+// reusable checks the idle interval preceding the turn taking the scope.
+func (item *managedInstance) reusable(now time.Time) bool {
+	return !shouldReap(now, item.lastUsed, item.idleTTL, item.instance.alive(), false, item.retired)
 }
 
 // shouldReap reports whether a pooled instance can be torn down. An instance
@@ -817,11 +832,6 @@ func (m *Manager) reapIdle(now time.Time) {
 // so is an instance retired by a config-fingerprint change once its in-flight
 // turn has drained. A live, idle instance is otherwise reaped only when
 // idleTTL > 0 and it has been idle for longer than idleTTL.
-// reusable checks the idle interval preceding the turn taking the scope.
-func (item *managedInstance) reusable(now time.Time) bool {
-	return !shouldReap(now, item.lastUsed, item.idleTTL, item.instance.alive(), false, item.retired)
-}
-
 func shouldReap(now, lastUsed time.Time, idleTTL time.Duration, alive, active, retired bool) bool {
 	if active {
 		return false

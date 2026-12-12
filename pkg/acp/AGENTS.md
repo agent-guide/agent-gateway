@@ -97,7 +97,8 @@ status belong in `docs/architecture/acp-architecture.md`.
 - Count idle time from turn completion. Check expiry before both reuse and
   adoption even between janitor ticks.
 - Count in-progress process starts toward `max_instances`. Reserve a slot
-  before opening the process and release it on every setup outcome.
+  before opening the process and release it on every setup outcome. Reclaim
+  dead, expired and retired idle slots before rejecting a turn for capacity.
 - Pool changes must preserve dead-instance eviction, idle cleanup, instance
   caps, and scope rebind: a session-addressed turn adopts the live instance
   already bound to that session rather than spawning a second process.

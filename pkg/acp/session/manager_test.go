@@ -908,3 +908,47 @@ func TestIdleTTLStartsAtTurnEndAndIsCheckedBeforeReuse(t *testing.T) {
 		t.Fatalf("expired instance reused: err=%v", err)
 	}
 }
+
+func TestCapacityReclaimsIdleSlotsBeforeJanitor(t *testing.T) {
+	for _, reason := range []string{"dead", "expired", "retired"} {
+		t.Run(reason, func(t *testing.T) {
+			m := newTestManager()
+			defer m.Close()
+			cfg := testRuntimeConfig(t)
+			cfg.MaxInstances = 1
+			cfg.IdleTTL = time.Minute
+			scope := buildScope(cfg.OwnerID, cfg.CWD, "old", "", "")
+			old, err := m.resolveInstance(t.Context(), scope, cfg, TurnRequest{ThreadID: "old"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch reason {
+			case "dead":
+				transportOf(t, old).kill()
+			case "expired":
+				m.instances[scope].lastUsed = time.Now().Add(-time.Hour)
+			case "retired":
+				m.instances[scope].retired = true
+			}
+			next := buildScope(cfg.OwnerID, cfg.CWD, "next", "", "")
+			resolve := func() error {
+				_, err := m.resolveInstance(t.Context(), next, cfg, TurnRequest{ThreadID: "next"})
+				return err
+			}
+			release, err := m.active.Begin(scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := resolve(); !errors.Is(err, ErrCapacityExceeded) {
+				t.Fatalf("active slot evicted: %v", err)
+			}
+			release()
+			if err := resolve(); err != nil {
+				t.Fatalf("idle slot still occupied: %v", err)
+			}
+			if !old.closed.Load() || len(m.ListInstances()) != 1 {
+				t.Fatal("old slot was not closed and replaced")
+			}
+		})
+	}
+}

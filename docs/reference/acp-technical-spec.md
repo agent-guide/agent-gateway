@@ -39,9 +39,12 @@ Supported ACP fields are `launcher`, `args`, `cwd`, `allowed_roots`, `default_mo
 `env`, `config_overrides`, `idle_ttl`, `max_instances`, and `permission_mode`.
 Set `idle_ttl` as an integer number of nanoseconds. A positive value enables
 idle expiration for pooled processes. Idle time starts when the turn ends.
-An expired instance cannot be reused between cleanup passes. The per-Agent `max_instances` limit
-includes pooled processes that are still starting. A turn requiring another
-process while all slots are taken receives HTTP 429.
+An expired instance cannot be reused between cleanup passes. The per-Agent
+`max_instances` limit includes processes that are still starting. At capacity,
+the manager first reclaims dead or expired idle processes. A fresh turn or
+explicit restore can then replace an idle process on the same scoped thread,
+workspace, model and configuration if the adapter supports `session/load`.
+A turn that still needs an unavailable slot receives HTTP 429.
 An empty permission mode defaults to `deny`. Auto-approval requires an attached
 turn stream. Session listing and transcript replay cancel permission requests.
 
