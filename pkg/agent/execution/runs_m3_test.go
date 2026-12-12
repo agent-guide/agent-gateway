@@ -153,6 +153,41 @@ func (b *testContinuation) ExpireContinuation(context.Context, string) error {
 	return nil
 }
 
+func TestPermissionDrainScopes(t *testing.T) {
+	broker := NewPermissionBroker()
+	defer broker.Close(context.Background())
+	resolver := &testContinuation{}
+	register := func(agent, run, request string) {
+		t.Helper()
+		if _, err := broker.Register(PendingPermission{
+			AgentID: agent, RuntimeType: "builtin", RunID: run, RequestID: request,
+		}, "token-"+request, resolver); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const first = "run-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const second = "run-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	register("a", first, "one")
+	register("a", second, "two")
+	register("b", first, "three")
+	if n := broker.DrainRun(t.Context(), "a", first); n != 1 {
+		t.Fatalf("run drain claimed %d requests", n)
+	}
+	cleanup := broker.ClaimAgent("a")
+	register("a", first, "replacement")
+	if resolver.expired.Load() != 1 || cleanup(t.Context()) != 1 {
+		t.Fatal("agent cleanup was not deferred or claimed the wrong requests")
+	}
+	for agent, request := range map[string]string{"a": "replacement", "b": "three"} {
+		if got := broker.List(agent); len(got) != 1 || got[0].RequestID != request {
+			t.Fatalf("unexpected remaining requests for %s: %v", agent, got)
+		}
+	}
+	if broker.DrainAll(t.Context()) != 2 || resolver.expired.Load() != 4 {
+		t.Fatal("expected every continuation to expire once")
+	}
+}
+
 func TestPermissionBrokerConcurrentDecisionHasOneWinner(t *testing.T) {
 	b := NewPermissionBroker()
 	t.Cleanup(func() { b.Close(WithPermissionSource(context.Background(), "test_cleanup")) })

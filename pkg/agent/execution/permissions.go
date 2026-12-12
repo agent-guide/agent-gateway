@@ -337,28 +337,9 @@ func (b *PermissionBroker) audit(agentID, requestID, source, result string) {
 
 // DrainRun claims every permission for a run and fails each continuation closed.
 func (b *PermissionBroker) DrainRun(ctx context.Context, agentID, runID string) int {
-	if b == nil {
-		return 0
-	}
-	var claimed []*permissionEntry
-	b.mu.Lock()
-	for id, e := range b.pending {
-		if e.info.AgentID == agentID && e.info.RunID == runID {
-			claimed = append(claimed, e)
-			delete(b.pending, id)
-			b.claimed[id] = claimedPermissionFrom(e.info, b.now().UTC())
-		}
-	}
-	b.mu.Unlock()
-	for _, e := range claimed {
-		err := b.expireContinuation(ctx, e)
-		result := "cancelled"
-		if err != nil {
-			result = continuationFailureResult(err)
-		}
-		b.audit(e.info.AgentID, e.info.RequestID, permissionSource(ctx), result)
-	}
-	return len(claimed)
+	return b.claimForDrain(func(p *PendingPermission) bool {
+		return p.AgentID == agentID && p.RunID == runID
+	})(ctx)
 }
 
 func (b *PermissionBroker) DrainAgent(ctx context.Context, agentID string) int {
@@ -371,55 +352,41 @@ func (b *PermissionBroker) DrainAgent(ctx context.Context, agentID string) int {
 // visible before publishing a new generation without holding the snapshot lock
 // across backend I/O.
 func (b *PermissionBroker) ClaimAgent(agentID string) func(context.Context) int {
+	return b.claimForDrain(func(p *PendingPermission) bool { return p.AgentID == agentID })
+}
+
+// DrainAll claims every pending permission and invokes its backend cleanup.
+func (b *PermissionBroker) DrainAll(ctx context.Context) int {
+	return b.claimForDrain(func(*PendingPermission) bool { return true })(ctx)
+}
+
+// Claim under the broker lock. Backend callbacks and audit writes run only
+// after release, possibly after a replacement definition has been published.
+func (b *PermissionBroker) claimForDrain(match func(*PendingPermission) bool) func(context.Context) int {
 	if b == nil {
 		return func(context.Context) int { return 0 }
 	}
 	var claimed []*permissionEntry
 	b.mu.Lock()
+	now := b.now().UTC()
 	for id, e := range b.pending {
-		if e.info.AgentID == agentID {
+		if match(&e.info) {
 			claimed = append(claimed, e)
 			delete(b.pending, id)
-			b.claimed[id] = claimedPermissionFrom(e.info, b.now().UTC())
+			b.claimed[id] = claimedPermissionFrom(e.info, now)
 		}
 	}
 	b.mu.Unlock()
 	return func(ctx context.Context) int {
 		for _, e := range claimed {
-			err := b.expireContinuation(ctx, e)
 			result := "cancelled"
-			if err != nil {
+			if err := b.expireContinuation(ctx, e); err != nil {
 				result = continuationFailureResult(err)
 			}
 			b.audit(e.info.AgentID, e.info.RequestID, permissionSource(ctx), result)
 		}
 		return len(claimed)
 	}
-}
-
-// DrainAll claims every pending permission and invokes its backend cleanup.
-func (b *PermissionBroker) DrainAll(ctx context.Context) int {
-	if b == nil {
-		return 0
-	}
-	b.mu.Lock()
-	claimed := make([]*permissionEntry, 0, len(b.pending))
-	now := b.now().UTC()
-	for id, e := range b.pending {
-		claimed = append(claimed, e)
-		delete(b.pending, id)
-		b.claimed[id] = claimedPermissionFrom(e.info, now)
-	}
-	b.mu.Unlock()
-	for _, e := range claimed {
-		err := b.expireContinuation(ctx, e)
-		result := "cancelled"
-		if err != nil {
-			result = continuationFailureResult(err)
-		}
-		b.audit(e.info.AgentID, e.info.RequestID, permissionSource(ctx), result)
-	}
-	return len(claimed)
 }
 
 // Close rejects late publications, stops expiry scheduling, and drains all
