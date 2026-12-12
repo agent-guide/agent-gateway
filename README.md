@@ -368,24 +368,28 @@ Authenticated common HTTP Agent sessions are bound to the VirtualKey, route and
 runtime definition that created them. A session ID alone grants no continuation
 access; unknown ownership after restart requires a new conversation.
 
-ACP threads, explicit session continuation, transcripts and pending permission
-decisions are isolated by authenticated VirtualKey/route/runtime. Session listing
-retains each session’s `cwd`, metadata and native pagination, filtered to
-proven client ownership.
-Wait for a turn to finish before continuing the same ACP thread. Overlapping
-turns on the same session scope receive HTTP 429.
-Resolve ACP permissions while the turn stream is open. Unanswered requests
-expire when the turn ends. An ACP `permission_required` stop also ends the run. To start over on a thread, set `options.runtime.fresh_session` to `true`.
-Use the new `session_id` for subsequent turns. Previous IDs retain their meaning.
-At capacity, starting over or restoring a session can replace an idle process
-on that thread in the same workspace and model if the adapter supports
-`session/load`. The adapter owns history persistence.
-For pool recovery use the scoped `THREAD-ID` shown by `agwctl acp-runtime get`
-with `agwctl acp-runtime close-thread <agent-id> <thread-id>`.
-Only ACP updates carrying the bound session ID reach streams, cached metadata
-and transcripts. Restart or bounded ownership-cache eviction requires a new client conversation.
-Read Codex transcripts between turns. An exclusive writer that is busy or
-owned by another client can cause HTTP 429. Retry when the writer is available.
+ACP threads, transcripts and permission decisions are scoped to the authenticated
+VirtualKey, route and runtime. Only updates for the bound session reach the
+stream, metadata cache and transcript. After a restart or ownership-cache
+eviction, start a new conversation.
+
+- Continue with the top-level `session_id` from the stream. To start over on
+  the same thread, set `options.runtime.fresh_session` to `true` and use the
+  newly issued ID. Previous IDs retain their original bindings.
+- Session lists preserve each owned session’s `cwd`, metadata and pagination.
+  The gateway resolves symbolic links when checking `allowed_roots` and
+  reuses a pool entry for equivalent workspace paths.
+- Resolve permissions before the stream ends. Unanswered requests expire
+  with the turn. Wait for completion before continuing the same thread or
+  reading a Codex transcript with an exclusive writer. Busy requests return
+  HTTP 429.
+- For pool recovery, copy the scoped `THREAD-ID` from `agwctl acp-runtime get`
+  into `agwctl acp-runtime close-thread <agent-id> <thread-id>`.
+- At capacity, starting over or restoring a session can replace an idle process
+  on that thread in the same workspace and model if the adapter supports
+  `session/load`. The adapter owns history persistence.
+- An ACP `permission_required` stop ends the run. Pending decisions expire
+  with the turn.
 
 HTTP API tools can be configured without an upstream MCP server. See the
 [HTTP API connector guide](docs/guides/http-api-connectors.md) and

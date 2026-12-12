@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -565,6 +566,67 @@ func fakeWrite(w *bufio.Writer, v any) {
 	}
 	_, _ = w.Write(append(data, '\n'))
 	_ = w.Flush()
+}
+
+func TestConfiguredWorkspaceAliasesSharePoolAndSessionReads(t *testing.T) {
+	target := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "workspace")
+	if err := os.Symlink(target, alias); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	actual, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := fakeProcessConfig("reader", alias, false)
+	cfg.Env["AGW_ACP_FAKE_READ_PERMISSION"] = "1"
+	cfg.Env["AGW_ACP_FAKE_EXPECT_CWD"] = actual
+	cfg.MaxInstances = 1
+	m := newTestManager()
+	defer m.Close()
+	fp, err := cfg.Fingerprint(cfg.OwnerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.RetireOwner(cfg.OwnerID, fp)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	turn := func(cwd, id string) error {
+		return m.ServeConfiguredTurn(ctx, cfg.OwnerID, cfg, TurnRequest{ThreadID: "t", SessionID: id, CWD: cwd, Input: "hi"}, nil)
+	}
+	if err := turn("", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := turn(actual, "sess-fake"); err != nil {
+		t.Fatalf("canonical continuation: %v", err)
+	}
+	list, err := m.ListConfiguredSessions(ctx, cfg.OwnerID, cfg, ListSessionsRequest{CWD: actual})
+	if err != nil || len(list.Sessions) != 1 {
+		t.Fatalf("canonical list: %+v, %v", list, err)
+	}
+	if _, err := m.LoadConfiguredTranscript(ctx, cfg.OwnerID, cfg, TranscriptRequest{SessionID: "sess-fake", CWD: actual}); err != nil {
+		t.Fatalf("canonical transcript: %v", err)
+	}
+	file := filepath.Join(alias, "file")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := turn(file, ""); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("file as cwd: %v", err)
+	}
+	outside := filepath.Join(alias, "outside")
+	if err := os.Symlink(t.TempDir(), outside); err != nil {
+		t.Fatal(err)
+	}
+	if err := turn(outside, ""); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("outside turn: %v", err)
+	}
+	if _, err := m.ListConfiguredSessions(ctx, cfg.OwnerID, cfg, ListSessionsRequest{CWD: outside}); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("outside list: %v", err)
+	}
+	if _, err := m.LoadConfiguredTranscript(ctx, cfg.OwnerID, cfg, TranscriptRequest{SessionID: "sess-fake", CWD: outside}); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("outside transcript: %v", err)
+	}
 }
 
 func TestTranscriptReplaysOnIdleWriterOnly(t *testing.T) {

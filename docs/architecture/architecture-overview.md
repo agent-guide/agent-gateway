@@ -366,6 +366,7 @@ Current status:
   - each pooled instance caches the latest session metadata (config options, slash commands, title, mode, usage) from a lifetime updates subscription; the cache is replayed as snapshot events at every turn start and exposed through the runtime Admin inspection
   - the ACP backend drains unanswered permissions for the exact run when its stream ends, including after a native `permission_required` stop. Only cursor-owning backends save a new-stream continuation
   - prompt updates, cached metadata and transcript replay require a matching ACP `sessionId`
+  - the runtime resolves symlinks in working directories and allowed roots before admission and uses the canonical directory as the pool key and subprocess cwd
   - both AgentRoute and Admin ACP session lists include the native `cwd` for transcript reads and continuation
   - runtime diagnostics expose the scoped pool `thread_id` accepted by `CloseThread` so operators can target one client thread
   - concurrent turns on a busy ACP scope receive HTTP 429, including continuations that address the active thread by its session ID

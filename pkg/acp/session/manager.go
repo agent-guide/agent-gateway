@@ -322,13 +322,11 @@ func (m *Manager) serveTurn(ctx context.Context, cfg Config, req TurnRequest, em
 		ctx = runCtx
 		defer m.runs.finish(run)
 	}
-	cwd := strings.TrimSpace(req.CWD)
-	if cwd == "" {
-		cwd = cfg.CWD
+	cwd, err := cfg.runtimeCWD(req.CWD)
+	if err != nil {
+		return err
 	}
-	if err := validateCWDAllowed(cwd, cfg.AllowedRoots); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidRequest, err)
-	}
+	req.CWD = cwd
 
 	model := strings.TrimSpace(req.Model)
 	if model == "" {
@@ -399,14 +397,19 @@ func (m *Manager) ListConfiguredSessions(ctx context.Context, ownerID string, ru
 	if err != nil {
 		return ListSessionsResponse{}, err
 	}
-	if req.CWD = strings.TrimSpace(req.CWD); req.CWD != "" {
-		if err := validateCWDAllowed(req.CWD, cfg.AllowedRoots); err != nil {
-			return ListSessionsResponse{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
-		}
+	cwd, err := cfg.runtimeCWD(req.CWD)
+	if err != nil {
+		return ListSessionsResponse{}, err
 	}
 	fingerprint, err := configFingerprint(cfg)
 	if err != nil {
 		return ListSessionsResponse{}, err
+	}
+	// Keep an omitted filter distinct from the directory used to open the reader.
+	if strings.TrimSpace(req.CWD) == "" {
+		cfg.CWD = cwd
+	} else {
+		req.CWD = cwd
 	}
 	return listAgentSessions(ctx, cfg, req, m.sessionObserver(cfg.OwnerID, fingerprint))
 }
@@ -449,19 +452,15 @@ func (m *Manager) LoadConfiguredTranscript(ctx context.Context, ownerID string, 
 	if err != nil {
 		return TranscriptResponse{}, err
 	}
-	if req.CWD = strings.TrimSpace(req.CWD); req.CWD != "" {
-		if err := validateCWDAllowed(req.CWD, cfg.AllowedRoots); err != nil {
-			return TranscriptResponse{}, fmt.Errorf("%w: %v", ErrInvalidRequest, err)
-		}
+	cwd, err := cfg.runtimeCWD(req.CWD)
+	if err != nil {
+		return TranscriptResponse{}, err
 	}
 	fingerprint, err := configFingerprint(cfg)
 	if err != nil {
 		return TranscriptResponse{}, err
 	}
-	cwd := req.CWD
-	if cwd == "" {
-		cwd = cfg.CWD
-	}
+	req.CWD = cwd
 	result, err := loadAgentTranscript(ctx, cfg, req, m.sessionObserver(cfg.OwnerID, fingerprint))
 	if !errors.Is(err, ErrSessionBusy) {
 		return result, err

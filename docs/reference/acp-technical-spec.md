@@ -179,7 +179,10 @@ GET /admin/agents/{agent_id}/sessions
 GET /admin/agents/{agent_id}/sessions/{session_id}/transcript
 ```
 
-The gateway canonicalizes the optional `cwd` filter and checks advertised ACP
+For turns and session reads, the gateway resolves symbolic links in the
+working directory and allowed roots. It uses the resolved directory for
+process startup, pool lookup and ACP requests. A link into a directory outside
+the allowed roots is rejected. The gateway canonicalizes the optional `cwd` filter and checks advertised ACP
 capabilities before calling session list or load. The Admin capabilities
 response reports `sessions.discovery_pending: true` until the current Agent
 configuration completes an ACP handshake. A first session list or transcript

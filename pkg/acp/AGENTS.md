@@ -78,6 +78,8 @@ status belong in `docs/architecture/acp-architecture.md`.
   Cache handshake evidence for the current owner fingerprint and discard
   observations from retired configurations. Capability reads do not start
   subprocesses.
+- Resolve cwd and allowed roots at runtime before opening a process. Use the
+  same canonical path for pool lookup, startup and ACP session operations.
 - Apply the optional session-list `cwd` filter in the gateway after
   symlink-canonicalizing both sides; never forward that filter to the agent.
 - Preserve the shared HTTP error contract: missing Agent is `404`,

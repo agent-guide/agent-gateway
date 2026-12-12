@@ -307,14 +307,20 @@ Prompt 或私有配置。疑似安全漏洞请使用 [SECURITY.md](SECURITY.md)�
 已认证的通用 HTTP Agent 会话绑定创建它的 VirtualKey、路由和运行配置。仅持有
 会话 ID 不授予续接权限；重启后归属不可证明的会话需要重新开启。
 
-ACP 线程、显式会话续接、转录和待处理权限绑定已认证的 VirtualKey、路由及运行配置。
-会话列表保留原生分页和元数据，并按已证明的客户端归属过滤；重启或有界归属缓存
-淘汰后，客户端需开启新会话。
-达到实例上限时，若适配器支持 `session/load`，重开或恢复会话可以释放同线程、
-同工作目录及同模型下的空闲进程。会话历史由适配器持久化。
-ACP 以 `permission_required` 结束时，该轮审批随流关闭，无法跨流恢复。
-请在两轮对话之间读取 Codex 历史。独占写入进程忙碌或由其他客户端持有时，
-网关可能返回 HTTP 429，待进程空闲或释放后可重试。
+ACP 线程、会话记录和审批绑定已认证的 VirtualKey、路由及运行配置。流式回复、
+元数据缓存和历史记录只接收当前会话的更新。网关重启或归属缓存淘汰后，需要新建会话。
+
+- 续聊时把流中返回的 `session_id` 放在请求顶层。同一线程想重新开始时，设置
+  `options.runtime.fresh_session` 为 `true`，后续使用新 ID，旧 ID 仍指向原会话。
+- 会话列表保留当前用户可见会话的 `cwd`、元数据和分页信息。网关解析符号链接后
+  检查 `allowed_roots`，指向同一工作目录的路径可复用同一个进程。
+- 请在当前轮次结束前处理审批，未处理的请求随本轮结束失效。同一线程续聊或读取
+  Codex 独占写入的会话记录时，请等待本轮结束。忙碌时网关返回 HTTP 429。
+- 运维恢复时，从 `agwctl acp-runtime get` 复制对应的 `THREAD-ID`，执行
+  `agwctl acp-runtime close-thread <agent-id> <thread-id>`。
+- 达到实例上限时，若适配器支持 `session/load`，重开或恢复会话可以释放同线程、
+  同工作目录及同模型下的空闲进程。会话历史由适配器持久化。
+- ACP 以 `permission_required` 结束时，该轮审批随流关闭，无法跨流恢复。
 
 HTTP API 工具可以直接配置，无需另行部署 MCP Server。参见
 [HTTP API Connector 指南](docs/guides/http-api-connectors.md)和

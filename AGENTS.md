@@ -332,6 +332,7 @@ Important current directives:
   Never bind a fresh ACP session to a previous session ID in the pool or usage.
   At capacity, only displace idle, reloadable sessions on the same scoped
   thread, workspace, model and runtime generation for fresh turns or restores.
+  Resolve ACP working directories and allowed roots before pool lookup or reads.
   Preserve each listed session’s native `cwd` for ACP transcript reads.
   Use the scoped `thread_id` from ACP runtime diagnostics for thread close.
   Return `session_busy` for overlapping ACP turns on the same scope.

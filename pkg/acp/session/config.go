@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -187,6 +188,50 @@ func (c Config) ValidateDefinition() error {
 	return nil
 }
 
+// runtimeCWD checks the actual workspace at operation time. Stored definitions
+// can be validated offline, before the workspace is mounted. Use the resolved
+// path for the pool key, subprocess and ACP request so aliases share a session.
+func (c Config) runtimeCWD(requested string) (string, error) {
+	requested = strings.TrimSpace(requested)
+	cwd := requested
+	if cwd == "" {
+		cwd = c.CWD
+	}
+	if !filepath.IsAbs(cwd) {
+		return "", fmt.Errorf("%w: cwd must be absolute", ErrInvalidRequest)
+	}
+	resolved, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		if requested == "" {
+			return "", fmt.Errorf("resolve configured ACP cwd: %w", err)
+		}
+		return "", fmt.Errorf("%w: cannot resolve cwd", ErrInvalidRequest)
+	}
+	for _, root := range c.AllowedRoots {
+		if !filepath.IsAbs(root) {
+			continue
+		}
+		base, err := filepath.EvalSymlinks(root)
+		if err == nil && withinRoot(resolved, base) {
+			// Startup trims its directory. Do not authorize one resolved
+			// directory and accidentally launch in another.
+			if info, err := os.Stat(resolved); err != nil || !info.IsDir() || resolved != strings.TrimSpace(resolved) {
+				if requested == "" {
+					return "", fmt.Errorf("invalid configured ACP working directory")
+				}
+				return "", fmt.Errorf("%w: invalid working directory", ErrInvalidRequest)
+			}
+			return resolved, nil
+		}
+	}
+	return "", fmt.Errorf("%w: cwd is outside allowed_roots", ErrInvalidRequest)
+}
+
+func withinRoot(cwd, root string) bool {
+	rel, err := filepath.Rel(root, cwd)
+	return err == nil && filepath.IsLocal(rel)
+}
+
 func validateCWDAllowed(cwd string, roots []string) error {
 	cwd = filepath.Clean(strings.TrimSpace(cwd))
 	if !filepath.IsAbs(cwd) {
@@ -200,11 +245,7 @@ func validateCWDAllowed(cwd string, roots []string) error {
 		if !filepath.IsAbs(root) {
 			return fmt.Errorf("allowed root %q must be absolute", root)
 		}
-		if cwd == root {
-			return nil
-		}
-		rel, err := filepath.Rel(root, cwd)
-		if err == nil && rel != "." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != ".." {
+		if withinRoot(cwd, root) {
 			return nil
 		}
 	}

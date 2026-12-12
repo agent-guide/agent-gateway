@@ -67,6 +67,7 @@
 	agent_gateway {
 		# Apply acpLaunchers from a GatewayBundle to register custom ACP v1 stdio adapters.
 		# GET /admin/acp/launchers lists built-in and custom launchers.
+		# The resolved workspace must stay inside the resolved allowed_roots.
 		# Use the listed session cwd for transcript reads and continuation.
 		# For thread recovery use the scoped THREAD-ID from agwctl acp-runtime get.
 		# Wait for the previous ACP turn to finish on the same scope (429 while busy).
