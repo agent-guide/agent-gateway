@@ -24,7 +24,7 @@ type limiterController struct {
 	extensions *extension.Manager
 	states     map[limiterKey]policyState
 	policies   map[string]*VirtualKeyRateLimits
-	deleted    map[string]bool
+	blocked    map[string]bool
 	identity   string
 	sequence   uint64
 	closed     bool
@@ -44,7 +44,7 @@ type LimiterLabels struct{ Dimension, Outcome, BackendType string }
 
 func newLimiterController(clock Clock) *limiterController {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &limiterController{memory: limiter.NewMemoryBackend(clock), states: map[limiterKey]policyState{}, policies: map[string]*VirtualKeyRateLimits{}, deleted: map[string]bool{}, life: ctx, cancel: cancel, types: map[string]bool{}, closeDone: make(chan struct{}), counts: map[LimiterLabels]uint64{}}
+	return &limiterController{memory: limiter.NewMemoryBackend(clock), states: map[limiterKey]policyState{}, policies: map[string]*VirtualKeyRateLimits{}, blocked: map[string]bool{}, life: ctx, cancel: cancel, types: map[string]bool{}, closeDone: make(chan struct{}), counts: map[LimiterLabels]uint64{}}
 }
 func (c *limiterController) selection() (*limiter.Selection, *extension.Lease, error) {
 	if c.extensions == nil {
@@ -78,14 +78,14 @@ func retireStates(ctx context.Context, states []policyState) {
 		_, _ = backendCall(func() (bool, error) { return false, s.backend.Retire(ctx, s.request.Generation) })
 	}
 }
-func (c *limiterController) remove(ctx context.Context, id string, policy *VirtualKeyRateLimits, deleted bool) {
+func (c *limiterController) publishPolicy(ctx context.Context, id string, policy *VirtualKeyRateLimits, deleted bool) {
 	selection, lease, _ := c.selection()
 	if lease != nil {
 		defer lease.Release()
 	}
 	c.mu.Lock()
 	c.policies[id] = policy.Clone()
-	c.deleted[id] = deleted
+	c.blocked[id] = deleted
 	retired := []policyState{}
 	for k, s := range c.states {
 		next, _ := rateLimitForDimension(policy, k.dimension)
@@ -109,13 +109,30 @@ func (c *limiterController) remove(ctx context.Context, id string, policy *Virtu
 		c.emitReset(ctx)
 	}
 }
-func (c *limiterController) remember(key VirtualKey) {
+
+// Keep the existing generations until an authoritative read distinguishes
+// rollback from a lost commit acknowledgement. Stale callers must wait for
+// that read before using this key again.
+func (c *limiterController) suspend(id string) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, exists := c.policies[key.ID]; !exists && !c.deleted[key.ID] {
+	c.blocked[id] = true
+	c.mu.Unlock()
+}
+
+// Called only with a verified key under the manager's cache-fill lock.
+// Ordinary cache fills leave live buckets alone.
+func (c *limiterController) remember(ctx context.Context, key VirtualKey) {
+	c.mu.Lock()
+	recovering := c.blocked[key.ID]
+	if _, exists := c.policies[key.ID]; !exists && !recovering {
 		c.policies[key.ID] = key.RateLimits.Clone()
 	}
+	c.mu.Unlock()
+	if recovering {
+		c.publishPolicy(ctx, key.ID, key.RateLimits, false)
+	}
 }
+
 func (c *limiterController) admit(ctx context.Context, key VirtualKey, dim RateLimitDimension) (result Admission, err error) {
 	if ctx.Err() != nil {
 		return result, ctx.Err()
@@ -128,7 +145,7 @@ func (c *limiterController) admit(ctx context.Context, key VirtualKey, dim RateL
 		defer lease.Release()
 	}
 	c.mu.Lock()
-	if c.closed || c.deleted[key.ID] {
+	if c.closed || c.blocked[key.ID] {
 		c.mu.Unlock()
 		return result, limiter.ErrLimiterUnavailable
 	}
@@ -251,7 +268,7 @@ func (c *limiterController) reset() {
 	}
 	c.states = map[limiterKey]policyState{}
 	c.policies = map[string]*VirtualKeyRateLimits{}
-	c.deleted = map[string]bool{}
+	c.blocked = map[string]bool{}
 	c.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()

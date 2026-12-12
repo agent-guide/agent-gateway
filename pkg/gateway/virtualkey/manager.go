@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync"
 	"time"
 
@@ -46,30 +47,6 @@ func NewVirtualKeyManagerWithClock(store configstore.ConfigStore, clock Clock) *
 			GetID:  virtualKeyID,
 			Decode: decodeVirtualKeyItem,
 			Clone:  cloneVirtualKey,
-			PrepareCreate: func(key VirtualKey) (any, VirtualKey, error) {
-				if key.ID == "" {
-					return nil, VirtualKey{}, fmt.Errorf("id is required")
-				}
-				if key.Key == "" {
-					return nil, VirtualKey{}, fmt.Errorf("key is required")
-				}
-				if err := key.ValidateConfiguration(); err != nil {
-					return nil, VirtualKey{}, err
-				}
-				key.NormalizeTimestamps(time.Now().UTC())
-				return storedVirtualKey{key: &key, tag: key.Tag}, key, nil
-			},
-			PrepareUpdate: func(id string, current VirtualKey, key VirtualKey) (any, VirtualKey, error) {
-				key.PreserveGrantRequirement(current)
-				if err := key.ValidateConfiguration(); err != nil {
-					return nil, VirtualKey{}, err
-				}
-				key.ID = id
-				key.Key = current.Key
-				key.CreatedAt = current.CreatedAt
-				key.UpdatedAt = time.Now().UTC()
-				return &key, key, nil
-			},
 			MatchesListQuery: func(key VirtualKey, query configmgr.ListQuery) bool {
 				return query.Tag == "" || key.Tag == query.Tag
 			},
@@ -140,7 +117,7 @@ func (m *VirtualKeyManager) GetByKey(ctx context.Context, key string) (VirtualKe
 	}
 	m.base.Cache(virtualKey)
 	m.cacheDynamicKeys(virtualKey)
-	m.limiters.remember(virtualKey)
+	m.limiters.remember(ctx, virtualKey)
 	return cloneVirtualKey(virtualKey), nil
 }
 
@@ -163,7 +140,7 @@ func (m *VirtualKeyManager) GetByID(ctx context.Context, id string) (VirtualKey,
 		return VirtualKey{}, fmt.Errorf("load virtual key %q: %w", id, err)
 	}
 	m.cacheDynamicKeys(virtualKey)
-	m.limiters.remember(virtualKey)
+	m.limiters.remember(ctx, virtualKey)
 	return cloneVirtualKey(virtualKey), nil
 }
 
@@ -177,7 +154,7 @@ func (m *VirtualKeyManager) List(ctx context.Context, opts VirtualKeyListOptions
 
 	m.cacheDynamicKeys(keys...)
 	for i := range keys {
-		m.limiters.remember(keys[i])
+		m.limiters.remember(ctx, keys[i])
 		keys[i] = cloneVirtualKey(keys[i])
 	}
 	return keys, nil
@@ -200,14 +177,15 @@ func (m *VirtualKeyManager) create(ctx context.Context, key VirtualKey) error {
 	} else if !errors.Is(err, ErrVirtualKeyNotConfigured) {
 		return err
 	}
-	m.cacheFills.Lock()
-	err := m.base.Create(ctx, key)
-	m.cacheFills.Unlock()
-	if err != nil {
+	if key.Key == "" {
+		return fmt.Errorf("key is required")
+	}
+	key.NormalizeTimestamps(time.Now().UTC())
+	if err := m.persist(ctx, key, configmgr.MutationCreate); err != nil {
 		return err
 	}
 	m.cacheDynamicKeys(key)
-	m.limiters.remove(ctx, key.ID, key.RateLimits, false)
+	m.limiters.publishPolicy(ctx, key.ID, key.RateLimits, false)
 	return nil
 }
 
@@ -235,17 +213,75 @@ func (m *VirtualKeyManager) update(ctx context.Context, id string, action config
 			current.Disabled = key.Disabled
 			key = current
 		}
-		m.cacheFills.Lock()
-		err = m.base.Update(ctx, id, key)
-		m.cacheFills.Unlock()
-		if err != nil {
+		key.PreserveGrantRequirement(current)
+		key.ID, key.Key = id, current.Key
+		key.CreatedAt, key.UpdatedAt = current.CreatedAt, time.Now().UTC()
+		if err := m.persist(ctx, key, configmgr.MutationUpdate); err != nil {
 			return err
 		}
 		if !rateLimitsEqual(current.RateLimits, key.RateLimits) {
-			m.limiters.remove(ctx, id, key.RateLimits, false)
+			m.limiters.publishPolicy(ctx, id, key.RateLimits, false)
 		}
 		return nil
 	})
+}
+
+// persist runs under mutations. SQLite assigns its own timestamps, so read
+// them in the write transaction before publishing the key to either lookup.
+func (m *VirtualKeyManager) persist(ctx context.Context, key VirtualKey, action configmgr.MutationAction) error {
+	if err := key.ValidateConfiguration(); err != nil {
+		return err
+	}
+	if m.store == nil {
+		return fmt.Errorf("virtual key store is not configured")
+	}
+	m.cacheFills.Lock()
+	defer m.cacheFills.Unlock()
+	write := func(store configstore.ConfigStore) error {
+		if action == configmgr.MutationCreate {
+			return store.Create(ctx, storedVirtualKey{key: &key, tag: key.Tag})
+		}
+		return store.Update(ctx, &key)
+	}
+	if tx, ok := m.store.(configstore.TransactionalStore); ok {
+		verified := false
+		err := tx.Transaction(ctx, func(store configstore.ConfigStore) error {
+			if err := write(store); err != nil {
+				return err
+			}
+			item, err := store.Get(ctx, key.ID)
+			if err != nil {
+				return err
+			}
+			stored, err := decodeVirtualKeyItem(key.ID, item)
+			if err != nil {
+				return err
+			}
+			key.CreatedAt, key.UpdatedAt = stored.CreatedAt, stored.UpdatedAt
+			if !key.ExpiresAt.Equal(stored.ExpiresAt) {
+				return fmt.Errorf("cannot verify virtual key expiry for %q", key.ID)
+			}
+			key.ExpiresAt = stored.ExpiresAt
+			if !reflect.DeepEqual(key, stored) {
+				return fmt.Errorf("cannot verify virtual key %q", key.ID)
+			}
+			verified = true
+			return nil
+		})
+		if err != nil {
+			if verified {
+				// The commit outcome is uncertain. Do not serve stale grants.
+				m.limiters.suspend(key.ID)
+				m.base.Evict(key.ID)
+				m.forgetBearer(key.Key)
+			}
+			return err
+		}
+	} else if err := write(m.store); err != nil {
+		return err
+	}
+	m.base.Cache(key)
+	return nil
 }
 
 func (m *VirtualKeyManager) Admit(ctx context.Context, key VirtualKey, dimension RateLimitDimension) (Admission, error) {
@@ -286,11 +322,17 @@ func (m *VirtualKeyManager) Delete(ctx context.Context, id string) error {
 		return err
 	}
 
-	m.mu.Lock()
-	delete(m.dynamicKeyIndex, current.Key)
-	m.mu.Unlock()
-	m.limiters.remove(ctx, id, nil, true)
+	m.forgetBearer(current.Key)
+	m.limiters.publishPolicy(ctx, id, nil, true)
 	return nil
+}
+
+// Force a full cache fill even if a subsequent route revocation warms the
+// ID cache before the next request can reconcile a suspended policy.
+func (m *VirtualKeyManager) forgetBearer(key string) {
+	m.mu.Lock()
+	delete(m.dynamicKeyIndex, key)
+	m.mu.Unlock()
 }
 
 // The bearer index retains only immutable scalar identities.
@@ -328,9 +370,7 @@ func decodeVirtualKeyItem(keyID string, item any) (VirtualKey, error) {
 }
 
 func cloneVirtualKey(key VirtualKey) VirtualKey {
-	if len(key.AllowedRouteIDs) > 0 {
-		key.AllowedRouteIDs = append([]string(nil), key.AllowedRouteIDs...)
-	}
+	key.AllowedRouteIDs = append([]string(nil), key.AllowedRouteIDs...)
 	key.RateLimits = key.RateLimits.Clone()
 	return key
 }

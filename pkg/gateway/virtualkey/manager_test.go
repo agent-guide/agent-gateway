@@ -110,6 +110,61 @@ func (s *testManagedVirtualKeyStore) GetByIndex(_ context.Context, indexName str
 	return nil, configstore.ErrNotFound
 }
 
+type uncertainKeyStore struct {
+	*testManagedVirtualKeyStore
+	commit bool
+}
+
+func (s uncertainKeyStore) Transaction(ctx context.Context, apply func(configstore.ConfigStore) error) error {
+	tx := &testManagedVirtualKeyStore{items: make(map[string]*VirtualKey)}
+	for id, key := range s.items {
+		tx.items[id] = key
+	}
+	if err := apply(tx); err != nil {
+		return err
+	}
+	if s.commit {
+		s.items = tx.items
+	}
+	return errors.New("transaction acknowledgement lost")
+}
+
+func TestUncertainKeyUpdateReloadsLimitsWithoutRefillingUnchangedBuckets(t *testing.T) {
+	for _, commit := range []bool{true, false} {
+		key := VirtualKey{ID: "key", Key: "secret", RateLimits: &VirtualKeyRateLimits{
+			MCP: &RateLimit{RequestsPerMinute: 1, Burst: 1},
+		}}
+		store := uncertainKeyStore{&testManagedVirtualKeyStore{items: map[string]*VirtualKey{key.ID: &key}}, commit}
+		m := NewVirtualKeyManager(store)
+		current, err := m.GetByKey(t.Context(), key.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check := func(k VirtualKey, dim RateLimitDimension, want bool) {
+			t.Helper()
+			if got, err := m.Admit(t.Context(), k, dim); err != nil || got.Allowed != want {
+				t.Fatalf("commit=%v %s admission=%+v err=%v, want allowed=%v", commit, dim, got, err, want)
+			}
+		}
+		check(current, RateLimitDimensionMCP, true)
+		next := cloneVirtualKey(current)
+		next.RateLimits.LLM = &RateLimit{RequestsPerMinute: 1, Burst: 1}
+		if err := m.Update(t.Context(), key.ID, next); err == nil {
+			t.Fatal("expected uncertain commit")
+		}
+		if _, err := m.Admit(t.Context(), current, RateLimitDimensionLLM); !errors.Is(err, limiter.ErrLimiterUnavailable) {
+			t.Fatalf("stale key admitted before readback: %v", err)
+		}
+		stored, err := m.GetByKey(t.Context(), key.Key)
+		if err != nil || (stored.RateLimits.LLM != nil) != commit {
+			t.Fatalf("commit=%v, stored=%+v err=%v", commit, stored, err)
+		}
+		check(stored, RateLimitDimensionMCP, false)
+		check(stored, RateLimitDimensionLLM, true)
+		check(stored, RateLimitDimensionLLM, !commit)
+	}
+}
+
 type mismatchedIndexStore struct{ *testManagedVirtualKeyStore }
 
 func (s mismatchedIndexStore) GetByIndex(ctx context.Context, _ string, _ any) (any, error) {

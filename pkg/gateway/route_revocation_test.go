@@ -47,8 +47,9 @@ func TestDeleteRouteRevokesOnlyMatchingGrants(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Warm the cache from SQLite, including its creation timestamps.
-	if _, err := keys.List(ctx, virtualkey.VirtualKeyListOptions{}); err != nil {
+	// Compare the immediately published values, before any List or restart
+	// can replace timestamps with the authoritative SQLite values.
+	if err := keys.SetDisabled(ctx, "other", true); err != nil {
 		t.Fatal(err)
 	}
 	for i, key := range before {
@@ -163,6 +164,30 @@ func TestDeleteMCPAndAgentRoutesRevokesGrants(t *testing.T) {
 	}
 	if key, err := keys.GetByID(ctx, "vk"); err != nil || !key.Disabled || !key.RouteGrantRequired || len(key.AllowedRouteIDs) != 0 {
 		t.Fatalf("last grant not revoked: %v", err)
+	}
+}
+
+func TestVirtualKeyWriteRollsBackChangedGrants(t *testing.T) {
+	g, _, creator := controlPlaneGateway(t)
+	ctx := t.Context()
+	createGrantRoutes(t, g, "chat")
+	keys := g.VirtualKeyManager()
+	key := virtualkey.VirtualKey{ID: "one", Key: "secret", AllowedRouteIDs: []string{"chat"}}
+	if err := keys.Create(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	if err := creator.Database().Exec(`CREATE TRIGGER lose_grants AFTER UPDATE ON virtual_keys BEGIN
+		UPDATE virtual_keys SET config=json_remove(config,'$.allowed_route_ids') WHERE id=NEW.id;
+	END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := keys.SetDisabled(ctx, key.ID, true); err == nil {
+		t.Fatal("accepted an update that dropped the stored grant")
+	}
+	keys.Reset()
+	got, err := keys.GetByKey(ctx, key.Key)
+	if err != nil || got.Disabled || !slices.Equal(got.AllowedRouteIDs, key.AllowedRouteIDs) {
+		t.Fatalf("failed update was persisted: %v", err)
 	}
 }
 
