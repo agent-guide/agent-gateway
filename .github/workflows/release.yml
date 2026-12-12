@@ -73,10 +73,10 @@ jobs:
       - name: Publish only the source archives provided by GitHub
         env:
           GH_TOKEN: ${{ github.token }}
+        # The push already created the tag. Only reference that existing tag.
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --latest=false \
-            --title "$GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md" \
-            --target "$GITHUB_SHA"
+            --title "$GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
 
   verify-stable:
     needs: preflight

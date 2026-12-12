@@ -122,7 +122,7 @@ func TestReleaseWorkflowPreviewPolicy(t *testing.T) {
 	cmd.Env = []string{"GITHUB_REF_NAME=v0.8.0-preview.9", "GITHUB_SHA=abc123"}
 	args, err := cmd.CombinedOutput()
 	want := []string{"release", "create", "v0.8.0-preview.9", "--verify-tag", "--prerelease", "--latest=false",
-		"--title", "v0.8.0-preview.9", "--notes-file", "docs/releases/v0.8.0-preview.9.md", "--target", "abc123"}
+		"--title", "v0.8.0-preview.9", "--notes-file", "docs/releases/v0.8.0-preview.9.md"}
 	if err != nil || string(args) != strings.Join(want, "\n")+"\n" {
 		t.Fatalf("unexpected preview publication command: %v\n%s", err, args)
 	}
