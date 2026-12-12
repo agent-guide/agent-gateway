@@ -1,21 +1,21 @@
 package bundle
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/agent-guide/agent-gateway/internal/strictjson"
-	"github.com/agent-guide/agent-gateway/pkg/extension"
 	"os"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/agent-guide/agent-gateway/internal/configyaml"
+	"github.com/agent-guide/agent-gateway/internal/strictjson"
 	"github.com/agent-guide/agent-gateway/pkg/acp/launcher"
 	agentpkg "github.com/agent-guide/agent-gateway/pkg/agent"
 	connectorpkg "github.com/agent-guide/agent-gateway/pkg/connector"
+	"github.com/agent-guide/agent-gateway/pkg/extension"
 	agentroute "github.com/agent-guide/agent-gateway/pkg/gateway/agentroute"
 	llmroutepkg "github.com/agent-guide/agent-gateway/pkg/gateway/llmroute"
 	mcproute "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute"
@@ -23,7 +23,6 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 	virtualkeypkg "github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
-	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -84,22 +83,16 @@ func LoadFile(path string) (*GatewayBundle, error) {
 }
 
 func DecodeYAML(data []byte) (*GatewayBundle, error) {
-	var document yaml.Node
-	if err := yaml.Unmarshal(data, &document); err != nil {
+	raw, err := configyaml.Decode(data)
+	if err != nil {
 		return nil, fmt.Errorf("decode gateway bundle yaml: %w", err)
 	}
-
-	raw, err := yamlJSONValue(&document)
-	if err != nil {
-		return nil, err
-	}
-	normalized := normalizeYAMLValue(raw)
 	var extensions any
-	if root, ok := normalized.(map[string]any); ok {
+	if root, ok := raw.(map[string]any); ok {
 		extensions = root["extensions"]
 		delete(root, "extensions")
 	}
-	expanded, err := expandEnvValue(normalized)
+	expanded, err := expandEnvValue(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -159,18 +152,7 @@ func EncodeYAML(bundle *GatewayBundle) ([]byte, error) {
 	if bundle == nil {
 		return nil, fmt.Errorf("gateway bundle is required")
 	}
-	jsonBytes, err := json.Marshal(bundle)
-	if err != nil {
-		return nil, fmt.Errorf("encode gateway bundle json: %w", err)
-	}
-	var raw any
-	decoder := json.NewDecoder(bytes.NewReader(jsonBytes))
-	decoder.UseNumber()
-	if err := decoder.Decode(&raw); err != nil {
-		return nil, fmt.Errorf("decode gateway bundle json: %w", err)
-	}
-	removeManagedTimestamps(raw)
-	yamlBytes, err := yaml.Marshal(yamlNumbers(raw))
+	yamlBytes, err := configyaml.Encode(bundle, removeManagedTimestamps)
 	if err != nil {
 		return nil, fmt.Errorf("encode gateway bundle yaml: %w", err)
 	}
@@ -680,31 +662,6 @@ func (e *ValidationErrors) Error() string {
 	return fmt.Sprintf("gateway bundle validation failed (%d errors): %s", len(parts), strings.Join(parts, "; "))
 }
 
-func normalizeYAMLValue(v any) any {
-	switch value := v.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(value))
-		for key, child := range value {
-			out[key] = normalizeYAMLValue(child)
-		}
-		return out
-	case map[any]any:
-		out := make(map[string]any, len(value))
-		for key, child := range value {
-			out[fmt.Sprint(key)] = normalizeYAMLValue(child)
-		}
-		return out
-	case []any:
-		out := make([]any, 0, len(value))
-		for _, child := range value {
-			out = append(out, normalizeYAMLValue(child))
-		}
-		return out
-	default:
-		return value
-	}
-}
-
 func expandEnvValue(v any) (any, error) {
 	switch value := v.(type) {
 	case map[string]any:
@@ -777,33 +734,6 @@ func (b *GatewayBundle) ValidateExtensions(ctx context.Context, r *extension.Reg
 	}
 	b.Extensions = out
 	return nil
-}
-
-// yamlNumber emits the original JSON number as a numeric YAML scalar rather
-// than allowing a float64 conversion or quoting json.Number as a string.
-type yamlNumber string
-
-func (n yamlNumber) MarshalYAML() (any, error) {
-	tag := "!!int"
-	if strings.ContainsAny(string(n), ".eE") {
-		tag = "!!float"
-	}
-	return &yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: string(n)}, nil
-}
-func yamlNumbers(v any) any {
-	switch x := v.(type) {
-	case json.Number:
-		return yamlNumber(x.String())
-	case map[string]any:
-		for key, child := range x {
-			x[key] = yamlNumbers(child)
-		}
-	case []any:
-		for i, child := range x {
-			x[i] = yamlNumbers(child)
-		}
-	}
-	return v
 }
 
 func (b *GatewayBundle) UnmarshalJSON(data []byte) error {

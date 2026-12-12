@@ -1,6 +1,8 @@
-package bundle
+// Package configyaml converts JSON-backed gateway configuration to and from YAML.
+package configyaml
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -9,9 +11,15 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Decode numeric nodes before yaml's interface decoder can round them through
-// float64. JSON configuration semantics also reject duplicate or non-string keys.
-func yamlJSONValue(n *yaml.Node) (any, error) { return yamlJSONNode(n, 0) }
+// Decode builds a JSON-compatible tree without rounding numeric scalars.
+func Decode(data []byte) (any, error) {
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		return nil, err
+	}
+	return yamlJSONNode(&document, 0)
+}
+
 func yamlJSONNode(n *yaml.Node, depth int) (any, error) {
 	if depth > 128 {
 		return nil, fmt.Errorf("bundle YAML nesting exceeds limit")
@@ -73,4 +81,51 @@ func yamlJSONNode(n *yaml.Node, depth int) (any, error) {
 		}
 	}
 	return nil, fmt.Errorf("unsupported YAML node")
+}
+
+// Encode follows JSON tags and custom marshalers, including json.RawMessage.
+// If supplied, prepare can edit the private JSON tree before YAML emission.
+func Encode(value any, prepare func(any)) ([]byte, error) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var raw any
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&raw); err != nil {
+		return nil, err
+	}
+	if prepare != nil {
+		prepare(raw)
+	}
+	return yaml.Marshal(yamlNumbers(raw))
+}
+
+// yamlNumber emits the original JSON number as a numeric YAML scalar rather
+// than allowing a float64 conversion or quoting json.Number as a string.
+type yamlNumber string
+
+func (n yamlNumber) MarshalYAML() (any, error) {
+	tag := "!!int"
+	if strings.ContainsAny(string(n), ".eE") {
+		tag = "!!float"
+	}
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: string(n)}, nil
+}
+
+func yamlNumbers(v any) any {
+	switch x := v.(type) {
+	case json.Number:
+		return yamlNumber(x.String())
+	case map[string]any:
+		for key, child := range x {
+			x[key] = yamlNumbers(child)
+		}
+	case []any:
+		for i, child := range x {
+			x[i] = yamlNumbers(child)
+		}
+	}
+	return v
 }
