@@ -124,6 +124,9 @@ func (m *VirtualKeyManager) GetByKey(ctx context.Context, key string) (VirtualKe
 	if err != nil {
 		return VirtualKey{}, err
 	}
+	if virtualKey.Key != key {
+		return VirtualKey{}, ErrVirtualKeyNotConfigured
+	}
 	m.base.Cache(virtualKey)
 	m.limiters.remember(virtualKey)
 	m.cacheDynamicKey(virtualKey.ID, virtualKey.Key)
@@ -294,12 +297,10 @@ func decodeVirtualKeyItem(keyID string, item any) (VirtualKey, error) {
 		return VirtualKey{}, fmt.Errorf("virtual key %q has unexpected type %T", keyID, item)
 	}
 
-	cloned := *virtualKey
-	if len(cloned.AllowedRouteIDs) > 0 {
-		cloned.AllowedRouteIDs = append([]string(nil), cloned.AllowedRouteIDs...)
+	if keyID != "" && virtualKey.ID != keyID {
+		return VirtualKey{}, fmt.Errorf("stored virtual key ID does not match requested ID %q", keyID)
 	}
-	cloned.RateLimits = cloneRateLimits(cloned.RateLimits)
-	return cloned, nil
+	return cloneVirtualKey(*virtualKey), nil
 }
 
 func cloneVirtualKey(key VirtualKey) VirtualKey {

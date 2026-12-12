@@ -110,6 +110,28 @@ func (s *testManagedVirtualKeyStore) GetByIndex(_ context.Context, indexName str
 	return nil, configstore.ErrNotFound
 }
 
+type mismatchedIndexStore struct{ *testManagedVirtualKeyStore }
+
+func (s mismatchedIndexStore) GetByIndex(ctx context.Context, _ string, _ any) (any, error) {
+	return s.Get(ctx, "requested")
+}
+
+func TestVirtualKeyLookupRejectsMismatchedStoreIdentity(t *testing.T) {
+	store := mismatchedIndexStore{&testManagedVirtualKeyStore{items: map[string]*VirtualKey{
+		"requested": {ID: "different", Key: "stored-bearer"},
+	}}}
+	manager := NewVirtualKeyManager(store)
+	if _, err := manager.GetByKey(t.Context(), "presented-bearer"); err == nil {
+		t.Error("accepted a key with a different bearer")
+	}
+	if _, err := manager.GetByID(t.Context(), "requested"); err == nil {
+		t.Error("accepted a key with a different ID")
+	}
+	if _, ok := manager.base.GetCached("different"); ok {
+		t.Error("mismatched lookup populated the cache")
+	}
+}
+
 func TestVirtualKeyManagerGetCachesDynamicKey(t *testing.T) {
 	store := &testManagedVirtualKeyStore{
 		items: map[string]*VirtualKey{
