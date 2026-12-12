@@ -93,6 +93,7 @@ func runFakeMCPServer() {
 				JSONRPC: "2.0",
 				ID:      msg.ID,
 				Result: map[string]any{
+					"structuredContent": map[string]any{"order_id": json.Number("9007199254740993")},
 					"content": []any{
 						map[string]any{"type": "text", "text": "ok"},
 					},
@@ -178,6 +179,10 @@ func TestManagerStdioCallTool(t *testing.T) {
 	}
 	if result == nil || result.Content == nil {
 		t.Fatal("expected non-nil content")
+	}
+	raw, err := json.Marshal(result.StructuredContent)
+	if err != nil || string(raw) != `{"order_id":9007199254740993}` {
+		t.Fatalf("structured tool result lost precision: %s, err=%v", raw, err)
 	}
 }
 

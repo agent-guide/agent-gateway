@@ -2,6 +2,7 @@ package einotool
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -155,5 +156,16 @@ func TestInvokableRunUpstreamErrorPropagates(t *testing.T) {
 	}
 	if _, err := tools[0].(tool.InvokableTool).InvokableRun(t.Context(), `{}`); err == nil {
 		t.Fatal("InvokableRun() error = nil, want upstream error")
+	}
+}
+
+func TestRenderStructuredToolResultPreservesLargeIDs(t *testing.T) {
+	const wire = `{"content":[{"type":"text","text":"fallback"}],"structuredContent":{"orders":[{"id":9007199254740993}]}}`
+	var result sdk.CallToolResult
+	if err := json.Unmarshal([]byte(wire), &result); err != nil {
+		t.Fatal(err)
+	}
+	if got := renderToolResult(&result); got != `{"orders":[{"id":9007199254740993}]}` {
+		t.Fatalf("tool output sent to model = %s", got)
 	}
 }
