@@ -383,7 +383,7 @@ func (b *HTTPBackend) ServeTurn(ctx context.Context, agent agentpkg.Agent, req a
 	if sessionID == "" {
 		sessionID = uuid.NewString()
 	}
-	claim, err := execution.bindings.claim(sessionID, suppliedSession, agentClientScope(ctx, agent))
+	claim, err := execution.bindings.claim(sessionID, suppliedSession, agentpkg.ClientScope(ctx, agent))
 	if err != nil {
 		return err
 	}

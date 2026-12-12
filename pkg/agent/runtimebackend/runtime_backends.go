@@ -366,7 +366,7 @@ func (b *ACPBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req agente
 	if entry.disabled {
 		return agentexecution.NewError(agentexecution.ErrorAgentDisabled, "acp runtime is disabled")
 	}
-	scope := agentClientScope(ctx, a)
+	scope := agentpkg.ClientScope(ctx, a)
 	if req.SessionID != "" && !b.clientScopes.ownsSession(acpSessionKey{a.ID, req.SessionID, entry.generation}, scope) {
 		return agentexecution.NewError(agentexecution.ErrorSessionNotFound, "session is not available to this client")
 	}
@@ -531,7 +531,7 @@ func (b *ACPBackend) CancelRun(ctx context.Context, a agentpkg.Agent, req agente
 }
 
 func (b *ACPBackend) ResolvePermission(ctx context.Context, a agentpkg.Agent, decision agentexecution.PermissionDecision) error {
-	if !b.clientScopes.ownsPermission(a.ID, decision.RequestID, agentClientScope(ctx, a)) {
+	if !b.clientScopes.ownsPermission(a.ID, decision.RequestID, agentpkg.ClientScope(ctx, a)) {
 		return agentexecution.NewError(agentexecution.ErrorPermissionNotFound, "permission is not available to this client")
 	}
 
@@ -557,7 +557,7 @@ func (b *ACPBackend) ListSessions(ctx context.Context, a agentpkg.Agent, req age
 		return agentexecution.ListSessionsResponse{}, mapACPError(err)
 	}
 	out := agentexecution.ListSessionsResponse{NextCursor: resp.NextCursor, Sessions: make([]agentexecution.Session, 0, len(resp.Sessions))}
-	scope := agentClientScope(ctx, a)
+	scope := agentpkg.ClientScope(ctx, a)
 	for _, s := range resp.Sessions {
 		if !b.clientScopes.ownsSession(acpSessionKey{a.ID, s.SessionID, entry.generation}, scope) {
 			continue
@@ -572,7 +572,7 @@ func (b *ACPBackend) LoadTranscript(ctx context.Context, a agentpkg.Agent, req a
 	if err != nil {
 		return agentexecution.TranscriptResponse{}, err
 	}
-	if !b.clientScopes.ownsSession(acpSessionKey{a.ID, req.SessionID, entry.generation}, agentClientScope(ctx, a)) {
+	if !b.clientScopes.ownsSession(acpSessionKey{a.ID, req.SessionID, entry.generation}, agentpkg.ClientScope(ctx, a)) {
 		return agentexecution.TranscriptResponse{}, agentexecution.NewError(agentexecution.ErrorSessionNotFound, "session is not available to this client")
 	}
 
