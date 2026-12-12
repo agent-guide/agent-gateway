@@ -810,7 +810,8 @@ The Host retains the routing managers from bootstrap. It can finish a live
 lookup while gateway shutdown holds the lifecycle lock and waits for turns.
 The four-level topology limit includes the root and implicit single leaves.
 Child and role models inherit as a unit. Explicit overrides require a route
-ID. The ordinary loop default is 10 rounds.
+ID. The ordinary loop default is 10 rounds. Retry-enabled graphs withhold
+deltas until an attempt succeeds.
 
 Sessions bind the route, VirtualKey, Agent and runtime. Metadata edits retain
 history. Runtime changes retire it. The root ADK history after summarization

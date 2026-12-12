@@ -177,7 +177,7 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 	if pending != nil && pending.connectorVersion != entry.connectorVersion {
 		return fmt.Errorf("%w: connector definition changed", ErrInvalidRequest)
 	}
-	result := turnResult{eventCounts: map[string]int{}}
+	result := turnResult{eventCounts: map[string]int{}, bufferDeltas: entry.bufferDeltas}
 	ext.TopologyKind = entry.topologyKind
 	span.SetExtension(ext)
 	if mw := def.Middlewares; mw != nil && mw.PlanTask != nil && mw.PlanTask.Enabled {

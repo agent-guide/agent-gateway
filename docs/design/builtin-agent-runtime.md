@@ -109,7 +109,9 @@ Schema rules:
 - **`model.retry.max_retries`** accepts 1–5. ADK retries a complete routed
   call after candidate fallback for upstream HTTP 429 or 5xx responses.
   It skips local routing and decoding failures, cancellation and deadline
-  errors.
+  errors. A graph with retries enabled
+  buffers each message's deltas until the attempt succeeds, so initial
+  output can arrive later. Failed attempts still have LLM usage spans.
   Validation rejects retry on planexecute roles and their inherited model.
 - **`tools` reference gateway-managed Connectors** listed in
   `resources.connector_ids`. The in-process `pkg/connector/einotool` adapter

@@ -41,9 +41,9 @@ runtime structure belongs in `docs/architecture/architecture-overview.md`.
   to 10 rounds. Check depth on both segments and nested calls.
   The default `deep` child shares its parent's dependencies. Count its
   delegation once, just like a declared child.
-- Let the public sequencer emit sanitized terminal errors.
 - Use ADK `ShouldRetry` only for `provider.UpstreamError` with status 429
-  or 5xx. Skip local HTTP errors.
+  or 5xx. Skip local HTTP errors. Discard failed attempt deltas and let the public
+  sequencer emit sanitized terminal errors.
 
 ## Permissions and middleware
 

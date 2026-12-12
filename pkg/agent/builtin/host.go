@@ -65,6 +65,7 @@ type hostEntry struct {
 	version          DefinitionVersion
 	runner           *adk.Runner
 	topologyKind     string
+	bufferDeltas     bool
 	buildAt          time.Time
 }
 

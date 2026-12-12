@@ -200,8 +200,9 @@ Admin 和 Agent 路由拒绝含未知或
 重复字段的审批决定，Admin 也会拒绝 `null` 请求体。更正后可重新提交。
 拓扑最多四层，根节点和省略拓扑的叶节点都占一层。子节点或角色省略模型配置时
 继承父节点模型，覆盖模型时需指定 `llm_route_id`。
-普通 `loop` 默认最多运行 10 轮。
+普通 `loop` 默认最多运行 10 轮。启用重试的执行图会在当前消息生成成功后再发送增量。
 终止错误事件保留会话事件中的 `session_id` 和恢复审批时的 `request_id`。
+详见 [Builtin 运行时指南](docs/design/builtin-agent-runtime.md#9-interrupt-and-human-in-the-loop-tool-permissions)。
 
 Responses 函数工具的 namespace 会保留完整身份，不同分组可以包含同名函数。
 Responses 转 Chat 时自动使用可逆别名展开工具；原生 Responses 默认保留 namespace。

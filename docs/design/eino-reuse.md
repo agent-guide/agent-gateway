@@ -182,7 +182,10 @@ argument concatenation, `ReasoningContent`, and `ResponseMeta` merging.
 ### 4.3 ADK model retry / failover
 
 Builtin nodes use Eino v0.9.22 `ModelRetryConfig.ShouldRetry` for transient
-upstream failures, excluding cancellation and deadline errors.
+upstream failures, excluding cancellation and deadline errors. The host
+continues the iterator on `adk.WillRetryError` and discards the rejected
+attempt's buffered deltas. Retry-enabled graphs wait for each successful
+message before forwarding its deltas. Other graphs stream immediately.
 The planexecute prebuilt lacks this retry hook, so validation rejects both
 direct and inherited retry settings there.
 

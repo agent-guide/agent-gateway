@@ -15,6 +15,7 @@ import (
 
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
 	"github.com/agent-guide/agent-gateway/pkg/agent"
+	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 )
 
 func regressionHost(a agent.Agent, r *fakeModelResolver, tools *fakeToolResolver) *Host {
@@ -197,6 +198,35 @@ func TestDepthBeforeResume(t *testing.T) {
 	err = h.ServeTurn(c(1), "a", TurnRequest{SessionID: sid, Permission: &TurnPermission{RequestID: p.RequestID, Decisions: []TurnPermissionDecision{{CallID: p.Calls[0].CallID, Outcome: "allow"}}}}, sink.sink)
 	if !errors.Is(err, ErrInvalidRequest) || ts.calls != 0 || len(h.Runtime().PendingPermissions) != 1 {
 		t.Fatalf("resume at limit=%v calls=%d", err, ts.calls)
+	}
+}
+
+type partialStreamModel struct {
+	fakeChatModel
+	calls atomic.Int32
+}
+
+func (m *partialStreamModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	sr, sw := schema.Pipe[*schema.Message](3)
+	if m.calls.Add(1) == 1 {
+		sw.Send(schema.AssistantMessage("partial", nil), nil)
+		sw.Send(nil, &provider.UpstreamError{Status: 503})
+	} else {
+		sw.Send(schema.AssistantMessage("retried", nil), nil)
+	}
+	sw.Close()
+	return sr, nil
+}
+
+func TestStreamRetryDiscardsPartialAnswer(t *testing.T) {
+	a := retryAgent("a", 2)
+	m := &partialStreamModel{}
+	h := regressionHost(a, &fakeModelResolver{model: m}, nil)
+	sink := &collectedEvents{}
+	err := h.ServeTurn(t.Context(), "a", TurnRequest{Input: "hello"}, sink.sink)
+	deltas := sink.byName(EventDelta)
+	if err != nil || m.calls.Load() != 2 || len(deltas) != 1 || deltas[0].Text != "retried" || len(sink.byName(EventContent)) != 1 {
+		t.Fatalf("err=%v attempts=%d events=%v deltas=%+v", err, m.calls.Load(), sink.names(), deltas)
 	}
 }
 

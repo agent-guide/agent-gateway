@@ -2,17 +2,21 @@ package builtin
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/schema"
+
+	"github.com/agent-guide/agent-gateway/pkg/agent"
 )
 
 type turnResult struct {
-	modelSteps  int
-	toolSteps   int
-	eventCounts map[string]int
+	bufferDeltas bool
+	modelSteps   int
+	toolSteps    int
+	eventCounts  map[string]int
 	// Complete exchange from the initial user message through all segments.
 	transcript []*schema.Message
 	// interrupt is set when the run suspended on a checkpoint interrupt
@@ -36,6 +40,10 @@ func driveIter(iter *adk.AsyncIterator[*adk.AgentEvent], emit EventSink, result 
 		if event == nil {
 			continue
 		}
+		var retry *adk.WillRetryError
+		if errors.As(event.Err, &retry) {
+			continue
+		}
 		if event.Err != nil {
 			return event.Err
 		}
@@ -47,6 +55,9 @@ func driveIter(iter *adk.AsyncIterator[*adk.AgentEvent], emit EventSink, result 
 			continue
 		}
 		msg, emitErr := emitMessageOutput(event.Output.MessageOutput, countingEmit, result)
+		if errors.As(emitErr, &retry) {
+			continue
+		}
 		if emitErr != nil {
 			return emitErr
 		}
@@ -62,32 +73,57 @@ func driveIter(iter *adk.AsyncIterator[*adk.AgentEvent], emit EventSink, result 
 func emitMessageOutput(out *adk.MessageVariant, emit EventSink, result *turnResult) (*schema.Message, error) {
 	msg := out.Message
 	if out.IsStreaming {
+		// The variant or a later chunk can identify the role. Keep text
+		// pending until we know it belongs to the assistant.
+		role := out.Role
 		var chunks []*schema.Message
+		sent := 0
+		flushDeltas := func() error {
+			if role != schema.Assistant {
+				return nil
+			}
+			for _, chunk := range chunks[sent:] {
+				if chunk != nil && chunk.Content != "" {
+					if err := emit(TurnEvent{Event: EventDelta, Text: chunk.Content}); err != nil {
+						return err
+					}
+				}
+			}
+			sent = len(chunks)
+			return nil
+		}
 		stream := out.MessageStream
+		defer stream.Close()
 		for {
 			chunk, err := stream.Recv()
 			if err == io.EOF {
 				break
 			}
 			if err != nil {
-				stream.Close()
 				return nil, err
 			}
+			if role == "" && chunk != nil {
+				role = chunk.Role
+			}
 			chunks = append(chunks, chunk)
-			if chunk != nil && chunk.Role == schema.Assistant && chunk.Content != "" {
-				if err := emit(TurnEvent{Event: EventDelta, Text: chunk.Content}); err != nil {
-					stream.Close()
+			if !result.bufferDeltas {
+				if err := flushDeltas(); err != nil {
 					return nil, err
 				}
 			}
 		}
-		stream.Close()
 		if len(chunks) == 0 {
 			return nil, nil
 		}
 		merged, err := schema.ConcatMessages(chunks)
 		if err != nil {
 			return nil, fmt.Errorf("merge streamed message: %w", err)
+		}
+		if merged.Role == "" {
+			merged.Role = role
+		}
+		if err := flushDeltas(); err != nil {
+			return nil, err
 		}
 		msg = merged
 	}
@@ -163,4 +199,20 @@ func usageEventData(msg *schema.Message) json.RawMessage {
 		return nil
 	}
 	return raw
+}
+
+// A retry verdict can arrive only at EOF. Buffer the current message on
+// retry-enabled graphs so a rejected attempt never becomes visible.
+func usesRetry(model *agent.BuiltinModel, t *agent.BuiltinTopology) bool {
+	if model != nil && model.Retry != nil && model.Retry.MaxRetries > 0 {
+		return true
+	}
+	if t != nil {
+		for _, sub := range t.SubAgents {
+			if usesRetry(sub.Model, sub.Topology) {
+				return true
+			}
+		}
+	}
+	return false
 }

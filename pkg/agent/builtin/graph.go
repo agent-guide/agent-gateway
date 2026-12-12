@@ -91,6 +91,7 @@ func (h *Host) buildEntry(ctx context.Context, a agent.Agent, key buildKey, buil
 		connectorVersion: key.connectors,
 		topologyKind:     kind,
 		buildAt:          time.Now().UTC(),
+		bufferDeltas:     usesRetry(&def.Model, &def.Topology),
 		runner:           adk.NewRunner(ctx, adk.RunnerConfig{Agent: root, EnableStreaming: true, CheckPointStore: h.checkpoints}),
 	}
 	h.mu.Lock()
