@@ -95,6 +95,8 @@ An ACP permission decision preserves the native option ID:
 
 Use the outcome supported by the pending request; denying/cancelling remains
 fail-closed.
+An ACP `done` event with `stop_reason: permission_required` ends the run.
+Pending requests expire with this stream and cannot resume in a new turn.
 
 ## ACP Runtime Diagnostics
 

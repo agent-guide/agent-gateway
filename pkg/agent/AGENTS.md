@@ -34,6 +34,8 @@ merge them or extend the Agent policy to other runtimes in this refactoring.
   (`protocol: at`) routes and share the run sequencer and identity bridge.
   Preserve session and resume IDs from the backend session event on
   synthesized terminals. Keep explicit new approval IDs intact.
+  Only cursor-owning backends persist a continuation on permission_required.
+  An active-stream permission followed by that stop reason still ends in done.
   The gateway-owned run registry and permission broker provide exact-run
   cancellation, bounded terminal tombstones, and one-shot opaque continuation
   claims. Claimed permission ids retain short-lived owner/runtime routing

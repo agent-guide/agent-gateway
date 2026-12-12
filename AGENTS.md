@@ -323,6 +323,7 @@ Important current directives:
   thread, workspace, model and runtime generation for fresh turns or restores.
   Preserve each listed session’s native `cwd` for ACP transcript reads.
   End pending ACP permissions with the owning turn, including on failure.
+  Preserve a native permission_required stop as a final ACP done event.
   Require the bound ACP session ID on streamed updates, cached metadata
   and transcript replay.
   Online `acpLaunchers` in GatewayBundle creates or updates each custom launcher

@@ -223,7 +223,9 @@ func (s *segmentSink) emit(ev TurnEvent) error {
 		s.permissionRequestID = ev.RequestID
 	}
 	continuation := false
-	if ev.Event == EventDone && s.permissionRequestID != "" {
+	// Active-stream permissions end with the turn. Only backends that
+	// implement continuation cursors can suspend across stream segments.
+	if ev.Event == EventDone && s.permissionRequestID != "" && s.persistContinuation != nil {
 		var terminal struct {
 			StopReason string `json:"stop_reason"`
 		}
@@ -238,9 +240,6 @@ func (s *segmentSink) emit(ev TurnEvent) error {
 	cursor := EventCursor{RunID: s.run.runID, NextSequence: s.run.nextSequence, NextSegment: s.run.nextSegment}
 	s.run.mu.Unlock()
 	if continuation {
-		if s.persistContinuation == nil {
-			return NewError(ErrorCapabilityNotSupported, "runtime does not persist permission continuations")
-		}
 		if err := s.persistContinuation(s.permissionRequestID, cursor); err != nil {
 			return err
 		}

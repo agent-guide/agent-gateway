@@ -299,6 +299,7 @@ ACP 线程、显式会话续接、转录和待处理权限绑定已认证的 Vir
 淘汰后，客户端需开启新会话。
 达到实例上限时，若适配器支持 `session/load`，重开或恢复会话可以释放同线程、
 同工作目录及同模型下的空闲进程。会话历史由适配器持久化。
+ACP 以 `permission_required` 结束时，该轮审批随流关闭，无法跨流恢复。
 
 HTTP API 工具可以直接配置，无需另行部署 MCP Server。参见
 [HTTP API Connector 指南](docs/guides/http-api-connectors.md)和

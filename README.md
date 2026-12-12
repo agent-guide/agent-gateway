@@ -359,7 +359,7 @@ decisions are isolated by authenticated VirtualKey/route/runtime. Session listin
 retains each session’s `cwd`, metadata and native pagination, filtered to
 proven client ownership.
 Resolve ACP permissions while the turn stream is open. Unanswered requests
-expire when the turn ends. To start over on a thread, set `options.runtime.fresh_session` to `true`.
+expire when the turn ends. An ACP `permission_required` stop also ends the run. To start over on a thread, set `options.runtime.fresh_session` to `true`.
 Use the new `session_id` for subsequent turns. Previous IDs retain their meaning.
 At capacity, starting over or restoring a session can replace an idle process
 on that thread in the same workspace and model if the adapter supports

@@ -363,7 +363,7 @@ Current status:
     gateway and reap orphaned ACP subprocesses.
   - the runtime driver handles `initialize`, `session/new`, `session/load`, `session/prompt`, full `session/update` parsing (`pkg/acp/session/acpupdate`: text, reasoning, tool calls, plan, usage, available commands, session info, mode, config options), route-scoped and Admin `session/list` and transcript replay (`session/load` over a transient connection) after ACP capability checking, model selection and `config_overrides` via `session/set_config_option`, and spec-correct fail-closed permission replies with an off-loop timeout
   - each pooled instance caches the latest session metadata (config options, slash commands, title, mode, usage) from a lifetime updates subscription; the cache is replayed as snapshot events at every turn start and exposed through the runtime Admin inspection
-  - the ACP backend drains unanswered permissions for the exact run when its stream ends
+  - the ACP backend drains unanswered permissions for the exact run when its stream ends, including after a native `permission_required` stop. Only cursor-owning backends save a new-stream continuation
   - prompt updates, cached metadata and transcript replay require a matching ACP `sessionId`
   - both AgentRoute and Admin ACP session lists include the native `cwd` for transcript reads and continuation
   - fresh turns use the thread scope and report the newly issued session ID in usage, preserving existing explicit session bindings

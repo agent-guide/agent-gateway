@@ -487,12 +487,13 @@ func TestDispatchAgentRouteEndToEnd(t *testing.T) {
 // BootstrapOptions.ACPRuntime. It captures the owner key, translated runtime
 // config, and turn request, and emits a minimal native event sequence.
 type agentRouteACPRuntime struct {
-	sessionID   string
-	stopReason  string
-	owner       string
-	cfg         acpsession.Config
-	req         acpsession.TurnRequest
-	retirements []string
+	permissionDrained bool
+	sessionID         string
+	stopReason        string
+	owner             string
+	cfg               acpsession.Config
+	req               acpsession.TurnRequest
+	retirements       []string
 }
 
 func (r *agentRouteACPRuntime) ServeConfiguredTurn(_ context.Context, owner string, cfg acpsession.Config, req acpsession.TurnRequest, emit acpsession.EventSink) error {
@@ -508,6 +509,12 @@ func (r *agentRouteACPRuntime) ServeConfiguredTurn(_ context.Context, owner stri
 		return err
 	}
 	reason := r.stopReason
+	if reason == agentexecution.StopReasonPermissionRequired {
+		if err := emit(acpsession.TurnEvent{Event: agentexecution.EventPermission, SessionID: sessionID,
+			RequestID: "perm-test", Data: json.RawMessage(`{"options":[{"optionId":"allow","kind":"allow_once"}]}`)}); err != nil {
+			return err
+		}
+	}
 	if reason == "" {
 		reason = "end_turn"
 	}
@@ -517,6 +524,11 @@ func (r *agentRouteACPRuntime) ServeConfiguredTurn(_ context.Context, owner stri
 func (r *agentRouteACPRuntime) RetireOwnerDeferred(ownerID, keep string) (int, func()) {
 	r.retirements = append(r.retirements, ownerID+"|"+keep)
 	return 0, func() {}
+}
+
+func (r *agentRouteACPRuntime) ResolvePermission(decision acpsession.PermissionDecision) error {
+	r.permissionDrained = decision.RequestID == "perm-test" && decision.Outcome == "cancelled"
+	return nil
 }
 
 // TestDispatchAgentRouteACPTurnSuccess proves the same AgentRouteConfig schema that
@@ -668,9 +680,22 @@ func TestDispatchAgentRouteACPTurnSuccess(t *testing.T) {
 			t.Fatalf("native outcome = %q, recorded = %q", reason, got)
 		}
 		var finished bool
+		if reason == agentexecution.StopReasonPermissionRequired {
+			got := rec.Body.String()
+			if !strings.Contains(got, "event: permission") || !strings.Contains(got, "event: done") ||
+				!strings.Contains(got, `"sequence":4`) || !strings.Contains(got, `"stop_reason":"permission_required"`) || strings.Contains(got, "event: error") {
+				t.Fatalf("expected terminal permission_required, got %s", got)
+			}
+			if !native.permissionDrained || len(gw.PermissionBroker().List("acp-agent")) != 0 {
+				t.Fatal("left an active-stream permission pending")
+			}
+		}
 		for _, run := range gw.RunRegistry().List("acp-agent") {
 			if run.RunID == native.req.RunID {
 				finished = !run.FinishedAt.IsZero() && run.StopReason == reason
+				if reason == agentexecution.StopReasonPermissionRequired && run.State != agentexecution.RunStateCompleted {
+					t.Fatalf("unexpected run state: %+v", run)
+				}
 			}
 		}
 		if !finished {
