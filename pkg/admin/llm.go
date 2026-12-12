@@ -48,7 +48,7 @@ func (v LLMRouteView) LLMRoute() (llmroutepkg.LLMRoute, error) {
 }
 
 func (h *Handler) handleListLLMRoutes(w http.ResponseWriter, r *http.Request) {
-	manager := h.routeConfigManagerForRoutes()
+	manager := h.routeConfigManager
 	resolver := h.llmRouteResolver()
 	if manager == nil || resolver == nil {
 		_ = httpjson.Error(w, http.StatusServiceUnavailable, "llm route resolver is not configured")
@@ -75,7 +75,7 @@ func (h *Handler) handleListLLMRoutes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleCreateLLMRoute(w http.ResponseWriter, r *http.Request) {
-	manager := h.routeConfigManagerForRoutes()
+	manager := h.routeConfigManager
 	resolver := h.llmRouteResolver()
 	if manager == nil || resolver == nil {
 		_ = httpjson.Error(w, http.StatusServiceUnavailable, "llm route resolver is not configured")
@@ -131,7 +131,7 @@ func (h *Handler) handleCreateLLMRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleGetLLMRoute(w http.ResponseWriter, r *http.Request) {
-	manager := h.routeConfigManagerForRoutes()
+	manager := h.routeConfigManager
 	resolver := h.llmRouteResolver()
 	if manager == nil || resolver == nil {
 		_ = httpjson.Error(w, http.StatusServiceUnavailable, "llm route resolver is not configured")
@@ -155,7 +155,7 @@ func (h *Handler) handleGetLLMRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleUpdateLLMRoute(w http.ResponseWriter, r *http.Request) {
-	manager := h.routeConfigManagerForRoutes()
+	manager := h.routeConfigManager
 	resolver := h.llmRouteResolver()
 	if manager == nil || resolver == nil {
 		_ = httpjson.Error(w, http.StatusServiceUnavailable, "llm route resolver is not configured")
@@ -228,7 +228,7 @@ func (h *Handler) handleUpdateLLMRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleDeleteLLMRoute(w http.ResponseWriter, r *http.Request) {
-	manager := h.routeConfigManagerForRoutes()
+	manager := h.routeConfigManager
 	resolver := h.llmRouteResolver()
 	if manager == nil || resolver == nil {
 		_ = httpjson.Error(w, http.StatusServiceUnavailable, "llm route config manager is not configured")
@@ -278,7 +278,7 @@ func (h *Handler) handleDisableLLMRoute(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) handleSetLLMRouteDisabled(w http.ResponseWriter, r *http.Request, disabled bool) {
-	manager := h.routeConfigManagerForRoutes()
+	manager := h.routeConfigManager
 	resolver := h.llmRouteResolver()
 	if manager == nil || resolver == nil {
 		_ = httpjson.Error(w, http.StatusServiceUnavailable, "llm route resolver is not configured")
@@ -329,7 +329,7 @@ func (h *Handler) llmRouteResolver() *llmroutepkg.LLMRouteResolver {
 	if h.sharedLLMRouteResolver != nil {
 		return h.sharedLLMRouteResolver
 	}
-	manager := h.routeConfigManagerForRoutes()
+	manager := h.routeConfigManager
 	if manager == nil {
 		return nil
 	}

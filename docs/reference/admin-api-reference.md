@@ -177,6 +177,21 @@ VirtualKey notes:
 - `id` is the stable management identifier
 - `key` is the bearer credential value clients must send on requests
 - `created_at` and `updated_at` are server-managed fields
+- `allowed_route_ids` grants access to existing LLM, MCP or Agent routes,
+  including static and disabled definitions. A disabled route retains its
+  grants. Unknown IDs on grant writes return HTTP 400.
+- Omitting `allowed_route_ids` or supplying an empty list normally permits all
+  routes. Deleting a route removes only its ID. A key losing its last grant
+  is retained with `disabled: true` and `route_grant_required: true`.
+  Recreating the route ID does not restore access.
+- For a key in this state, `POST /admin/virtual_keys/{id}/enable` and an
+  unrestricted enabling PUT return HTTP 400. A full PUT must supply a nonempty
+  `allowed_route_ids` list to clear the restriction. The same PUT may enable
+  the key. Omitting or clearing the marker alone cannot remove it.
+- If a route deletion loses the commit acknowledgement and verification is
+  unavailable, the gateway returns HTTP 503 and withdraws the route from its
+  serving snapshot. Restore storage access and reload the gateway to reconcile
+  the route and key state before making further changes.
 - optional `rate_limits.llm`, `rate_limits.mcp`, and `rate_limits.agent` entries
   enforce request token buckets through the selected backend (local memory by
   default); both values must be greater than zero

@@ -185,6 +185,10 @@ LogicalModel（共享候选选择与 fallback）。同一路由不能混用两�
 [模型路由指南](docs/guides/logical-model-routing.md)与
 [完整示例](examples/gateway.bundle.llm.logical-model.yaml)。
 
+删除 LLM、MCP 或 Agent 路由时，网关在同一事务中从所有 VirtualKey
+移除该路由 ID。其他授权和原本不限路由的密钥保持不变。失去最后一条授权的
+密钥会保留并禁用。重新启用前，需在 `allowed_route_ids` 中指定已有路由。
+
 终止错误事件保留会话事件中的 `session_id` 和恢复审批时的 `request_id`。
 
 Responses 函数工具的 namespace 会保留完整身份，不同分组可以包含同名函数。

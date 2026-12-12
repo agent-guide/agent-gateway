@@ -15,6 +15,7 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/credential"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/modelcatalog"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
+	"github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 	_ "github.com/agent-guide/agent-gateway/pkg/llm/provider/openai"
 )
@@ -217,8 +218,14 @@ func TestDirectRouteDeletionCannotBypassAgentReferences(t *testing.T) {
 	if err := g.AgentManager().Create(t.Context(), a); err != nil {
 		t.Fatal(err)
 	}
+	if err := g.VirtualKeyManager().Create(t.Context(), virtualkey.VirtualKey{ID: "vk", Key: "k", AllowedRouteIDs: []string{"r"}}); err != nil {
+		t.Fatal(err)
+	}
 	if err := g.RouteConfigManager().Delete(t.Context(), "r"); !errors.Is(err, ErrResourceReferenced) {
 		t.Fatalf("direct delete bypassed references: %v", err)
+	}
+	if key, err := g.VirtualKeyManager().GetByKey(t.Context(), "k"); err != nil || key.ValidateForRoute("r") != nil {
+		t.Fatalf("rejected deletion revoked a grant: %v", err)
 	}
 }
 

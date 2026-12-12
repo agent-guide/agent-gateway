@@ -111,6 +111,17 @@ func (m *RouteConfigManager) AddInvalidator(invalidate func(string)) {
 	m.mu.Unlock()
 }
 
+// HasPublishedRoute includes disabled and static routes without triggering
+// a Refresh while the caller holds the control-plane lock.
+func (m *RouteConfigManager) HasPublishedRoute(id string) bool {
+	table := m.publishedTable()
+	if table == nil {
+		return false
+	}
+	_, ok := table.byID[id]
+	return ok
+}
+
 // PublishedConfigs returns defensive copies of the serving route generation,
 // including one retained after a failed Refresh. It performs no storage reads.
 func (m *RouteConfigManager) PublishedConfigs() []RouteConfig {

@@ -24,15 +24,19 @@ type VirtualKeyManager struct {
 	base  *configmgr.BaseConfigManager[VirtualKey]
 	store configstore.ConfigStore
 
-	mu        sync.RWMutex
-	mutations sync.Mutex
+	mu         sync.RWMutex
+	mutations  sync.Mutex
+	cacheFills sync.RWMutex
+	guard      configmgr.MutationGuard[VirtualKey]
 
 	dynamicKeyIndex map[string]string
 	limiters        *limiterController
 }
 
-func NewVirtualKeyManager(store configstore.ConfigStore) *VirtualKeyManager {
-	return NewVirtualKeyManagerWithClock(store, nil)
+func NewVirtualKeyManager(store configstore.ConfigStore, guards ...configmgr.MutationGuard[VirtualKey]) *VirtualKeyManager {
+	m := NewVirtualKeyManagerWithClock(store, nil)
+	m.guard = configmgr.SelectMutationGuard(guards)
+	return m
 }
 
 func NewVirtualKeyManagerWithClock(store configstore.ConfigStore, clock Clock) *VirtualKeyManager {
@@ -84,11 +88,13 @@ func NewVirtualKeyManagerWithClock(store configstore.ConfigStore, clock Clock) *
 func (m *VirtualKeyManager) Reset() {
 	m.mutations.Lock()
 	defer m.mutations.Unlock()
+	m.cacheFills.Lock()
 	m.base.Reset()
 
 	m.mu.Lock()
 	m.dynamicKeyIndex = map[string]string{}
 	m.mu.Unlock()
+	m.cacheFills.Unlock()
 	m.limiters.reset()
 }
 
@@ -103,9 +109,8 @@ func (m *VirtualKeyManager) GetByKey(ctx context.Context, key string) (VirtualKe
 	m.mu.RUnlock()
 
 	if ok {
-		virtualKey, err := m.base.Get(ctx, dynamicID)
-		if err == nil {
-			return cloneVirtualKey(virtualKey), nil
+		if virtualKey, cached := m.base.GetCached(dynamicID); cached && virtualKey.Key == key {
+			return virtualKey, nil
 		}
 	}
 
@@ -113,12 +118,16 @@ func (m *VirtualKeyManager) GetByKey(ctx context.Context, key string) (VirtualKe
 		return VirtualKey{}, ErrVirtualKeyNotConfigured
 	}
 
+	// Coordinate cache misses with publication, independently of potentially
+	// slow limiter retirement. Cached bearer lookups use neither lock.
+	m.cacheFills.RLock()
+	defer m.cacheFills.RUnlock()
 	item, err := store.GetByIndex(ctx, "key", key)
 	if err != nil {
 		if errors.Is(err, configstore.ErrNotFound) {
 			return VirtualKey{}, ErrVirtualKeyNotConfigured
 		}
-		return VirtualKey{}, fmt.Errorf("load virtual key %q: %w", key, err)
+		return VirtualKey{}, fmt.Errorf("load virtual key by value: %w", err)
 	}
 
 	virtualKey, err := decodeVirtualKeyItem("", item)
@@ -129,13 +138,15 @@ func (m *VirtualKeyManager) GetByKey(ctx context.Context, key string) (VirtualKe
 		return VirtualKey{}, ErrVirtualKeyNotConfigured
 	}
 	m.base.Cache(virtualKey)
-	m.limiters.remember(virtualKey)
 	m.cacheDynamicKey(virtualKey.ID, virtualKey.Key)
 	m.limiters.remember(virtualKey)
 	return cloneVirtualKey(virtualKey), nil
 }
 
 func (m *VirtualKeyManager) GetByID(ctx context.Context, id string) (VirtualKey, error) {
+	m.cacheFills.RLock()
+	defer m.cacheFills.RUnlock()
+
 	if id == "" {
 		return VirtualKey{}, fmt.Errorf("id is required")
 	}
@@ -156,6 +167,8 @@ func (m *VirtualKeyManager) GetByID(ctx context.Context, id string) (VirtualKey,
 }
 
 func (m *VirtualKeyManager) List(ctx context.Context, opts VirtualKeyListOptions) ([]VirtualKey, error) {
+	m.cacheFills.RLock()
+	defer m.cacheFills.RUnlock()
 	keys, err := m.base.List(ctx, configmgr.ListQuery{Tag: opts.Tag})
 	if err != nil {
 		return nil, err
@@ -176,9 +189,19 @@ func (m *VirtualKeyManager) List(ctx context.Context, opts VirtualKeyListOptions
 }
 
 func (m *VirtualKeyManager) Create(ctx context.Context, key VirtualKey) error {
+	key = cloneVirtualKey(key)
+	return configmgr.GuardMutation(m.guard, ctx, configmgr.MutationCreate, key.ID, &key, func(ctx context.Context) error {
+		return m.create(ctx, key)
+	})
+}
+
+func (m *VirtualKeyManager) create(ctx context.Context, key VirtualKey) error {
 	m.mutations.Lock()
 	defer m.mutations.Unlock()
-	if err := m.base.Create(ctx, key); err != nil {
+	m.cacheFills.Lock()
+	err := m.base.Create(ctx, key)
+	m.cacheFills.Unlock()
+	if err != nil {
 		return err
 	}
 	m.cacheDynamicKey(key.ID, key.Key)
@@ -187,29 +210,40 @@ func (m *VirtualKeyManager) Create(ctx context.Context, key VirtualKey) error {
 }
 
 func (m *VirtualKeyManager) Update(ctx context.Context, id string, key VirtualKey) error {
-	m.mutations.Lock()
-	defer m.mutations.Unlock()
-	if id == "" {
-		return fmt.Errorf("id is required")
-	}
+	return m.update(ctx, id, configmgr.MutationUpdate, cloneVirtualKey(key))
+}
 
-	current, err := m.GetByID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if err := m.base.Update(ctx, id, key); err != nil {
-		return err
-	}
+// MutationSetDisabled carries only the desired flag. Enabling must validate
+// the current grants under the same coordinator as route deletion.
+const MutationSetDisabled configmgr.MutationAction = "set_disabled"
 
-	key.ID = id
-	key.Key = current.Key
-	key.CreatedAt = current.CreatedAt
-	key.UpdatedAt = time.Now().UTC()
-	m.cacheDynamicKey(key.ID, key.Key)
-	if !rateLimitsEqual(current.RateLimits, key.RateLimits) {
-		m.limiters.remove(ctx, id, key.RateLimits, false)
-	}
-	return nil
+func (m *VirtualKeyManager) SetDisabled(ctx context.Context, id string, disabled bool) error {
+	return m.update(ctx, id, MutationSetDisabled, VirtualKey{Disabled: disabled})
+}
+
+func (m *VirtualKeyManager) update(ctx context.Context, id string, action configmgr.MutationAction, key VirtualKey) error {
+	return configmgr.GuardMutation(m.guard, ctx, action, id, &key, func(ctx context.Context) error {
+		m.mutations.Lock()
+		defer m.mutations.Unlock()
+		current, err := m.GetByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if action == MutationSetDisabled {
+			current.Disabled = key.Disabled
+			key = current
+		}
+		m.cacheFills.Lock()
+		err = m.base.Update(ctx, id, key)
+		m.cacheFills.Unlock()
+		if err != nil {
+			return err
+		}
+		if !rateLimitsEqual(current.RateLimits, key.RateLimits) {
+			m.limiters.remove(ctx, id, key.RateLimits, false)
+		}
+		return nil
+	})
 }
 
 func (m *VirtualKeyManager) Admit(ctx context.Context, key VirtualKey, dimension RateLimitDimension) (Admission, error) {
@@ -243,7 +277,10 @@ func (m *VirtualKeyManager) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if err := m.base.Delete(ctx, id); err != nil {
+	m.cacheFills.Lock()
+	err = m.base.Delete(ctx, id)
+	m.cacheFills.Unlock()
+	if err != nil {
 		return err
 	}
 

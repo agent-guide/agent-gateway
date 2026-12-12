@@ -250,6 +250,11 @@ Cross-cutting invariants:
 - Resolve route targets without mutating shared model policies.
 
 - Synthesized terminal events retain the backend session and resume IDs.
+- Deleting a stored route revokes that ID from every VirtualKey in the same
+  transaction. Preserve unrelated grants and unrestricted keys. Loss of the last
+  explicit grant disables the key and persists `route_grant_required` until an
+  existing route is explicitly granted. Keep Admin, Bundle and offline repair
+  consistent. Never prune historical references automatically on startup.
 - builtin tool dependencies, including custom factories, use Connector Resolver/Lease; observation must preserve full outcomes and execution identity. Internal MCP catalogs require bounded complete pagination; ingress keeps single-page semantics.
 - dependency direction: `pkg/agent` composes the LLM/MCP/ACP/metrics surfaces; the lower packages (`pkg/llm`, `pkg/connector`, `pkg/acp`, `pkg/a2a`) must not depend on `pkg/agent`
 - no config-store reads in per-request hot paths (provider resolution, route matching); manager snapshots are refreshed on mutation

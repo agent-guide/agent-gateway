@@ -17,8 +17,9 @@ import (
 )
 
 var (
-	ErrRouteNotConfigured  = errors.New("route is not configured")
-	ErrStaticRouteReadOnly = errors.New("static route is read-only")
+	ErrRouteNotConfigured       = errors.New("route is not configured")
+	ErrStaticRouteReadOnly      = errors.New("static route is read-only")
+	ErrRouteDeletionUnconfirmed = errors.New("route deletion could not be confirmed, refresh routes or restart after storage recovers")
 )
 
 type RouteListOptions struct {
@@ -32,6 +33,7 @@ type RouteConfigManager struct {
 	writeMu            sync.Mutex
 	guard              configmgr.MutationGuard[RouteConfig]
 	validateReferences func(context.Context, []RouteConfig) error
+	deleteTransaction  func(context.Context, string) error
 
 	mu            sync.RWMutex
 	table         *routeTable
@@ -240,6 +242,14 @@ func (m *RouteConfigManager) update(ctx context.Context, routeID string, route R
 	return nil
 }
 
+// SetDeleteTransaction installs the gateway's cross-store deletion during
+// bootstrap. The callback runs under writeMu before route publication.
+func (m *RouteConfigManager) SetDeleteTransaction(remove func(context.Context, string) error) {
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
+	m.deleteTransaction = remove
+}
+
 func (m *RouteConfigManager) Delete(ctx context.Context, routeID string) error {
 	return configmgr.GuardMutation(m.guard, ctx, configmgr.MutationDelete, routeID, nil, func(ctx context.Context) error { return m.delete(ctx, routeID) })
 }
@@ -253,11 +263,23 @@ func (m *RouteConfigManager) delete(ctx context.Context, routeID string) error {
 	if routeID == "" {
 		return fmt.Errorf("route id is required")
 	}
-	if err := m.base.Delete(ctx, routeID); err != nil {
+	var err error
+	if m.deleteTransaction != nil {
+		if m.base.IsStatic(routeID) {
+			return fmt.Errorf("%w: %q", ErrStaticRouteReadOnly, routeID)
+		}
+		err = m.deleteTransaction(ctx, routeID)
+		if err != nil && !errors.Is(err, ErrRouteDeletionUnconfirmed) {
+			return err
+		}
+		// If neither commit nor rollback could be established, stop serving
+		// this route and accepting grants for it until an authoritative refresh.
+		m.base.Evict(routeID)
+	} else if err = m.base.Delete(ctx, routeID); err != nil {
 		return err
 	}
 	m.publishTable(true)
-	return nil
+	return err
 }
 
 func (m *RouteConfigManager) ensureLoadedLocked(ctx context.Context) error {

@@ -764,7 +764,11 @@ func (g *AgentGateway) configureVirtualKeyManager(ctx context.Context, configSto
 		}
 	}
 
-	g.virtualKeyManager = virtualkeypkg.NewVirtualKeyManager(virtualKeyStore)
+	g.virtualKeyManager = virtualkeypkg.NewVirtualKeyManager(virtualKeyStore, g.control.virtualKeyMutation)
+	if virtualKeyStore != nil {
+		g.control.virtualKeys = g.virtualKeyManager
+		g.routeConfigManager.SetDeleteTransaction(g.control.deleteRoute)
+	}
 	return nil
 }
 

@@ -12,16 +12,18 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/connector"
 	"github.com/agent-guide/agent-gateway/pkg/gateway"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/modelcatalog"
+	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
+	"github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
 )
 
 func writeControlPlaneError(w http.ResponseWriter, err error) bool {
 	status := 0
 	switch {
-	case errors.Is(err, configmgr.ErrMutationPending):
+	case errors.Is(err, configmgr.ErrMutationPending), errors.Is(err, routecore.ErrRouteDeletionUnconfirmed):
 		status = http.StatusServiceUnavailable
 	case errors.Is(err, modelcatalog.ErrStaticModelReadOnly), errors.Is(err, gateway.ErrResourceReferenced), errors.Is(err, connector.ErrConnectorBusy):
 		status = http.StatusConflict
-	case errors.Is(err, gateway.ErrDependencyNotConfigured):
+	case errors.Is(err, gateway.ErrDependencyNotConfigured), errors.Is(err, virtualkey.ErrRouteGrantRequired):
 		status = http.StatusBadRequest
 	case errors.Is(err, configstore.ErrTransactionsUnsupported):
 		status = http.StatusServiceUnavailable

@@ -229,7 +229,7 @@ func (h *Handler) mcpRouteResolver() (*mcproute.MCPRouteResolver, error) {
 	if h.sharedMCPRouteResolver != nil {
 		return h.sharedMCPRouteResolver, nil
 	}
-	manager := h.routeConfigManagerForRoutes()
+	manager := h.routeConfigManager
 	if manager == nil {
 		return nil, configstore.ErrUnknownStoreName
 	}
@@ -240,7 +240,7 @@ func (h *Handler) agentRouteResolver() (*agentroute.AgentRouteResolver, error) {
 	if h.sharedAgentRouteResolver != nil {
 		return h.sharedAgentRouteResolver, nil
 	}
-	manager := h.routeConfigManagerForRoutes()
+	manager := h.routeConfigManager
 	if manager == nil {
 		return nil, configstore.ErrUnknownStoreName
 	}

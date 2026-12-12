@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/agent-guide/agent-gateway/pkg/agent"
 	"github.com/agent-guide/agent-gateway/pkg/configmgr"
@@ -20,6 +21,7 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/gateway/mcproute"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/modelcatalog"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
+	"github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 )
 
@@ -37,6 +39,7 @@ type controlPlane struct {
 	backend     configstore.ConfigStoreBackend
 	providers   *ProviderManager
 	routes      *routecore.RouteConfigManager
+	virtualKeys *virtualkey.VirtualKeyManager
 	agents      *agent.Manager
 	credentials *credential.Manager
 	models      *modelcatalog.Catalog
@@ -249,6 +252,85 @@ func (c *controlPlane) deleteProvider(ctx context.Context, id string) error {
 	}
 	c.providers.clearPending(id)
 	return nil
+}
+
+func (c *controlPlane) virtualKeyMutation(ctx context.Context, action configmgr.MutationAction, keyID string, key *virtualkey.VirtualKey, apply func(context.Context) error) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if action == virtualkey.MutationSetDisabled && !key.Disabled && c.virtualKeys != nil {
+		current, err := c.virtualKeys.GetByID(ctx, keyID)
+		if err != nil {
+			return err
+		}
+		key = &current
+	}
+	for _, id := range key.AllowedRouteIDs {
+		if !c.routes.HasPublishedRoute(id) {
+			// Operators must still be able to disable an old key whose
+			// allowlist already contains a dangling reference.
+			if action == configmgr.MutationUpdate && key.Disabled && c.virtualKeys != nil {
+				current, err := c.virtualKeys.GetByID(ctx, keyID)
+				if err != nil {
+					return err
+				}
+				if slices.Equal(current.AllowedRouteIDs, key.AllowedRouteIDs) {
+					return apply(ctx)
+				}
+			}
+			return fmt.Errorf("%w: allowed_route_ids contains unknown route %q", ErrDependencyNotConfigured, id)
+		}
+	}
+	return apply(ctx)
+}
+
+// deleteRoute runs after the reference and static-route checks, under both
+// coordination and the route write lock. Publish key changes before the route
+// ID can be reused. Neither publication requires a second persistence write.
+func (c *controlPlane) deleteRoute(ctx context.Context, id string) error {
+	tx, ok := c.backend.(configstore.TransactionalBackend)
+	if !ok {
+		return configstore.ErrTransactionsUnsupported
+	}
+	return c.virtualKeys.RevokeRouteGrants(ctx, id, func(revoke virtualkey.RouteGrantRevoker) error {
+		ready := false
+		err := tx.Transaction(ctx, []string{schema.StoreRoutes, schema.StoreVirtualKeys}, func(stores map[string]configstore.ConfigStore) error {
+			routes := stores[schema.StoreRoutes]
+			if _, err := routes.Get(ctx, id); err != nil {
+				if errors.Is(err, configstore.ErrNotFound) {
+					return fmt.Errorf("%w: %q", routecore.ErrRouteNotConfigured, id)
+				}
+				return err
+			}
+			if err := revoke(stores[schema.StoreVirtualKeys], func() error {
+				return routes.Delete(ctx, id)
+			}); err != nil {
+				return err
+			}
+			if _, err := routes.Get(ctx, id); !errors.Is(err, configstore.ErrNotFound) {
+				return fmt.Errorf("cannot verify deletion of route %q: %v", id, err)
+			}
+			ready = true
+			return nil
+		})
+		if err == nil || !ready {
+			return err
+		}
+		// A lost acknowledgement is ambiguous. A verified deletion proves
+		// that the transaction containing all key updates committed.
+		check, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		routes, getErr := c.backend.Get(schema.StoreRoutes)
+		if getErr == nil && routes != nil {
+			_, getErr = routes.Get(check, id)
+			switch {
+			case errors.Is(getErr, configstore.ErrNotFound):
+				return nil
+			case getErr == nil:
+				return err // Confirmed rollback.
+			}
+		}
+		return errors.Join(routecore.ErrRouteDeletionUnconfirmed, err, getErr)
+	})
 }
 
 func (c *controlPlane) routeMutation(ctx context.Context, action configmgr.MutationAction, id string, next *routecore.RouteConfig, apply func(context.Context) error) error {

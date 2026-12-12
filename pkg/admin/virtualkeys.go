@@ -7,10 +7,7 @@ import (
 	"strings"
 
 	"github.com/agent-guide/agent-gateway/internal/httpjson"
-	"github.com/agent-guide/agent-gateway/pkg/configstore"
-	"github.com/agent-guide/agent-gateway/pkg/configstore/schema"
 	virtualkeypkg "github.com/agent-guide/agent-gateway/pkg/gateway/virtualkey"
-	"gorm.io/gorm"
 )
 
 type VirtualKeyView struct {
@@ -20,7 +17,7 @@ type VirtualKeyView struct {
 }
 
 func (h *Handler) handleListVirtualKeys(w http.ResponseWriter, r *http.Request) {
-	manager := h.virtualKeyManagerForRoutes()
+	manager := h.virtualKeyManager
 	if manager == nil {
 		_ = httpjson.Error(w, http.StatusServiceUnavailable, "virtual key manager not configured")
 		return
@@ -40,7 +37,7 @@ func (h *Handler) handleListVirtualKeys(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Handler) handleCreateVirtualKey(w http.ResponseWriter, r *http.Request) {
-	manager := h.virtualKeyManagerForRoutes()
+	manager := h.virtualKeyManager
 	if manager == nil {
 		_ = httpjson.Error(w, http.StatusServiceUnavailable, "virtual key manager not configured")
 		return
@@ -72,6 +69,9 @@ func (h *Handler) handleCreateVirtualKey(w http.ResponseWriter, r *http.Request)
 	}
 
 	if err := manager.Create(r.Context(), key); err != nil {
+		if writeControlPlaneError(w, err) {
+			return
+		}
 		_ = httpjson.Error(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -84,7 +84,7 @@ func (h *Handler) handleCreateVirtualKey(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *Handler) handleGetVirtualKey(w http.ResponseWriter, r *http.Request) {
-	manager := h.virtualKeyManagerForRoutes()
+	manager := h.virtualKeyManager
 	if manager == nil {
 		_ = httpjson.Error(w, http.StatusServiceUnavailable, "virtual key manager not configured")
 		return
@@ -103,7 +103,7 @@ func (h *Handler) handleGetVirtualKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) handleUpdateVirtualKey(w http.ResponseWriter, r *http.Request) {
-	manager := h.virtualKeyManagerForRoutes()
+	manager := h.virtualKeyManager
 	if manager == nil {
 		_ = httpjson.Error(w, http.StatusServiceUnavailable, "virtual key manager not configured")
 		return
@@ -145,6 +145,9 @@ func (h *Handler) handleUpdateVirtualKey(w http.ResponseWriter, r *http.Request)
 	}
 
 	if err := manager.Update(r.Context(), key.ID, key); err != nil {
+		if writeControlPlaneError(w, err) {
+			return
+		}
 		_ = httpjson.Error(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -157,7 +160,7 @@ func (h *Handler) handleUpdateVirtualKey(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *Handler) handleDeleteVirtualKey(w http.ResponseWriter, r *http.Request) {
-	manager := h.virtualKeyManagerForRoutes()
+	manager := h.virtualKeyManager
 	if manager == nil {
 		_ = httpjson.Error(w, http.StatusServiceUnavailable, "virtual key manager not configured")
 		return
@@ -180,26 +183,18 @@ func (h *Handler) handleDisableVirtualKey(w http.ResponseWriter, r *http.Request
 }
 
 func (h *Handler) handleSetVirtualKeyDisabled(w http.ResponseWriter, r *http.Request, disabled bool) {
-	manager := h.virtualKeyManagerForRoutes()
+	manager := h.virtualKeyManager
 	if manager == nil {
 		_ = httpjson.Error(w, http.StatusServiceUnavailable, "virtual key manager not configured")
 		return
 	}
 
 	keyID := r.PathValue("id")
-	key, err := manager.GetByID(r.Context(), keyID)
-	if err != nil {
-		if errors.Is(err, virtualkeypkg.ErrVirtualKeyNotConfigured) {
-			_ = httpjson.Error(w, http.StatusNotFound, "virtual key not found")
+	if err := manager.SetDisabled(r.Context(), keyID, disabled); err != nil {
+		if writeControlPlaneError(w, err) {
 			return
 		}
-		_ = httpjson.Error(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	key.Disabled = disabled
-
-	if err := manager.Update(r.Context(), keyID, key); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, virtualkeypkg.ErrVirtualKeyNotConfigured) {
 			_ = httpjson.Error(w, http.StatusNotFound, "virtual key not found")
 			return
 		}
@@ -213,29 +208,6 @@ func (h *Handler) handleSetVirtualKeyDisabled(w http.ResponseWriter, r *http.Req
 		return
 	}
 	_ = httpjson.Write(w, http.StatusOK, virtualKeyViewFromKey(updated))
-}
-
-func (h *Handler) virtualKeyStore() configstore.ConfigStore {
-	if h.configStoreBackend == nil {
-		return nil
-	}
-	store, err := h.configStoreBackend.Get(schema.StoreVirtualKeys)
-	if err != nil {
-		return nil
-	}
-	return store
-}
-
-func (h *Handler) virtualKeyManagerForRoutes() *virtualkeypkg.VirtualKeyManager {
-	if h.virtualKeyManager != nil {
-		return h.virtualKeyManager
-	}
-
-	store := h.virtualKeyStore()
-	if store == nil {
-		return nil
-	}
-	return virtualkeypkg.NewVirtualKeyManager(store)
 }
 
 func virtualKeyViewFromKey(key virtualkeypkg.VirtualKey) VirtualKeyView {

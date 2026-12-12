@@ -437,6 +437,17 @@ The stores listed in section 4.6 hold mutable operational configuration. All
 route kinds share generic persisted envelopes keyed by route ID and tagged by
 kind/protocol. VirtualKeys are keyed by ID with a unique index on the bearer key.
 
+The control-plane coordinator serializes VirtualKey grant writes with route
+mutations. Deleting a dynamic route checks Agent references and removes its ID
+from every affected VirtualKey in the same SQLite transaction as the deletion.
+The manager reads the key inventory before any writes and verifies the final
+inventory after revoking grants and deleting the route. After commit, it
+publishes the updated keys before retiring the route.
+Unchanged limiter policies retain their counters. An unrestricted key remains
+unrestricted. A key that loses its last grant is disabled and carries
+`route_grant_required: true` until an explicit grant names an existing route.
+This prevents an empty allowlist from widening access on reactivation.
+
 Startup refreshes manager snapshots. Requests match routes from those snapshots
 and resolve typed runtime objects through materializers. Provider configuration
 and instances are cached; manager mutations refresh cached configuration and

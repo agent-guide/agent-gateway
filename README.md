@@ -215,6 +215,11 @@ VirtualKey authorization remain independent. Admin deletion rejects LLM and MCP 
 still referenced by an Agent. The check and deletion are serialized with Agent
 writes, which validate resource route existence and kind.
 
+Deleting an LLM, MCP or Agent route removes its ID from each VirtualKey in
+the same transaction. Other grants and unrestricted keys stay unchanged.
+A key that loses its last grant is retained and disabled. Assign an existing
+route in `allowed_route_ids` before enabling the key again.
+
 Terminal errors retain the `session_id` and any resume `request_id`
 from the session event.
 

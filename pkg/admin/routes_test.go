@@ -13,6 +13,7 @@ import (
 
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
 	agentpkg "github.com/agent-guide/agent-gateway/pkg/agent"
+	"github.com/agent-guide/agent-gateway/pkg/configmgr"
 	"github.com/agent-guide/agent-gateway/pkg/configstore"
 	configstoreschema "github.com/agent-guide/agent-gateway/pkg/configstore/schema"
 	configstoresqlite "github.com/agent-guide/agent-gateway/pkg/configstore/sqlite"
@@ -1335,9 +1336,27 @@ func TestConnectorEndpointsRequireSharedManager(t *testing.T) {
 }
 
 func TestVirtualKeyCRUD(t *testing.T) {
-	handler := NewHandler(newTestAgentGateway(&testConfigStore{
-		virtualKeyStore: &testVirtualKeyStore{items: map[string]*virtualkeypkg.VirtualKey{}},
-	}, nil, nil, nil, nil), nil)
+	creator, err := configstoresqlite.Open(t.Context(), configstoresqlite.Config{SQLitePath: t.TempDir() + "/config.db"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = creator.Close() })
+	backend := configstore.NewBackend(creator)
+	if err := configstoreschema.RegisterDefaultStores(backend); err != nil {
+		t.Fatal(err)
+	}
+	g := newTestAgentGateway(backend, nil, nil, nil, nil, disabledAdminProviders("openai"))
+	t.Cleanup(g.Close)
+	route := mustRouteConfig(t, llmroutepkg.LLMRoute{
+		RouteMetadata: llmroutepkg.RouteMetadata{ID: "chat-prod", Protocol: routecore.RouteProtocolOpenAI},
+		TargetPolicy: &llmroutepkg.RouteModelPolicy{ModelTargets: []llmroutepkg.RouteModelTarget{
+			{Kind: "provider-model", ProviderID: "openai", UpstreamModel: "gpt-4.1"},
+		}},
+	})
+	if err := g.RouteConfigManager().Create(t.Context(), *route, ""); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(g, nil)
 	token := loginForTest(t, handler, "admin", "secret-pass")
 
 	body, err := json.Marshal(virtualkeypkg.VirtualKey{
@@ -1416,6 +1435,35 @@ func TestVirtualKeyCRUD(t *testing.T) {
 	}
 	if !got.CreatedAt.Equal(created.CreatedAt) {
 		t.Fatalf("got CreatedAt = %v, want %v", got.CreatedAt, created.CreatedAt)
+	}
+
+	request := func(method, path, body string, status int) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		if rec.Code != status {
+			t.Fatalf("%s %s = %d, want %d", method, path, rec.Code, status)
+		}
+	}
+	const path = "/admin/virtual_keys/vk-test"
+	request(http.MethodDelete, "/admin/llm/routes/chat-prod", "", http.StatusOK)
+	revoked, err := g.VirtualKeyManager().GetByKey(t.Context(), created.Key)
+	if err != nil || !revoked.Disabled || !revoked.RouteGrantRequired || len(revoked.AllowedRouteIDs) != 0 {
+		t.Fatalf("route deletion did not revoke the key: %v", err)
+	}
+	request(http.MethodPost, path+"/enable", "", http.StatusBadRequest)
+	request(http.MethodPut, path, `{"disabled":true,"route_grant_required":false}`, http.StatusOK)
+	request(http.MethodPut, path, `{"disabled":false,"allowed_route_ids":[]}`, http.StatusBadRequest)
+	request(http.MethodPut, path, `{"allowed_route_ids":["chat-prod"]}`, http.StatusBadRequest)
+	request(http.MethodPost, "/admin/virtual_keys", `{"id":"stale","allowed_route_ids":["chat-prod"]}`, http.StatusBadRequest)
+	if err := g.RouteConfigManager().Create(t.Context(), *route, ""); err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodPost, path+"/enable", "", http.StatusBadRequest)
+	request(http.MethodPut, path, `{"disabled":true,"allowed_route_ids":["chat-prod"]}`, http.StatusOK)
+	request(http.MethodPost, path+"/enable", "", http.StatusOK)
+	if key, err := g.VirtualKeyManager().GetByKey(t.Context(), created.Key); err != nil || key.ValidateForRoute("chat-prod") != nil || key.ValidateForRoute("other") == nil {
+		t.Fatalf("explicit grant failed: %v", err)
 	}
 }
 
@@ -1680,6 +1728,32 @@ func TestLLMRouteEnableDisable(t *testing.T) {
 	}
 	if enabled.Disabled {
 		t.Fatal("route disabled = true, want false")
+	}
+}
+
+func TestVirtualKeyEnableCannotReplayRevokedGrant(t *testing.T) {
+	store := &testVirtualKeyStore{items: map[string]*virtualkeypkg.VirtualKey{
+		"vk": {ID: "vk", Key: "k", Disabled: true, AllowedRouteIDs: []string{"route"}},
+	}}
+	// Simulate deletion and reuse of the route ID just before the enable
+	// operation acquires the coordinator. The route ID is valid again.
+	var keys *virtualkeypkg.VirtualKeyManager
+	keys = virtualkeypkg.NewVirtualKeyManager(store, func(ctx context.Context, _ configmgr.MutationAction, _ string, _ *virtualkeypkg.VirtualKey, apply func(context.Context) error) error {
+		if err := keys.RevokeRouteGrants(ctx, "route", func(revoke virtualkeypkg.RouteGrantRevoker) error {
+			return revoke(store, func() error { return nil })
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return apply(ctx)
+	})
+	h := Handler{virtualKeyManager: keys}
+	req := httptest.NewRequest(http.MethodPost, "/admin/virtual_keys/vk/enable", nil)
+	req.SetPathValue("id", "vk")
+	rec := httptest.NewRecorder()
+	h.handleEnableVirtualKey(rec, req)
+	got := store.items["vk"]
+	if rec.Code != http.StatusBadRequest || !got.Disabled || !got.RouteGrantRequired || len(got.AllowedRouteIDs) != 0 {
+		t.Fatalf("enable replayed a revoked grant: status=%d grants=%v", rec.Code, got.AllowedRouteIDs)
 	}
 }
 

@@ -456,3 +456,46 @@ func TestVirtualKeyRateLimiterConcurrentDenialsDoNotConsumeTokens(t *testing.T) 
 		t.Fatal("second admission after one-token refill allowed; denials leaked capacity")
 	}
 }
+
+type delayedBearerLookup struct {
+	*testManagedVirtualKeyStore
+	read    chan struct{}
+	release chan struct{}
+}
+
+func (s *delayedBearerLookup) GetByIndex(ctx context.Context, name string, value any) (any, error) {
+	item, err := s.testManagedVirtualKeyStore.GetByIndex(ctx, name, value)
+	close(s.read)
+	<-s.release
+	return item, err
+}
+
+func TestCacheFillCannotRestoreRevokedGrant(t *testing.T) {
+	store := &delayedBearerLookup{
+		testManagedVirtualKeyStore: &testManagedVirtualKeyStore{items: map[string]*VirtualKey{
+			"vk": {ID: "vk", Key: "k", AllowedRouteIDs: []string{"r"}},
+		}},
+		read: make(chan struct{}), release: make(chan struct{}),
+	}
+	keys := NewVirtualKeyManager(store)
+	done := make(chan error, 1)
+	go func() {
+		_, err := keys.GetByKey(t.Context(), "k")
+		done <- err
+	}()
+	<-store.read
+	err := keys.RevokeRouteGrants(t.Context(), "r", func(revoke RouteGrantRevoker) error {
+		// Complete the older read only once the new store value is visible.
+		defer close(store.release)
+		return revoke(store, func() error { return nil })
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got, err := keys.GetByKey(t.Context(), "k"); err != nil || !got.Disabled || !got.RouteGrantRequired {
+		t.Fatalf("older read restored a revoked grant: %v", err)
+	}
+}
