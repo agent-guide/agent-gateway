@@ -66,27 +66,6 @@ llmRoutes:
       credential_type_order:
         - api_key
 
-  # Route bindings are unique across agents: a route id may appear in at most
-  # one agent's routes block, so each builtin agent needs its own LLM route
-  # (uncomment together with the research-team agent below).
-  # - id: chat-alt
-  #   protocol: openai
-  #   match_policy:
-  #     path_prefix: /llm/chat-alt
-  #     methods:
-  #       - POST
-  #   auth_policy:
-  #     require_virtual_key: true
-  #   target_policy:
-  #     type: models
-  #     default_model: deepseek-chat
-  #     model_targets:
-  #       - name: deepseek-chat
-  #         kind: logical-model
-  #         logical_model_id: builtin-chat
-  #     credential_type_order:
-  #       - api_key
-
 # Optional: MCP connectors referenced by the agent's tools. A node that carries
 # tools resolves its model with RequireTools, so on logical-model routes only
 # tool-capable candidates bind.
@@ -173,8 +152,9 @@ agents:
   # Multi-agent topology example: a supervisor head that transfers to inline
   # sub-agents (sub-agents inherit the root model unless they declare their
   # own; the supervisor head always requires a tool-capable model because
-  # sub-agent transfer is tool-calling). It binds its own LLM route (chat-alt
-  # above) because a route id may be owned by at most one agent.
+  # sub-agent transfer is tool-calling). All the examples can share chat-main.
+  # Usage is attributed to the Agent making each call. Enable the matching
+  # agent-research-team route below to expose this supervisor.
   #
   # - id: research-team
   #   name: Research Team
@@ -182,7 +162,7 @@ agents:
   #     type: builtin
   #     builtin:
   #       model:
-  #         llm_route_id: chat-alt
+  #         llm_route_id: chat-main
   #       system_prompt: Coordinate the researcher and the writer to answer the user.
   #       topology:
   #         kind: supervisor
@@ -195,7 +175,7 @@ agents:
   #             system_prompt: Write a clear, short answer from the researcher's notes.
   #   routes:
   #     llm_route_ids:
-  #       - chat-alt
+  #       - chat-main
   #   resources: {}
   #   policy: {}
 
@@ -211,7 +191,7 @@ agents:
   #     type: builtin
   #     builtin:
   #       model:
-  #         llm_route_id: chat-alt
+  #         llm_route_id: chat-main
   #       topology:
   #         kind: planexecute
   #         max_iterations: 10
@@ -222,7 +202,7 @@ agents:
   #             max_iterations: 20
   #   routes:
   #     llm_route_ids:
-  #       - chat-alt
+  #       - chat-main
   #   resources:
   #     connector_ids:
   #       - mcp-filesystem
@@ -239,7 +219,7 @@ agents:
   #     type: builtin
   #     builtin:
   #       model:
-  #         llm_route_id: chat-alt
+  #         llm_route_id: chat-main
   #       system_prompt: Solve the task end to end; delegate research to sub-agents.
   #       topology:
   #         kind: deep
@@ -248,7 +228,7 @@ agents:
   #             description: Gathers facts for the task.
   #   routes:
   #     llm_route_ids:
-  #       - chat-alt
+  #       - chat-main
   #   resources: {}
   #   policy: {}
 
