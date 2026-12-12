@@ -14,7 +14,48 @@ import (
 	"github.com/agent-guide/agent-gateway/pkg/extension"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/agentroute"
 	bundlepkg "github.com/agent-guide/agent-gateway/pkg/gateway/bundle"
+	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 )
+
+func TestProviderConfigsEqualIgnoresManagedTimestamps(t *testing.T) {
+	desired := provider.ProviderConfig{Id: "model", ProviderType: "openai", APIKey: "first"}
+	stored := desired
+	stored.Defaults()
+	stored.CreatedAt = time.Now().UTC()
+	stored.UpdatedAt = stored.CreatedAt.Add(time.Minute)
+	if !providerConfigsEqual(stored, desired) {
+		t.Fatal("reapplying the same provider would cause a write")
+	}
+	desired.APIKey = "rotated"
+	if providerConfigsEqual(stored, desired) {
+		t.Fatal("a credential change must still update the provider")
+	}
+}
+
+func TestProviderConfigsEqualComparesOptionValuesOnTheWire(t *testing.T) {
+	current := provider.ProviderConfig{Id: "chat", ProviderType: "claudecode"}
+	desired := current
+	desired.Options = map[string]any{}
+	if !providerConfigsEqual(current, desired) {
+		t.Error("empty options would force a provider update")
+	}
+	// The Admin client decodes option numbers as float64, while the Bundle
+	// decoder preserves json.Number until it sends the request.
+	current.Options = map[string]any{"context_window": float64(1000000)}
+	desired.Options["context_window"] = json.Number("1000000")
+	if !providerConfigsEqual(current, desired) {
+		t.Error("reapplying an exported context_window would force a provider update")
+	}
+	desired.Options["context_window"] = json.Number("2000000")
+	if providerConfigsEqual(current, desired) {
+		t.Error("a changed context_window must be sent")
+	}
+	current.Options["context_window"] = float64(9007199254740992)
+	desired.Options["context_window"] = json.Number("9007199254740993")
+	if providerConfigsEqual(current, desired) {
+		t.Error("comparison rounded away an integer change")
+	}
+}
 
 func TestApplyAgentRoutesStripsExportedManagedTimestamps(t *testing.T) {
 	created := false

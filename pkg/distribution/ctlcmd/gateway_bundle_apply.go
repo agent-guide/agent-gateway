@@ -405,7 +405,22 @@ func applyVirtualKeys(ctx context.Context, client *adminclient.Client, bundle *b
 func providerConfigsEqual(a, b provider.ProviderConfig) bool {
 	a = provider.NormalizeConfig(a, a.Id, a.ProviderType)
 	b = provider.NormalizeConfig(b, b.Id, b.ProviderType)
-	return reflect.DeepEqual(a, b)
+	// An exported Bundle omits the store's timestamps. Rewriting an
+	// unchanged provider would invalidate its runtime fingerprint.
+	a.CreatedAt, a.UpdatedAt = time.Time{}, time.Time{}
+	b.CreatedAt, b.UpdatedAt = time.Time{}, time.Time{}
+	// Bundle options use json.Number, while Admin returns float64. Compare
+	// their JSON values without rounding the desired numbers through float64.
+	return sameConfigJSON(a, b)
+}
+
+func sameConfigJSON[T any](current, desired T) bool {
+	a, err := json.Marshal(current)
+	if err != nil {
+		return false
+	}
+	b, err := json.Marshal(desired)
+	return err == nil && bytes.Equal(a, b)
 }
 
 func normalizeComparableLLMRoute(route llmroutepkg.LLMRoute) llmroutepkg.LLMRoute {
@@ -689,12 +704,7 @@ func (r *agentApplyReferences) validate(a agentpkg.Agent) error {
 // nested tool selections) disappear on the wire. Rewriting an equivalent
 // Agent would retire pending approvals just by changing its timestamp.
 func agentConfigsEqual(current, desired agentpkg.Agent) bool {
-	a, err := json.Marshal(normalizeComparableAgent(current))
-	if err != nil {
-		return false
-	}
-	b, err := json.Marshal(normalizeComparableAgent(desired))
-	return err == nil && bytes.Equal(a, b)
+	return sameConfigJSON(normalizeComparableAgent(current), normalizeComparableAgent(desired))
 }
 
 func normalizeComparableAgent(a agentpkg.Agent) agentpkg.Agent {
