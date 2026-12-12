@@ -553,7 +553,10 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 		}
 		delete(m.instances, scope)
 		stale = item.instance
-	} else if inst := m.adoptSessionInstanceLocked(scope, fingerprint, cfg, req); inst != nil {
+	} else if inst, err := m.adoptSessionInstanceLocked(scope, fingerprint, cfg, req); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	} else if inst != nil {
 		m.mu.Unlock()
 		diagnostic(ctx, "instance adopted", zap.String("session_id", inst.sessionID))
 		return inst, nil
@@ -700,9 +703,9 @@ func (m *Manager) ownerInstanceCountLocked(ownerID string) int {
 // session_id) to explicit session addressing (later turns echo back the
 // session id from the session event), instead of spawning a second process and
 // replaying session/load. The caller must hold m.mu.
-func (m *Manager) adoptSessionInstanceLocked(scope string, fingerprint string, cfg Config, req TurnRequest) *instance {
+func (m *Manager) adoptSessionInstanceLocked(scope string, fingerprint string, cfg Config, req TurnRequest) (*instance, error) {
 	if req.FreshSession || req.SessionID == "" {
-		return nil
+		return nil, nil
 	}
 	cwd := strings.TrimSpace(req.CWD)
 	if cwd == "" {
@@ -715,21 +718,24 @@ func (m *Manager) adoptSessionInstanceLocked(scope string, fingerprint string, c
 	from := buildScope(cfg.OwnerID, cwd, req.ThreadID, "", model)
 	item := m.instances[from]
 	if item == nil || item.instance == nil || item.instance.sessionID != req.SessionID {
-		return nil
+		return nil, nil
 	}
 	// Never adopt an instance created under a retired config fingerprint.
 	if item.retired || item.fingerprint != fingerprint {
-		return nil
+		return nil, nil
 	}
-	// Never steal an instance from a turn that is still running on the
-	// thread-addressed scope, and never adopt a dead process.
-	if m.active.IsActive(from) || !item.instance.alive() {
-		return nil
+	// An explicit continuation of the current thread must not bypass
+	// its active turn by loading the same session in a second process.
+	if m.active.IsActive(from) {
+		return nil, ErrSessionBusy
+	}
+	if !item.instance.alive() {
+		return nil, nil
 	}
 	if !m.rebindLocked(from, scope) {
-		return nil
+		return nil, nil
 	}
-	return item.instance
+	return item.instance, nil
 }
 
 // rebindLocked moves a pooled instance from one scope key to another. It is a
@@ -827,7 +833,7 @@ func (t *ActivityTracker) Begin(scope string) (func(), error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if _, exists := t.active[scope]; exists {
-		return nil, fmt.Errorf("acp turn is already active for scope")
+		return nil, ErrSessionBusy
 	}
 	t.active[scope] = struct{}{}
 	return func() {

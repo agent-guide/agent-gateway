@@ -206,6 +206,7 @@ cancellation uses `DELETE /admin/agents/{agent_id}/runs/{run_id}`.
 - malformed or unsupported common options, relative `cwd` or `cwd` outside `allowed_roots`: `400`
 - missing AgentRoute or Agent: `404`
 - disabled/non-executable Agent: normalized runtime error
+- turn on a busy ACP scope, including explicit continuation of its active thread session: `429`
 - VirtualKey rate limit: `429` with `Retry-After`
 - unsupported session capability: `501`
 - native process or transport failure before streaming, including update buffer overflow: `502`

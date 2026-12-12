@@ -116,6 +116,13 @@ func TestACPBackendTranslatesOptionsIntoIdentityFreeRuntime(t *testing.T) {
 	}
 }
 
+func TestACPBusySessionIsRetryable(t *testing.T) {
+	err := mapACPError(acpsession.ErrSessionBusy)
+	if !errors.Is(err, agentexecution.ErrSessionBusy) || agentexecution.HTTPStatus(err) != 429 {
+		t.Fatalf("busy session: %v, status %d", err, agentexecution.HTTPStatus(err))
+	}
+}
+
 func TestACPBackendCancelBeforeNativeRegistrationIsRetryable(t *testing.T) {
 	config := acpsession.Config{Launcher: "opencode", CWD: "/workspace", AllowedRoots: []string{"/workspace"}}
 	native := &preNativeRegistrationACPRuntime{entered: make(chan struct{}), release: make(chan struct{})}

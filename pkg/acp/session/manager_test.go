@@ -315,14 +315,13 @@ func TestResolveInstanceDoesNotAdoptActiveOrDeadInstance(t *testing.T) {
 		t.Fatalf("Begin: %v", err)
 	}
 	busy, err := m.resolveInstance(ctx, sessionScope, cfg, TurnRequest{ThreadID: "t1", SessionID: "sess-1", Input: "hi"})
-	if err != nil {
-		t.Fatalf("resolveInstance with active sibling: %v", err)
+	if !errors.Is(err, ErrSessionBusy) || busy != nil || atomic.LoadInt32(&fakeOpenCount) != 1 {
+		t.Fatalf("busy session: instance=%p err=%v opens=%d", busy, err, atomic.LoadInt32(&fakeOpenCount))
 	}
-	if busy == first {
-		t.Fatal("an instance with an active turn must not be adopted")
+	if _, err := m.active.Begin(threadScope); !errors.Is(err, ErrSessionBusy) {
+		t.Fatalf("duplicate thread: %v", err)
 	}
 	release()
-	m.CloseScope(sessionScope)
 
 	transportOf(t, first).kill()
 	dead, err := m.resolveInstance(ctx, sessionScope, cfg, TurnRequest{ThreadID: "t1", SessionID: "sess-1", Input: "hi"})

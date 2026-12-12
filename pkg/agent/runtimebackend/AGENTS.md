@@ -46,6 +46,7 @@ settings creates a fresh generation. Registration and retirement share the
 config lock to fence old requests.
 Keep the native `cwd` on each listed ACP session, together with its title,
 metadata and pagination cursor.
+Map native ACP scope contention to `session_busy` (HTTP 429).
 Drain pending active-stream ACP decisions for the exact run when its turn
 ends, including on native failure or disconnect. Every ACP terminal event
 closes the common run, including a native `permission_required` stop reason.
