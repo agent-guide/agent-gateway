@@ -357,7 +357,8 @@ access; unknown ownership after restart requires a new conversation.
 ACP threads, explicit session continuation, transcripts and pending permission
 decisions are isolated by authenticated VirtualKey/route/runtime. Session listing
 retains native pagination and metadata, filtered to proven client ownership.
-Restart or bounded ownership-cache eviction requires a new client conversation.
+Only ACP updates carrying the bound session ID reach streams, cached metadata
+and transcripts. Restart or bounded ownership-cache eviction requires a new client conversation.
 
 HTTP API tools can be configured without an upstream MCP server. See the
 [HTTP API connector guide](docs/guides/http-api-connectors.md) and

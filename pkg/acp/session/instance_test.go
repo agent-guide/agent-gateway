@@ -109,7 +109,7 @@ func (s *scriptedTransport) Close() error { return nil }
 
 func chunkMessage(sessionUpdate, text string) acptransport.Message {
 	params, _ := json.Marshal(map[string]any{
-		"update": map[string]any{
+		"sessionId": "s1", "update": map[string]any{
 			"sessionUpdate": sessionUpdate,
 			"content":       map[string]any{"type": "text", "text": text},
 		},
@@ -252,7 +252,7 @@ func TestPromptEmitsReasoningSeparatelyFromText(t *testing.T) {
 
 func TestPromptEmitsStructuredToolCall(t *testing.T) {
 	params, _ := json.Marshal(map[string]any{
-		"update": map[string]any{"sessionUpdate": "tool_call", "toolCallId": "tc1", "title": "Read"},
+		"sessionId": "s1", "update": map[string]any{"sessionUpdate": "tool_call", "toolCallId": "tc1", "title": "Read"},
 	})
 	events := collectEvents(t, stubAgent{}, acptransport.Message{Method: "session/update", Params: params})
 
@@ -553,7 +553,7 @@ func structuredMessage(sessionUpdate string, fields map[string]any) acptransport
 	for k, v := range fields {
 		update[k] = v
 	}
-	params, _ := json.Marshal(map[string]any{"update": update})
+	params, _ := json.Marshal(map[string]any{"sessionId": "s1", "update": update})
 	return acptransport.Message{Method: "session/update", Params: params}
 }
 
@@ -565,7 +565,7 @@ func TestSessionMetaCacheStoresAndReplaysLatestState(t *testing.T) {
 		structuredMessage("usage_update", map[string]any{"used": float64(20)}),
 		structuredMessage("session_info_update", map[string]any{"title": "Fix ACP"}),
 	} {
-		for _, ev := range acpupdate.Parse(msg.Params) {
+		for _, ev := range acpupdate.Parse("s1", msg.Params) {
 			inst.meta.store(ev.Kind, ev.Data)
 		}
 	}
@@ -607,7 +607,7 @@ func TestPromptReplaysCachedMetadataAtTurnStart(t *testing.T) {
 	}
 	inst := &instance{agent: stubAgent{}, t: tr, sessionID: "s1"}
 	msg := structuredMessage("available_commands_update", map[string]any{"availableCommands": []any{map[string]any{"name": "compact"}}})
-	for _, ev := range acpupdate.Parse(msg.Params) {
+	for _, ev := range acpupdate.Parse("s1", msg.Params) {
 		inst.meta.store(ev.Kind, ev.Data)
 	}
 
@@ -668,7 +668,7 @@ func TestDrainBufferedEmitsAllWithoutBlocking(t *testing.T) {
 		if msg.Method != "session/update" {
 			return nil
 		}
-		for _, ev := range acpupdate.Parse(msg.Params) {
+		for _, ev := range acpupdate.Parse("s1", msg.Params) {
 			if ev.Kind == acpupdate.KindText {
 				deltas = append(deltas, ev.Text)
 			}
@@ -716,5 +716,34 @@ func TestPromptRetiresInstanceWhenRequestFailsWithOverflow(t *testing.T) {
 	stop, err := inst.prompt(t.Context(), TurnRequest{Input: "hi"}, nil)
 	if !errors.Is(err, acptransport.ErrUpdateOverflow) || !errors.Is(err, requestErr) || stop != "" || inst.alive() {
 		t.Fatalf("overflow on prompt error stop=%q error=%v alive=%t", stop, err, inst.alive())
+	}
+}
+
+func TestSessionIgnoresUnaddressedAndForeignUpdates(t *testing.T) {
+	var msgs []acptransport.Message
+	meta := make(chan acptransport.Message, 3)
+	for _, id := range []string{"s1", "other", ""} {
+		event := func(update map[string]any) acptransport.Message {
+			params := map[string]any{"update": update}
+			if id != "" {
+				params["sessionId"] = id
+			}
+			data, err := json.Marshal(params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return acptransport.Message{Method: "session/update", Params: data}
+		}
+		msgs = append(msgs, event(map[string]any{"sessionUpdate": "agent_message_chunk", "content": "hello"}))
+		meta <- event(map[string]any{"sessionUpdate": "session_info_update", "title": id})
+	}
+	close(meta)
+	if got := collectEvents(t, stubAgent{}, msgs...); len(got) != 1 || got[0].Text != "hello" {
+		t.Fatalf("unexpected session events: %+v", got)
+	}
+	inst := &instance{sessionID: "s1"}
+	inst.consumeMetadata(meta)
+	if got := string(inst.meta.snapshot().SessionInfo); !strings.Contains(got, "s1") {
+		t.Fatalf("wrong session metadata: %s", got)
 	}
 }

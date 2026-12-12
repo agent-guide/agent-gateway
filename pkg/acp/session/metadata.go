@@ -86,7 +86,7 @@ func (i *instance) consumeMetadata(updates <-chan acptransport.Message) {
 		if msg.Method != "session/update" {
 			continue
 		}
-		for _, ev := range acpupdate.Parse(msg.Params) {
+		for _, ev := range acpupdate.Parse(i.sessionID, msg.Params) {
 			i.meta.store(ev.Kind, ev.Data)
 		}
 	}

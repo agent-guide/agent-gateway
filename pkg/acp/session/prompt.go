@@ -111,7 +111,7 @@ func (i *instance) prompt(ctx context.Context, req TurnRequest, emit EventSink) 
 			return nil
 		}
 		lastUpdate = time.Now()
-		for _, ev := range acpupdate.Parse(msg.Params) {
+		for _, ev := range acpupdate.Parse(i.sessionID, msg.Params) {
 			kind := string(ev.Kind)
 			counts[kind]++
 			if counts[kind] == 1 {

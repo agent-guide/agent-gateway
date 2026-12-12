@@ -92,6 +92,7 @@ func TestLoadAgentTranscriptCollectsAndCoalesces(t *testing.T) {
 	transcriptTestTransport.loadCapability = true
 	transcriptTestTransport.replay = []acptransport.Message{
 		chunkMessage("user_message_chunk", "fix "),
+		{Method: "session/update", Params: json.RawMessage(`{"sessionId":"other","update":{"sessionUpdate":"user_message_chunk","content":"foreign"}}`)},
 		chunkMessage("user_message_chunk", "the bug"),
 		structuredMessage("tool_call", map[string]any{"toolCallId": "tc1"}),
 		chunkMessage("agent_thought_chunk", "thinking"),

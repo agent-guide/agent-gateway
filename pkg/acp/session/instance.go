@@ -76,7 +76,12 @@ func newInstance(ctx context.Context, cfg Config, req TurnRequest, permissions *
 	// right after session/new, before any prompt.
 	metaCh, _, metaUnsub := t.Updates(64)
 	inst.metaUnsub = metaUnsub
-	go inst.consumeMetadata(metaCh)
+	// A loaded session already has its wire ID. Drain its replay immediately.
+	// For session/new, buffer early notifications until the ID is known.
+	loading := inst.sessionID != "" && !req.FreshSession
+	if loading {
+		go inst.consumeMetadata(metaCh)
+	}
 	// Bound the setup handshake so a wedged agent does not hang the turn until
 	// the client disconnects. Streaming (prompt) is intentionally not bounded.
 	setupCtx, cancel := context.WithTimeout(ctx, initializeTimeout)
@@ -86,6 +91,9 @@ func newInstance(ctx context.Context, cfg Config, req TurnRequest, permissions *
 		initialized(err)
 		_ = inst.close()
 		return nil, err
+	}
+	if !loading {
+		go inst.consumeMetadata(metaCh)
 	}
 	initialized(nil)
 	diagnostic(ctx, "session ready", zap.String("session_id", inst.sessionID))

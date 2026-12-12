@@ -318,6 +318,8 @@ Important current directives:
   parameter name. Each Agent sets its default directory in `runtime.acp.cwd`
   and can append Agent-specific `runtime.acp.args` before the cwd flag.
   The built-in names `codex` (`codex-acp`) and `opencode` are reserved.
+  Require the bound ACP session ID on streamed updates, cached metadata
+  and transcript replay.
   Online `acpLaunchers` in GatewayBundle creates or updates each custom launcher
   by ID in the `acp_launchers` SQLite ConfigStore before applying Agents.
   Duplicate IDs within a Bundle and launcher entries in startup-only config are

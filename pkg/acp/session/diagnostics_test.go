@@ -19,8 +19,8 @@ func TestPromptDiagnosticsCorrelateWithoutPayloads(t *testing.T) {
 	ctx := WithDiagnosticLogger(context.Background(), zap.New(core).With(zap.String("run_id", "run-test"), zap.String("trace_id", "trace-test")))
 	updates := make(chan acptransport.Message, 2)
 	updates <- chunkMessage("agent_message_chunk", "private answer")
-	updates <- acptransport.Message{Method: "session/update", Params: json.RawMessage(`{"update":{"sessionUpdate":"tool_call","status":"in_progress","rawInput":{"secret":"private tool argument"},"title":"private title"}}`)}
-	inst := &instance{agent: stubAgent{}, sessionID: "session-test", t: &scriptedTransport{updates: updates, promptResult: json.RawMessage(`{"stopReason":"end_turn"}`)}}
+	updates <- acptransport.Message{Method: "session/update", Params: json.RawMessage(`{"sessionId":"s1","update":{"sessionUpdate":"tool_call","status":"in_progress","rawInput":{"secret":"private tool argument"},"title":"private title"}}`)}
+	inst := &instance{agent: stubAgent{}, sessionID: "s1", t: &scriptedTransport{updates: updates, promptResult: json.RawMessage(`{"stopReason":"end_turn"}`)}}
 	if _, err := inst.prompt(ctx, TurnRequest{Input: "private prompt"}, func(TurnEvent) error { return nil }); err != nil {
 		t.Fatal(err)
 	}

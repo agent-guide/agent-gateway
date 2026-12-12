@@ -56,6 +56,8 @@ status belong in `docs/architecture/acp-architecture.md`.
 - Continue draining prompt updates for the configured quiet grace period after
   the prompt result; real adapters may deliver final message chunks after the
   result.
+- Match the exact bound session ID before parsing prompt updates, caching
+  metadata or replaying transcripts. Ignore updates without a session ID.
 - Keep raw wire session IDs and host ownership distinct. All launchers use
   the same ACP v1 session operations.
 - Prompt and transcript subscribers must report buffer overflow as an error.

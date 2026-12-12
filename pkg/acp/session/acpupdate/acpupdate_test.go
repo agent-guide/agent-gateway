@@ -102,7 +102,7 @@ func TestParseVariants(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			events := Parse(sessionUpdate(t, tc.update))
+			events := Parse("s1", sessionUpdate(t, tc.update))
 			if tc.wantNone {
 				if len(events) != 0 {
 					t.Fatalf("expected no events, got %+v", events)
@@ -145,7 +145,7 @@ func TestParseReplayChunk(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			role, text, ok := ParseReplayChunk(sessionUpdate(t, tc.update))
+			role, text, ok := ParseReplayChunk("s1", sessionUpdate(t, tc.update))
 			if ok != tc.wantOK || role != tc.wantRole || text != tc.wantText {
 				t.Fatalf("ParseReplayChunk = (%q, %q, %v), want (%q, %q, %v)", role, text, ok, tc.wantRole, tc.wantText, tc.wantOK)
 			}
@@ -154,10 +154,10 @@ func TestParseReplayChunk(t *testing.T) {
 }
 
 func TestParseRejectsMalformed(t *testing.T) {
-	if events := Parse(json.RawMessage(`not json`)); events != nil {
+	if events := Parse("s1", json.RawMessage(`not json`)); events != nil {
 		t.Fatalf("expected nil for malformed params, got %+v", events)
 	}
-	if events := Parse(json.RawMessage(`{"sessionId":"s1"}`)); events != nil {
+	if events := Parse("s1", json.RawMessage(`{"sessionId":"s1"}`)); events != nil {
 		t.Fatalf("expected nil when update is absent, got %+v", events)
 	}
 }

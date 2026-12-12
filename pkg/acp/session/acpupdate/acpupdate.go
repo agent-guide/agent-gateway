@@ -33,7 +33,8 @@ type Event struct {
 }
 
 type envelope struct {
-	Update json.RawMessage `json:"update"`
+	SessionID string          `json:"sessionId"`
+	Update    json.RawMessage `json:"update"`
 }
 
 type header struct {
@@ -41,12 +42,17 @@ type header struct {
 	Content       json.RawMessage `json:"content"`
 }
 
+// decode accepts only updates explicitly addressed to the bound ACP session.
+func (env *envelope) decode(sessionID string, params json.RawMessage) bool {
+	return sessionID != "" && json.Unmarshal(params, env) == nil && env.SessionID == sessionID && len(env.Update) != 0
+}
+
 // Parse converts one session/update params payload into zero or more events.
 // user_message_chunk (replayed only on session/load) and unknown variants
 // produce no events.
-func Parse(params json.RawMessage) []Event {
+func Parse(sessionID string, params json.RawMessage) []Event {
 	var env envelope
-	if err := json.Unmarshal(params, &env); err != nil || len(env.Update) == 0 {
+	if !env.decode(sessionID, params) {
 		return nil
 	}
 	var head header
@@ -100,9 +106,9 @@ const (
 // delivered during session/load. Unlike Parse, it includes user_message_chunk
 // (replayed user turns) and maps each chunk to a transcript role. Non-text
 // content blocks and non-message updates report ok=false.
-func ParseReplayChunk(params json.RawMessage) (role, text string, ok bool) {
+func ParseReplayChunk(sessionID string, params json.RawMessage) (role, text string, ok bool) {
 	var env envelope
-	if err := json.Unmarshal(params, &env); err != nil || len(env.Update) == 0 {
+	if !env.decode(sessionID, params) {
 		return "", "", false
 	}
 	var head header

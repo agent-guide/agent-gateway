@@ -58,7 +58,7 @@ func loadAgentTranscript(ctx context.Context, cfg Config, req TranscriptRequest,
 		if msg.Method != "session/update" {
 			return nil
 		}
-		if role, text, ok := acpupdate.ParseReplayChunk(msg.Params); ok {
+		if role, text, ok := acpupdate.ParseReplayChunk(sessionID, msg.Params); ok {
 			collector.add(role, text)
 		}
 		return nil
