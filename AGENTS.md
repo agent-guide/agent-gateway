@@ -370,6 +370,7 @@ Important current directives:
 - Agent `policy.budget` must be absent or null: non-null budgets are unsupported
   and rejected on writes and stored loading/Refresh. Agent depth remains a
   builtin-host check, independent of the process-level dispatcher depth limit.
+  Count the default `deep` general-purpose child when enforcing Agent depth.
 
 Expanded LLM routes use `TargetPolicy *llmroute.RouteModelPolicy`; the shared
 `routecore.RouteConfig` keeps raw target JSON for all route kinds.

@@ -37,7 +37,9 @@ runtime structure belongs in `docs/architecture/architecture-overview.md`.
 - Bind sessions and cursors to trusted client scope. Retire sessions on
   runtime change. Commit compacted root history only on success. Keep
   complete turns within 200 messages and 4 MiB. Ordinary loops default
-  to 10 rounds.
+  to 10 rounds. Check depth on both segments and nested calls.
+  The default `deep` child shares its parent's dependencies. Count its
+  delegation once, just like a declared child.
 - Let the public sequencer emit sanitized terminal errors.
 - Use ADK `ShouldRetry` only for `provider.UpstreamError` with status 429
   or 5xx. Skip local HTTP errors.

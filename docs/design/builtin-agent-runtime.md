@@ -282,8 +282,12 @@ The hot path requires no Agent ConfigStore lookup.
   `InteractionEvent` + extension pattern). Do not overload the
   ACP event family: the dimensions differ (no service id, no permission
   flow, topology/sub-agent step counts instead).
-- Fresh requests check trusted inbound depth against the Agent's
-  `policy.max_agent_depth` before execution.
+- Fresh and resumed requests check trusted inbound depth before execution.
+  Each declared child edge, the default deep general-purpose child and each
+  planexecute role add one level for model calls.
+  Siblings and loop iterations keep the same
+  depth. A depth at or above a positive `policy.max_agent_depth` is blocked.
+  The dispatcher's process-wide inbound limit remains independent.
 
 ## 9. Interrupt and human-in-the-loop (tool permissions)
 

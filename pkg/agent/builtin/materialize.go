@@ -31,6 +31,7 @@ import (
 // nodeSpec unifies the root definition and inline sub-agent definitions for
 // materialization.
 type nodeSpec struct {
+	depth        int
 	name         string
 	description  string
 	model        *agent.BuiltinModel
@@ -138,7 +139,9 @@ func (h *Host) buildChildren(ctx context.Context, agentID string, spec nodeSpec,
 	modelRef := spec.model.Effective(inheritModel)
 	children := make([]adk.Agent, 0, len(spec.topology.SubAgents))
 	for _, sub := range spec.topology.SubAgents {
-		child, err := h.buildNode(ctx, agentID, subSpec(sub, spec.permissions), modelRef, def, false)
+		childSpec := subSpec(sub, spec.permissions)
+		childSpec.depth = spec.depth + 1
+		child, err := h.buildNode(ctx, agentID, childSpec, modelRef, def, false)
 		if err != nil {
 			return nil, fmt.Errorf("sub_agent %q: %w", sub.Name, err)
 		}
@@ -164,7 +167,7 @@ func (h *Host) chatConfig(ctx context.Context, agentID string, spec nodeSpec, in
 	if mw := spec.middlewares; mw != nil {
 		requireTools = requireTools || mw.Skill != nil && mw.Skill.Enabled || mw.PlanTask != nil && mw.PlanTask.Enabled || mw.ToolSearch != nil && mw.ToolSearch.Enabled
 	}
-	chatModel, err := h.resolveModel(ctx, agentID, modelRef, spec.generation, requireTools)
+	chatModel, err := h.resolveModel(ctx, agentID, modelRef, spec.generation, requireTools, spec.depth)
 	if err != nil {
 		return nil, err
 	}
@@ -350,7 +353,7 @@ func (h *Host) buildPlanExecute(ctx context.Context, agentID string, spec nodeSp
 			// would misreport the definition's behavior.
 			return nil, fmt.Errorf("plan_execute role %q of node %q: model.retry is not supported for planexecute roles", name, spec.name)
 		}
-		return h.resolveModel(ctx, agentID, modelRef, gen, requireTools)
+		return h.resolveModel(ctx, agentID, modelRef, gen, requireTools, spec.depth+1)
 	}
 
 	executorTools := spec.tools
@@ -417,6 +420,7 @@ func (h *Host) buildDeep(ctx context.Context, agentID string, spec nodeSpec, inh
 	if err != nil {
 		return nil, err
 	}
+	head.Handlers = append(head.Handlers, &deepTaskDepth{&adk.BaseChatModelAgentMiddleware{}})
 	return deep.New(ctx, &deep.Config{
 		Name: head.Name, Description: head.Description, ChatModel: head.Model, Instruction: head.Instruction,
 		SubAgents: children, MaxIteration: spec.topology.MaxIterations,
@@ -424,7 +428,22 @@ func (h *Host) buildDeep(ctx context.Context, agentID string, spec nodeSpec, inh
 	})
 }
 
-func (h *Host) resolveModel(ctx context.Context, agentID string, ref *agent.BuiltinModel, gen *agent.BuiltinGeneration, requireTools bool) (einomodel.ToolCallingChatModel, error) {
+// The ADK general-purpose child reuses the head's model, tools and handlers.
+// Only that child re-enters this handler in the same context. Declared children
+// have their own configurations and already account for their topology edge.
+type deepTaskDepth struct {
+	*adk.BaseChatModelAgentMiddleware
+}
+
+func (d *deepTaskDepth) BeforeAgent(ctx context.Context, run *adk.ChatModelAgentContext) (context.Context, *adk.ChatModelAgentContext, error) {
+	if ctx.Value(d) == nil {
+		return context.WithValue(ctx, d, true), run, nil
+	}
+	child, err := nodeContext(ctx, 1)
+	return child, run, err
+}
+
+func (h *Host) resolveModel(ctx context.Context, agentID string, ref *agent.BuiltinModel, gen *agent.BuiltinGeneration, requireTools bool, depth int) (einomodel.ToolCallingChatModel, error) {
 	if h.models == nil {
 		return nil, fmt.Errorf("builtin host has no chat model resolver")
 	}
@@ -432,10 +451,11 @@ func (h *Host) resolveModel(ctx context.Context, agentID string, ref *agent.Buil
 	if err != nil {
 		return nil, fmt.Errorf("resolve model route %q: %w", ref.LLMRouteID, err)
 	}
-	if opts := generationOptions(gen); len(opts) > 0 {
-		chatModel = &optionedModel{inner: chatModel, opts: opts}
+	chatModel = newObservedModel(chatModel, h.observer, ref.LLMRouteID, agentID)
+	if opts := generationOptions(gen); len(opts) > 0 || depth > 0 {
+		chatModel = &optionedModel{inner: chatModel, opts: opts, depth: depth}
 	}
-	return newObservedModel(chatModel, h.observer, ref.LLMRouteID, agentID), nil
+	return chatModel, nil
 }
 
 func (h *Host) resolveTools(ctx context.Context, agentID string, selections []agent.BuiltinToolSelection, permissions *agent.BuiltinPermissions) ([]tool.BaseTool, error) {
@@ -530,15 +550,24 @@ func retryableModelError(err error) bool {
 // optionedModel prepends definition-level generation options to every call;
 // per-call options come after so they win on conflicts.
 type optionedModel struct {
+	depth int
 	inner einomodel.ToolCallingChatModel
 	opts  []einomodel.Option
 }
 
 func (m *optionedModel) Generate(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.Message, error) {
+	ctx, err := nodeContext(ctx, m.depth)
+	if err != nil {
+		return nil, err
+	}
 	return m.inner.Generate(ctx, input, m.merged(opts)...)
 }
 
 func (m *optionedModel) Stream(ctx context.Context, input []*schema.Message, opts ...einomodel.Option) (*schema.StreamReader[*schema.Message], error) {
+	ctx, err := nodeContext(ctx, m.depth)
+	if err != nil {
+		return nil, err
+	}
 	return m.inner.Stream(ctx, input, m.merged(opts)...)
 }
 
@@ -554,5 +583,5 @@ func (m *optionedModel) WithTools(tools []*schema.ToolInfo) (einomodel.ToolCalli
 	if err != nil {
 		return nil, err
 	}
-	return &optionedModel{inner: bound, opts: m.opts}, nil
+	return &optionedModel{inner: bound, opts: m.opts, depth: m.depth}, nil
 }

@@ -880,6 +880,8 @@ cross-runtime authorization layer. Daily budgets are unimplemented: non-null
 `policy.budget` is rejected, including empty objects. Agent
 `policy.max_agent_depth` is checked only by the builtin host, independently of
 the process metrics depth guard on incoming dispatcher `X-Agent-Depth`.
+The host counts both declared children and the default `deep` general-purpose
+child when enforcing the limit and recording model usage.
 
 ## Trusted attribution and public events
 

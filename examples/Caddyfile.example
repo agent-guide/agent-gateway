@@ -240,6 +240,8 @@
 
 		metrics {
 			retention_days 30
+			# This limits inbound X-Agent-Depth. Builtin delegation, including
+			# the default deep child, uses the Agent's policy.max_agent_depth.
 			max_agent_depth 0
 			# SQLite stores launcher_id for ACP metrics and the Admin API can
 			# filter or group by it. See docs/guides/upgrade.md for existing stores.

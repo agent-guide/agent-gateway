@@ -231,6 +231,8 @@ Use separate keys to isolate callers. A keyless route shares one caller scope.
 Admin and Agent routes reject unknown or duplicate
 decision fields without consuming the approval. Admin also rejects null bodies.
 Topologies support four levels including the root and implicit leaves.
+At runtime, `policy.max_agent_depth` also applies to the default
+`general-purpose` child in a `deep` topology.
 Omit a nested model to inherit it or supply `llm_route_id` with the override.
 Plain `loop` topologies default to 10 rounds.
 Terminal errors retain the `session_id` and any resume `request_id`

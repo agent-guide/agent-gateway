@@ -29,6 +29,15 @@ func (h *Host) ServeTurn(ctx context.Context, agentID string, req TurnRequest, e
 	return h.ServeDefinition(ctx, a, req, emit)
 }
 
+// CheckDepth applies to both fresh and resumed turns, before broker claim.
+func CheckDepth(ctx context.Context, a agent.Agent) error {
+	dims, _ := usage.DimensionsFromContext(ctx)
+	if limit := a.Policy.MaxAgentDepth; limit > 0 && dims.AgentDepth >= limit {
+		return fmt.Errorf("%w: agent depth limit exceeded", ErrInvalidRequest)
+	}
+	return nil
+}
+
 func (h *Host) admit(id string, limit int) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -71,12 +80,8 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 	if (req.Input == "") == (req.Permission == nil) {
 		return fmt.Errorf("%w: exactly one of input and permission is required", ErrInvalidRequest)
 	}
-	if req.Permission == nil {
-		if dims, ok := usage.DimensionsFromContext(ctx); ok {
-			if maxDepth := a.Policy.MaxAgentDepth; maxDepth > 0 && dims.AgentDepth >= maxDepth {
-				return fmt.Errorf("%w: agent depth limit exceeded", ErrInvalidRequest)
-			}
-		}
+	if err = CheckDepth(ctx, a); err != nil {
+		return err
 	}
 	timeout, limit := defaultTurnTimeout, defaultMaxConcurrentTurns
 	if limits := def.Limits; limits != nil {
@@ -132,6 +137,7 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 	}
 	sessionID = handle.sessionID()
 	ctx = withBuiltinRunDimensions(ctx, a.ID, runID)
+	ctx = context.WithValue(ctx, depthLimitKey{}, a.Policy.MaxAgentDepth)
 	runEmit := correlatedSink(emit, runID, sessionID, requestID)
 	span := usage.SpanFromContext(ctx)
 	span.SetExtension(usage.CommonExtension{AgentID: a.ID, RuntimeType: agent.RuntimeTypeBuiltin, RunID: runID})
@@ -247,4 +253,20 @@ func (h *Host) ServeDefinition(ctx context.Context, a agent.Agent, req TurnReque
 	handle.commit(next)
 	span.SetExtension(usage.BuiltinExtension{ResultStatus: "success"})
 	return nil
+}
+
+type depthLimitKey struct{}
+
+// Depth follows delegation edges. Sibling calls and loop iterations
+// retain their parent-relative depth instead of accumulating it.
+func nodeContext(ctx context.Context, depth int) (context.Context, error) {
+	if depth == 0 {
+		return ctx, nil
+	}
+	dims, _ := usage.DimensionsFromContext(ctx)
+	dims.AgentDepth += depth
+	if limit, _ := ctx.Value(depthLimitKey{}).(int); limit > 0 && dims.AgentDepth >= limit {
+		return nil, fmt.Errorf("%w: agent depth limit exceeded", ErrInvalidRequest)
+	}
+	return usage.ContextWithDimensions(ctx, dims), nil
 }

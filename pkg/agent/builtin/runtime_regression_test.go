@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -179,6 +180,26 @@ func TestConcurrentLimitAcrossDefinitions(t *testing.T) {
 	}
 }
 
+func TestDepthBeforeResume(t *testing.T) {
+	a := interactiveAgent("a")
+	a.Policy.MaxAgentDepth = 1
+	ts := fetchDocResolver("ok")
+	h := regressionHost(a, &fakeModelResolver{model: gatedToolModel()}, ts)
+	c := func(d int) context.Context {
+		return usage.ContextWithDimensions(t.Context(), usage.InteractionDimensions{AgentDepth: d})
+	}
+	sink := &collectedEvents{}
+	err := h.ServeTurn(c(1), "a", TurnRequest{Input: "hello"}, sink.sink)
+	if !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("fresh at limit=%v", err)
+	}
+	sid, p := suspendOneTurnContext(t, c(0), h, "a")
+	err = h.ServeTurn(c(1), "a", TurnRequest{SessionID: sid, Permission: &TurnPermission{RequestID: p.RequestID, Decisions: []TurnPermissionDecision{{CallID: p.Calls[0].CallID, Outcome: "allow"}}}}, sink.sink)
+	if !errors.Is(err, ErrInvalidRequest) || ts.calls != 0 || len(h.Runtime().PendingPermissions) != 1 {
+		t.Fatalf("resume at limit=%v calls=%d", err, ts.calls)
+	}
+}
+
 type deadlineResolver struct{ seen bool }
 
 func (r *deadlineResolver) ResolveChatModel(ctx context.Context, _ string, _ string, _ bool) (model.ToolCallingChatModel, error) {
@@ -269,6 +290,59 @@ func TestColdBuildSharedAndWaiterCanCancel(t *testing.T) {
 	}
 	if r.calls.Load() != 1 {
 		t.Fatalf("cold builds=%d", r.calls.Load())
+	}
+}
+
+func TestNestedModelDepth(t *testing.T) {
+	for _, limit := range []int{1, 2} {
+		a := testAgent("a")
+		a.Policy.MaxAgentDepth = limit
+		a.Runtime.Builtin.Topology = agent.BuiltinTopology{Kind: "sequential", SubAgents: []agent.BuiltinSubAgent{{Name: "child"}}}
+		m := replyModel("ok")
+		sink := &usage.InMemorySink{}
+		h := NewHost(Config{Agents: &fakeAgentSource{agents: map[string]agent.Agent{"a": a}}, Models: &fakeModelResolver{model: m}, Observer: usage.NewObserver(sink)})
+		err := h.ServeTurn(t.Context(), "a", TurnRequest{Input: "hello"}, (&collectedEvents{}).sink)
+		if limit == 1 {
+			if err == nil || len(m.requests) != 0 {
+				t.Fatalf("blocked child err=%v calls=%d", err, len(m.requests))
+			}
+		} else if err != nil || len(sink.Events) != 1 || sink.Events[0].(usage.LLMUsageEvent).AgentDepth != 1 {
+			t.Fatalf("child err=%v events=%+v", err, sink.Events)
+		}
+	}
+}
+
+func TestDeepTaskDepth(t *testing.T) {
+	for _, child := range []string{"general-purpose", "declared"} {
+		for _, limit := range []int{1, 2} {
+			a := testAgent("a")
+			a.Policy.MaxAgentDepth = limit
+			a.Runtime.Builtin.Topology = agent.BuiltinTopology{Kind: "deep", SubAgents: []agent.BuiltinSubAgent{{Name: "declared"}}}
+			m := &fakeChatModel{script: func(in []*schema.Message) *schema.Message {
+				if last := in[len(in)-1]; last.Role == schema.User && last.Content == "delegate" {
+					return schema.AssistantMessage("", []schema.ToolCall{{ID: "task1", Type: "function", Function: schema.FunctionCall{
+						Name: "task", Arguments: `{"subagent_type":"` + child + `","description":"child work"}`,
+					}}})
+				}
+				return schema.AssistantMessage("finished", nil)
+			}}
+			sink := &usage.InMemorySink{}
+			h := NewHost(Config{Agents: &fakeAgentSource{agents: map[string]agent.Agent{"a": a}}, Models: &fakeModelResolver{model: m}, Observer: usage.NewObserver(sink)})
+			err := h.ServeTurn(t.Context(), "a", TurnRequest{Input: "delegate"}, (&collectedEvents{}).sink)
+			var depths []int
+			for _, ev := range sink.Events {
+				if e, ok := ev.(usage.LLMUsageEvent); ok {
+					depths = append(depths, e.AgentDepth)
+				}
+			}
+			if limit == 1 {
+				if err == nil || !slices.Equal(depths, []int{0}) {
+					t.Errorf("blocked %s: err=%v depths=%v", child, err, depths)
+				}
+			} else if err != nil || !slices.Equal(depths, []int{0, 1, 0}) {
+				t.Errorf("allowed %s: err=%v depths=%v", child, err, depths)
+			}
+		}
 	}
 }
 
