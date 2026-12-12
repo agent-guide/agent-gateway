@@ -82,7 +82,7 @@ func (m *Manager) borrowTranscriptInstance(ownerID, fingerprint, cwd, sessionID 
 		if candidate.cwd != cwd || candidate.sessionID != sessionID || !candidate.alive() {
 			continue
 		}
-		if inst != nil || !candidate.capabilities.Load || shouldReap(time.Now(), item.lastUsed, item.idleTTL, true, false, false) {
+		if inst != nil || !candidate.capabilities.Load || !item.reusable(time.Now()) {
 			return nil, nil, ErrSessionBusy
 		}
 		inst, scope = candidate, key
@@ -92,7 +92,7 @@ func (m *Manager) borrowTranscriptInstance(ownerID, fingerprint, cwd, sessionID 
 	}
 	release, err := m.active.Begin(scope)
 	if err != nil {
-		return nil, nil, ErrSessionBusy
+		return nil, nil, err
 	}
 	return inst, release, nil
 }

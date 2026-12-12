@@ -878,3 +878,33 @@ func TestInvalidTurnCWDIsAClientError(t *testing.T) {
 		}
 	}
 }
+
+func TestIdleTTLStartsAtTurnEndAndIsCheckedBeforeReuse(t *testing.T) {
+	m := newTestManager()
+	defer m.Close()
+	cfg := testRuntimeConfig(t)
+	cfg.Normalize()
+	cfg.IdleTTL = time.Minute
+	var done time.Time
+	req := TurnRequest{ThreadID: "t", Input: "hi"}
+	err := m.serveTurn(t.Context(), cfg, req, func(ev TurnEvent) error {
+		if ev.Event == "done" {
+			done = time.Now()
+		}
+		return nil
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := m.ListInstances()
+	if len(entries) != 1 || done.IsZero() || entries[0].LastUsed.Before(done) {
+		t.Fatalf("last use did not include turn duration: %+v, done=%v", entries, done)
+	}
+	scope := entries[0].Scope
+	item := m.instances[scope]
+	item.lastUsed = time.Now().Add(-2 * cfg.IdleTTL)
+	next, err := m.resolveInstance(t.Context(), scope, cfg, req)
+	if err != nil || item.instance == next || item.instance.alive() {
+		t.Fatalf("expired instance reused: err=%v", err)
+	}
+}

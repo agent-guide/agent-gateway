@@ -345,6 +345,15 @@ func (m *Manager) serveTurn(ctx context.Context, cfg Config, req TurnRequest, em
 	if err != nil {
 		return err
 	}
+	// A long prompt (including an interactive wait) is not idle time.
+	// Record the end before releasing activity so the janitor cannot race it.
+	defer func() {
+		m.mu.Lock()
+		if item := m.instances[scope]; item != nil && item.instance == inst {
+			item.lastUsed = time.Now().UTC()
+		}
+		m.mu.Unlock()
+	}()
 	if run != nil {
 		if err := m.runs.bind(ctx, run, inst); err != nil {
 			return err
@@ -553,7 +562,7 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 		// Reuse only a live instance created under the current config
 		// fingerprint, and never when the caller asked for a fresh session.
 		// Otherwise evict and tear down the stale/dead/retired instance.
-		if !req.FreshSession && item.instance.alive() && !item.retired && item.fingerprint == fingerprint {
+		if !req.FreshSession && item.fingerprint == fingerprint && item.reusable(time.Now()) {
 			item.lastUsed = time.Now().UTC()
 			inst := item.instance
 			m.mu.Unlock()
@@ -738,7 +747,7 @@ func (m *Manager) adoptSessionInstanceLocked(scope string, fingerprint string, c
 	if m.active.IsActive(from) {
 		return nil, ErrSessionBusy
 	}
-	if !item.instance.alive() {
+	if !item.reusable(time.Now()) {
 		return nil, nil
 	}
 	if !m.rebindLocked(from, scope) {
@@ -808,6 +817,11 @@ func (m *Manager) reapIdle(now time.Time) {
 // so is an instance retired by a config-fingerprint change once its in-flight
 // turn has drained. A live, idle instance is otherwise reaped only when
 // idleTTL > 0 and it has been idle for longer than idleTTL.
+// reusable checks the idle interval preceding the turn taking the scope.
+func (item *managedInstance) reusable(now time.Time) bool {
+	return !shouldReap(now, item.lastUsed, item.idleTTL, item.instance.alive(), false, item.retired)
+}
+
 func shouldReap(now, lastUsed time.Time, idleTTL time.Duration, alive, active, retired bool) bool {
 	if active {
 		return false
