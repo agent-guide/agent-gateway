@@ -172,10 +172,14 @@ For `permission_mode: interactive`, inspect and resolve pending requests with:
   --outcome selected --option-id <option-id>
 ```
 
-ACP-specific pool recovery remains available by Agent identity:
+For pool recovery, find the instance by Agent and session. Copy its
+`THREAD-ID` from `acp-runtime get`. The gateway scopes this value to the
+client, so two callers can both use `t-demo-1` independently. Close the
+thread only when you intend to stop all its pooled instances.
 
 ```bash
-./agwctl acp-runtime close-thread codex-main t-demo-1
+./agwctl acp-runtime get
+./agwctl acp-runtime close-thread codex-main '<THREAD-ID>'
 ```
 
 AgentRoute IDs default to the deterministic slash-free

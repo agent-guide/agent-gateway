@@ -380,6 +380,8 @@ Use the new `session_id` for subsequent turns. Previous IDs retain their meaning
 At capacity, starting over or restoring a session can replace an idle process
 on that thread in the same workspace and model if the adapter supports
 `session/load`. The adapter owns history persistence.
+For pool recovery use the scoped `THREAD-ID` shown by `agwctl acp-runtime get`
+with `agwctl acp-runtime close-thread <agent-id> <thread-id>`.
 Only ACP updates carrying the bound session ID reach streams, cached metadata
 and transcripts. Restart or bounded ownership-cache eviction requires a new client conversation.
 Read Codex transcripts between turns. An exclusive writer that is busy or

@@ -128,6 +128,16 @@ func ScopeOwnerID(scope string) string {
 	return ""
 }
 
+// ScopeThreadID returns the exact pool thread identifier accepted by CloseThread.
+// AgentRoute threads are namespaced by the authenticated client scope.
+func ScopeThreadID(scope string) string {
+	parts := strings.Split(scope, scopeSep)
+	if len(parts) != 5 {
+		return ""
+	}
+	return parts[2]
+}
+
 // CloseScope tears down the pooled instance for an exact scope, returning
 // whether one was closed. An in-flight turn on that scope will fail on its next
 // request.

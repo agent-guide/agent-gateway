@@ -5,12 +5,12 @@ import (
 	"net/http"
 	"net/url"
 
-	acpsession "github.com/agent-guide/agent-gateway/pkg/acp/session"
+	adminapi "github.com/agent-guide/agent-gateway/pkg/admin"
 )
 
-type ACPInFlightTurn = acpsession.InFlightTurn
-type ACPPooledInstanceInfo = acpsession.PooledInstanceInfo
-type ACPPendingPermissionInfo = acpsession.PendingPermissionInfo
+type ACPInFlightTurn = adminapi.ACPInFlightView
+type ACPPooledInstanceInfo = adminapi.ACPInstanceView
+type ACPPendingPermissionInfo = adminapi.ACPPermissionView
 
 type ACPRuntimeView struct {
 	InFlight           []ACPInFlightTurn          `json:"in_flight"`

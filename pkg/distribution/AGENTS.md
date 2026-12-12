@@ -68,6 +68,9 @@ Skip Provider and Agent writes when normalized JSON matches. Compare
 numeric Provider options without rounding either side through float64. An empty optional tools
 list must survive Bundle reapplication without retiring pending approvals.
 
+Show the exact scoped `THREAD-ID` accepted by `acp-runtime close-thread`.
+Preserve Admin `agent_id` on every ACP runtime diagnostic in both table and JSON output.
+
 Apply VirtualKeys after all route families. Preserve `route_grant_required`
 on disabled keys through export, comparison and apply.
 

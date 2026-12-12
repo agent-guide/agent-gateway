@@ -241,6 +241,7 @@ Session listing and transcript replay are optional ACP capabilities. Check
 ```
 
 If a capability is absent, the expected result is a normalized unsupported
-capability error; do not count that as a failed turn. Use
-`agwctl acp-runtime close-thread coding-agent evaluation-1` only for explicit
-pool recovery after the evaluation, not as a substitute for exact-run cancel.
+capability error. For explicit pool recovery after the evaluation, find the
+session in `agwctl acp-runtime get` and copy its scoped `THREAD-ID` into
+`agwctl acp-runtime close-thread coding-agent '<THREAD-ID>'`. Use exact-run
+cancel to stop one turn.

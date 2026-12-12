@@ -333,6 +333,7 @@ Important current directives:
   At capacity, only displace idle, reloadable sessions on the same scoped
   thread, workspace, model and runtime generation for fresh turns or restores.
   Preserve each listed session’s native `cwd` for ACP transcript reads.
+  Use the scoped `thread_id` from ACP runtime diagnostics for thread close.
   Return `session_busy` for overlapping ACP turns on the same scope.
   End pending ACP permissions with the owning turn, including on failure.
   Preserve a native permission_required stop as a final ACP done event.

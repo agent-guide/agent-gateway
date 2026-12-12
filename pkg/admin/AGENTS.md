@@ -26,6 +26,9 @@ filter allowlist, typed result and error status. Common query/response helpers
 must not turn different protocol contracts into untyped maps or arbitrary SQL
 filters. The metrics summary's query error remains 500; detail query errors remain
 400. The `/admin/memory` namespace is reserved for future endpoints.
+Share the ACP runtime response types with the Admin client. Keep `agent_id`
+on pooled instances, in-flight turns and pending permissions. Expose the
+scoped `thread_id` for operator recovery on instances and in-flight turns.
 ACP metrics use `launcher_id` for the launcher filter, grouping dimension,
 and event response field. Both global and per-Agent interaction listings
 accept `permission_request_id` as a filter.

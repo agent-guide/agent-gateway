@@ -367,6 +367,7 @@ Current status:
   - the ACP backend drains unanswered permissions for the exact run when its stream ends, including after a native `permission_required` stop. Only cursor-owning backends save a new-stream continuation
   - prompt updates, cached metadata and transcript replay require a matching ACP `sessionId`
   - both AgentRoute and Admin ACP session lists include the native `cwd` for transcript reads and continuation
+  - runtime diagnostics expose the scoped pool `thread_id` accepted by `CloseThread` so operators can target one client thread
   - concurrent turns on a busy ACP scope receive HTTP 429, including continuations that address the active thread by its session ID
   - fresh turns use the thread scope and report the newly issued session ID in usage, preserving existing explicit session bindings
   - ACP process slots are reserved through setup. A full pool can replace an idle, load-capable process on the same scoped thread, workspace, model and configuration generation for fresh turns and explicit restores

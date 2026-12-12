@@ -381,20 +381,21 @@ func (s *commandState) printGatewayACPRuntimeOverview(runtime *adminclient.ACPRu
 }
 
 func (s *commandState) printGatewayACPInFlightTable(items []adminclient.ACPInFlightTurn) {
-	headers := []string{"SCOPE"}
+	headers := []string{"AGENT-ID", "THREAD-ID"}
 	rows := make([][]string, 0, len(items))
 	for _, item := range items {
-		rows = append(rows, []string{dash(item.Scope)})
+		rows = append(rows, []string{dash(item.AgentID), dash(item.ThreadID)})
 	}
 	s.printTable(headers, rows)
 }
 
 func (s *commandState) printGatewayACPInstancesTable(items []adminclient.ACPPooledInstanceInfo) {
-	headers := []string{"SCOPE", "SESSION-ID", "ALIVE", "ACTIVE", "LAST-USED"}
+	headers := []string{"AGENT-ID", "THREAD-ID", "SESSION-ID", "ALIVE", "ACTIVE", "LAST-USED"}
 	rows := make([][]string, 0, len(items))
 	for _, item := range items {
 		rows = append(rows, []string{
-			dash(item.Scope),
+			dash(item.AgentID),
+			dash(item.ThreadID),
 			dash(item.SessionID),
 			boolStr(item.Alive),
 			boolStr(item.Active),
@@ -410,7 +411,7 @@ func (s *commandState) printGatewayACPPendingPermissionsTable(items []adminclien
 	for _, item := range items {
 		rows = append(rows, []string{
 			dash(item.RequestID),
-			dash(item.OwnerID),
+			dash(item.AgentID),
 			dash(item.SessionID),
 			dash(formatTimestamp(item.CreatedAt)),
 		})

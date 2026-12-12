@@ -124,6 +124,8 @@ diagnostic commands do not provide a second session-keyed cancellation path.
 - `agw-auth login ...` runs interactive login flows and registers credentials
 - `agwctl agent ...` operates runtime-neutral Agent state; `agent-route ...` manages unified ingress
 - `agwctl acp-runtime ...` and `builtin-runtime ...` expose backend-specific diagnostics and recovery
+- `acp-runtime close-thread` accepts the scoped `THREAD-ID` shown by `acp-runtime get` and `inflight`
+- ACP instances, in-flight turns and pending permissions include `agent_id` in JSON and an `AGENT-ID` table column
 - `agwctl apply/export ...` is the recommended CLI path for configuration objects instead of per-object JSON create or update workflows
 
 ## Related Docs

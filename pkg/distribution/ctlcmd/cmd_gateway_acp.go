@@ -35,7 +35,7 @@ func (s *commandState) initACP() {
 		},
 	}
 	s.gatewayACPRuntimeCloseThreadCmd = &cobra.Command{
-		Use: "close-thread <agent-id> <thread-id>", Short: "Close pooled instances for one ACP Agent thread", Args: cobra.ExactArgs(2),
+		Use: "close-thread <agent-id> <thread-id>", Short: "Close pooled instances using the THREAD-ID from acp-runtime get", Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			resp, err := s.newGatewayClient().CloseACPThread(cmd.Context(), args[0], args[1])
 			if err != nil {

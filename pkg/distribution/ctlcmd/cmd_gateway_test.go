@@ -1630,3 +1630,36 @@ func executeAGWCTL(t *testing.T, args ...string) (string, string, error) {
 	err := cmd.Execute()
 	return stdout.String(), stderr.String(), err
 }
+
+func TestACPRuntimeCommandsPreserveAgentIdentity(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/admin/acp/runtime":
+			_, _ = io.WriteString(w, `{"in_flight":[{"agent_id":"working","thread_id":"client:busy"}],"instances":[{"agent_id":"pooled","thread_id":"client:idle"}],"pending_permissions":[{"agent_id":"waiting","request_id":"p"}]}`)
+		case "/admin/acp/runtime/inflight":
+			_, _ = io.WriteString(w, `{"items":[{"agent_id":"working","thread_id":"client:busy"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	for _, format := range []string{"json", "table"} {
+		for command, agents := range map[string][]string{"get": {"working", "pooled", "waiting"}, "inflight": {"working"}} {
+			stdout, stderr, err := executeAGWCTL(t, "--admin-addr", srv.URL, "acp-runtime", command, "-o", format)
+			if err != nil {
+				t.Fatalf("%s: %v, %s", command, err, stderr)
+			}
+			if !strings.Contains(stdout, "client:busy") || (command == "get" && !strings.Contains(stdout, "client:idle")) {
+				t.Errorf("missing operator thread IDs: %s", stdout)
+			}
+			for _, id := range agents {
+				if !strings.Contains(stdout, id) {
+					t.Errorf("%s %s lost %s: %s", command, format, id, stdout)
+				}
+			}
+			if format == "json" && (strings.Count(stdout, `"agent_id"`) != len(agents) || strings.Contains(stdout, "owner_id")) {
+				t.Errorf("wrong JSON identities: %s", stdout)
+			}
+		}
+	}
+}

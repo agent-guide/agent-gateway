@@ -37,43 +37,45 @@ func (h *Handler) handleListACPInFlight(w http.ResponseWriter, r *http.Request) 
 	_ = httpjson.Write(w, http.StatusOK, map[string]any{"items": acpInFlightViews(h.acpRuntimeManager.ListInFlight())})
 }
 
-type acpInFlightView struct {
-	AgentID string `json:"agent_id"`
-	Scope   string `json:"scope"`
+type ACPInFlightView struct {
+	ThreadID string `json:"thread_id"`
+	AgentID  string `json:"agent_id"`
+	Scope    string `json:"scope"`
 }
 
-type acpInstanceView struct {
-	AgentID string `json:"agent_id"`
+type ACPInstanceView struct {
+	ThreadID string `json:"thread_id"`
+	AgentID  string `json:"agent_id"`
 	acpsession.PooledInstanceInfo
 }
 
-type acpPermissionView struct {
+type ACPPermissionView struct {
 	RequestID string    `json:"request_id"`
 	AgentID   string    `json:"agent_id"`
 	SessionID string    `json:"session_id,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
-func acpInFlightViews(items []acpsession.InFlightTurn) []acpInFlightView {
-	out := make([]acpInFlightView, 0, len(items))
+func acpInFlightViews(items []acpsession.InFlightTurn) []ACPInFlightView {
+	out := make([]ACPInFlightView, 0, len(items))
 	for _, item := range items {
-		out = append(out, acpInFlightView{AgentID: acpsession.ScopeOwnerID(item.Scope), Scope: item.Scope})
+		out = append(out, ACPInFlightView{AgentID: acpsession.ScopeOwnerID(item.Scope), ThreadID: acpsession.ScopeThreadID(item.Scope), Scope: item.Scope})
 	}
 	return out
 }
 
-func acpInstanceViews(items []acpsession.PooledInstanceInfo) []acpInstanceView {
-	out := make([]acpInstanceView, 0, len(items))
+func acpInstanceViews(items []acpsession.PooledInstanceInfo) []ACPInstanceView {
+	out := make([]ACPInstanceView, 0, len(items))
 	for _, item := range items {
-		out = append(out, acpInstanceView{AgentID: acpsession.ScopeOwnerID(item.Scope), PooledInstanceInfo: item})
+		out = append(out, ACPInstanceView{AgentID: acpsession.ScopeOwnerID(item.Scope), ThreadID: acpsession.ScopeThreadID(item.Scope), PooledInstanceInfo: item})
 	}
 	return out
 }
 
-func acpPermissionViews(items []acpsession.PendingPermissionInfo) []acpPermissionView {
-	out := make([]acpPermissionView, 0, len(items))
+func acpPermissionViews(items []acpsession.PendingPermissionInfo) []ACPPermissionView {
+	out := make([]ACPPermissionView, 0, len(items))
 	for _, item := range items {
-		out = append(out, acpPermissionView{RequestID: item.RequestID, AgentID: item.OwnerID, SessionID: item.SessionID, CreatedAt: item.CreatedAt})
+		out = append(out, ACPPermissionView{RequestID: item.RequestID, AgentID: item.OwnerID, SessionID: item.SessionID, CreatedAt: item.CreatedAt})
 	}
 	return out
 }

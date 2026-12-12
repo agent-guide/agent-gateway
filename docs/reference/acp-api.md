@@ -109,7 +109,10 @@ GET    /admin/acp/runtime/inflight
 DELETE /admin/acp/runtime/agents/{agent_id}/threads/{thread_id}
 ```
 
-Thread close is for ACP pool recovery, not ordinary run cancellation.
+Use the instance’s scoped `thread_id` from the runtime overview for pool
+recovery. The gateway namespaces the original client thread name by route
+and VirtualKey. Thread close stops every pooled instance for that Agent and
+scoped thread. Use run cancellation to stop one turn.
 
 ## CLI Equivalents
 

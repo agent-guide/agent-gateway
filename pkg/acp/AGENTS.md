@@ -83,6 +83,8 @@ status belong in `docs/architecture/acp-architecture.md`.
 - Preserve the shared HTTP error contract: missing Agent is `404`,
   client-correctable input represented by `acpsession.ErrInvalidRequest` is
   `400`, and agent/transport failure is `502`.
+- Expose the exact pool thread ID to operators for CloseThread. Never
+  recover a thread by matching an unscoped client name across callers.
 - A busy thread and explicit continuation of its active session share the
   same busy error. Never launch a second process to bypass the active turn.
 - A fresh turn uses the thread scope even if an old session ID is supplied.
