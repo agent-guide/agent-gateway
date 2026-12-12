@@ -317,7 +317,7 @@ func (m *Manager) serveTurn(ctx context.Context, cfg Config, req TurnRequest, em
 		cwd = cfg.CWD
 	}
 	if err := validateCWDAllowed(cwd, cfg.AllowedRoots); err != nil {
-		return err
+		return fmt.Errorf("%w: %v", ErrInvalidRequest, err)
 	}
 
 	model := strings.TrimSpace(req.Model)

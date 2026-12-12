@@ -203,7 +203,7 @@ cancellation uses `DELETE /admin/agents/{agent_id}/runs/{run_id}`.
 
 ## Errors
 
-- malformed or unsupported common options: `400`
+- malformed or unsupported common options, relative `cwd` or `cwd` outside `allowed_roots`: `400`
 - missing AgentRoute or Agent: `404`
 - disabled/non-executable Agent: normalized runtime error
 - VirtualKey rate limit: `429` with `Retry-After`

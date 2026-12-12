@@ -866,3 +866,16 @@ func TestFullPoolPreservesIneligibleSessions(t *testing.T) {
 		})
 	}
 }
+
+func TestInvalidTurnCWDIsAClientError(t *testing.T) {
+	m := newTestManager()
+	defer m.Close()
+	cfg := testRuntimeConfig(t)
+	for _, cwd := range []string{"relative", t.TempDir()} {
+		req := TurnRequest{ThreadID: "thread", Input: "hi", CWD: cwd}
+		err := m.ServeConfiguredTurn(t.Context(), cfg.OwnerID, cfg, req, nil)
+		if !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("cwd %q: got %v, want invalid request", cwd, err)
+		}
+	}
+}
