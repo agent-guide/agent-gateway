@@ -337,7 +337,7 @@ func TestPromptAppliesPerTurnConfigOverrides(t *testing.T) {
 		updates:      make(chan acptransport.Message, 1),
 	}
 	inst := &instance{agent: stubAgent{}, t: tr, sessionID: "s1"}
-	inst.cacheSessionConfigOptions(json.RawMessage(`{"configOptions":[{"id":"mode","currentValue":"plan"}]}`))
+	inst.cacheSessionConfigOptions(json.RawMessage(`{"configOptions":[{"id":"mode","currentValue":"plan"}]}`), 0)
 	var options []string
 	_, err := inst.prompt(t.Context(), TurnRequest{Input: "hi", ConfigOverrides: map[string]string{"mode": "build"}}, func(ev TurnEvent) error {
 		if ev.Event == string(acpupdate.KindConfigOptions) {
@@ -566,7 +566,7 @@ func TestSessionMetaCacheStoresAndReplaysLatestState(t *testing.T) {
 		structuredMessage("session_info_update", map[string]any{"title": "Fix ACP"}),
 	} {
 		for _, ev := range acpupdate.Parse("s1", msg.Params) {
-			inst.meta.store(ev.Kind, ev.Data)
+			inst.meta.store(ev.Kind, ev.Data, 0)
 		}
 	}
 
@@ -608,7 +608,7 @@ func TestPromptReplaysCachedMetadataAtTurnStart(t *testing.T) {
 	inst := &instance{agent: stubAgent{}, t: tr, sessionID: "s1"}
 	msg := structuredMessage("available_commands_update", map[string]any{"availableCommands": []any{map[string]any{"name": "compact"}}})
 	for _, ev := range acpupdate.Parse("s1", msg.Params) {
-		inst.meta.store(ev.Kind, ev.Data)
+		inst.meta.store(ev.Kind, ev.Data, 0)
 	}
 
 	var events []string
@@ -626,7 +626,7 @@ func TestPromptReplaysCachedMetadataAtTurnStart(t *testing.T) {
 
 func TestCacheNewSessionConfigOptionsSynthesizesUpdateShape(t *testing.T) {
 	inst := &instance{agent: stubAgent{}}
-	inst.cacheSessionConfigOptions(json.RawMessage(`{"sessionId":"s1","configOptions":[{"id":"model","currentValue":"opencode/big-pickle"}]}`))
+	inst.cacheSessionConfigOptions(json.RawMessage(`{"sessionId":"s1","configOptions":[{"id":"model","currentValue":"opencode/big-pickle"}]}`), 0)
 
 	snap := inst.meta.snapshot()
 	if len(snap.ConfigOptions) == 0 {
@@ -651,7 +651,7 @@ func TestCacheNewSessionConfigOptionsSynthesizesUpdateShape(t *testing.T) {
 
 	// A session/new result without config options must not synthesize an entry.
 	empty := &instance{agent: stubAgent{}}
-	empty.cacheSessionConfigOptions(json.RawMessage(`{"sessionId":"s2"}`))
+	empty.cacheSessionConfigOptions(json.RawMessage(`{"sessionId":"s2"}`), 0)
 	if snap := empty.meta.snapshot(); len(snap.ConfigOptions) != 0 {
 		t.Fatalf("config options cached from a result without any: %s", snap.ConfigOptions)
 	}
@@ -746,4 +746,30 @@ func TestSessionIgnoresUnaddressedAndForeignUpdates(t *testing.T) {
 	if got := string(inst.meta.snapshot().SessionInfo); !strings.Contains(got, "s1") {
 		t.Fatalf("wrong session metadata: %s", got)
 	}
+}
+
+func TestConfigSnapshotsFollowWireOrder(t *testing.T) {
+	inst := &instance{sessionID: "s1"}
+	notify := func(order uint64, value string) {
+		msg := structuredMessage("config_option_update", map[string]any{"configOptions": []any{map[string]string{"id": "engine", "currentValue": value}}})
+		msg.Order = order
+		updates := make(chan acptransport.Message, 1)
+		updates <- msg
+		close(updates)
+		inst.consumeMetadata(updates)
+	}
+	check := func(want string) {
+		t.Helper()
+		snap := inst.meta.snapshot()
+		replay := inst.meta.turnStartEvents()
+		if len(replay) != 1 || string(replay[0].Data) != string(snap.ConfigOptions) || !strings.Contains(string(snap.ConfigOptions), want) {
+			t.Fatalf("cache and turn replay should show %q, got %+v and %s", want, replay, snap.ConfigOptions)
+		}
+	}
+	inst.cacheSessionConfigOptions(json.RawMessage(`{"configOptions":[{"id":"engine","currentValue":"selected"}]}`), 4)
+	notify(3, "default")
+	check("selected")
+	notify(6, "newer")
+	inst.cacheSessionConfigOptions(json.RawMessage(`{"configOptions":[{"id":"engine","currentValue":"old"}]}`), 5)
+	check("newer")
 }

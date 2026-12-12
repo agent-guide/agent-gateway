@@ -56,6 +56,7 @@ type Handlers struct {
 }
 
 type Message struct {
+	Order  uint64 `json:"-"` // inbound frame order on this connection
 	Method string
 	Params json.RawMessage
 }
@@ -157,6 +158,7 @@ type wireMessage struct {
 }
 
 type response struct {
+	order  uint64
 	result json.RawMessage
 	err    error
 }
@@ -245,8 +247,15 @@ func Open(ctx context.Context, cfg ProcessConfig, handlers Handlers) (Transport,
 }
 
 func (t *StdioTransport) Request(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	raw, _, err := t.RequestWithOrder(ctx, method, params)
+	return raw, err
+}
+
+// RequestWithOrder returns the response's place among inbound notifications.
+// Readers can apply snapshots in wire order even when consumers run later.
+func (t *StdioTransport) RequestWithOrder(ctx context.Context, method string, params any) (json.RawMessage, uint64, error) {
 	if t == nil {
-		return nil, fmt.Errorf("acp transport is nil")
+		return nil, 0, fmt.Errorf("acp transport is nil")
 	}
 	id := strconv.FormatUint(t.seq.Add(1), 10)
 	ch := make(chan response, 1)
@@ -254,14 +263,14 @@ func (t *StdioTransport) Request(ctx context.Context, method string, params any)
 	if t.exitErr != nil {
 		err := t.exitErr
 		t.pendingMu.Unlock()
-		return nil, err
+		return nil, 0, err
 	}
 	t.pending[id] = ch
 	t.pendingMu.Unlock()
 	writeErr := t.write(ctx, wireMessage{JSONRPC: "2.0", ID: json.RawMessage(strconv.Quote(id)), Method: method, Params: mustMarshal(params)})
 	if writeErr != nil && !errors.Is(writeErr, os.ErrClosed) && !errors.Is(writeErr, syscall.EPIPE) {
 		t.deletePending(id)
-		return nil, writeErr
+		return nil, 0, writeErr
 	}
 	if writeErr != nil {
 		// A closed stdin makes the transport unusable. Let the exit path
@@ -271,12 +280,12 @@ func (t *StdioTransport) Request(ctx context.Context, method string, params any)
 	select {
 	case res := <-ch:
 		if res.err != nil && writeErr != nil {
-			return nil, errors.Join(res.err, writeErr)
+			return nil, 0, errors.Join(res.err, writeErr)
 		}
-		return res.result, res.err
+		return res.result, res.order, res.err
 	case <-ctx.Done():
 		t.deletePending(id)
-		return nil, ctx.Err()
+		return nil, 0, ctx.Err()
 	}
 }
 
@@ -345,7 +354,9 @@ func (t *StdioTransport) Close() error {
 func (t *StdioTransport) readLoop(r io.Reader) error {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64*1024), stdioMaxFrameBytes)
+	var order uint64
 	for scanner.Scan() {
+		order++
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
 			continue
@@ -358,7 +369,7 @@ func (t *StdioTransport) readLoop(r io.Reader) error {
 			return fmt.Errorf("ACP stdout contained an invalid JSON-RPC 2.0 message")
 		}
 		if len(msg.Method) == 0 {
-			if err := t.handleResponse(msg.wireMessage); err != nil {
+			if err := t.handleResponse(msg.wireMessage, order); err != nil {
 				return err
 			}
 			continue
@@ -395,7 +406,7 @@ func (t *StdioTransport) readLoop(r io.Reader) error {
 			_ = t.write(context.Background(), methodNotFound(msg.ID, method))
 			continue
 		}
-		t.publish(Message{Method: method, Params: msg.Params})
+		t.publish(Message{Order: order, Method: method, Params: msg.Params})
 	}
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("read acp stdout: %w", err)
@@ -403,7 +414,7 @@ func (t *StdioTransport) readLoop(r io.Reader) error {
 	return nil
 }
 
-func (t *StdioTransport) handleResponse(msg wireMessage) error {
+func (t *StdioTransport) handleResponse(msg wireMessage, order uint64) error {
 	if len(msg.Params) != 0 {
 		return fmt.Errorf("ACP stdout contained an invalid JSON-RPC response: params are not allowed")
 	}
@@ -414,7 +425,7 @@ func (t *StdioTransport) handleResponse(msg wireMessage) error {
 	if (len(msg.Result) == 0) == (len(msg.Error) == 0) {
 		return fmt.Errorf("ACP stdout contained an invalid JSON-RPC response: expected exactly one of result or error")
 	}
-	res := response{result: msg.Result}
+	res := response{order: order, result: msg.Result}
 	if len(msg.Error) > 0 {
 		var rpcError struct {
 			Code    *int    `json:"code"`

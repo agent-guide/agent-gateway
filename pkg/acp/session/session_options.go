@@ -25,7 +25,7 @@ func (i *instance) applyConfigOverrides(ctx context.Context, overrides map[strin
 }
 
 func (i *instance) setConfigOption(ctx context.Context, id, value string) error {
-	result, err := i.request(ctx, "session/set_config_option", map[string]any{
+	result, order, err := i.requestWithOrder(ctx, "session/set_config_option", map[string]any{
 		"sessionId": i.sessionID,
 		"configId":  id,
 		"value":     value,
@@ -33,7 +33,7 @@ func (i *instance) setConfigOption(ctx context.Context, id, value string) error 
 	if err != nil {
 		return fmt.Errorf("set_config_option %q: %w", id, err)
 	}
-	i.cacheSessionConfigOptions(result)
+	i.cacheSessionConfigOptions(result, order)
 	return nil
 }
 

@@ -24,8 +24,9 @@ type instance struct {
 	sessionID string
 	closed    atomic.Bool
 
-	meta      sessionMetaCache
-	metaUnsub func() error
+	meta           sessionMetaCache
+	metaUnsub      func() error
+	notifyObserver func(string, json.RawMessage)
 
 	// permissions is the manager-level broker for interactive permission
 	// requests; turnEmit is the active turn's event sink (set for the duration
@@ -70,9 +71,7 @@ func newInstance(ctx context.Context, cfg Config, req TurnRequest, permissions *
 		return nil, err
 	}
 	inst.t = t
-	if observeNotify != nil {
-		inst.t = observedTransport{Transport: t, notify: observeNotify}
-	}
+	inst.notifyObserver = observeNotify
 	// Subscribe for the whole instance lifetime so state pushed outside a turn
 	// is not lost — the real opencode binary pushes available_commands_update
 	// right after session/new, before any prompt.
@@ -123,7 +122,11 @@ func (i *instance) cancel(ctx context.Context) error {
 	if i == nil || i.t == nil || i.sessionID == "" {
 		return ErrRunNotReady
 	}
-	return i.agent.Cancel(ctx, i.t, i.sessionID)
+	t := i.t
+	if i.notifyObserver != nil {
+		t = observedTransport{Transport: t, notify: i.notifyObserver}
+	}
+	return i.agent.Cancel(ctx, t, i.sessionID)
 }
 
 func (i *instance) close() error {

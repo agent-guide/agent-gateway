@@ -16,13 +16,14 @@ import (
 type sessionMetaCache struct {
 	mu            sync.Mutex
 	configOptions json.RawMessage
+	configOrder   uint64
 	commands      json.RawMessage
 	sessionInfo   json.RawMessage
 	mode          json.RawMessage
 	usage         json.RawMessage
 }
 
-func (c *sessionMetaCache) store(kind acpupdate.Kind, data json.RawMessage) {
+func (c *sessionMetaCache) store(kind acpupdate.Kind, data json.RawMessage, order uint64) {
 	if len(data) == 0 {
 		return
 	}
@@ -30,6 +31,12 @@ func (c *sessionMetaCache) store(kind acpupdate.Kind, data json.RawMessage) {
 	defer c.mu.Unlock()
 	switch kind {
 	case acpupdate.KindConfigOptions:
+		// A session/new notification may still be queued after the model
+		// switch reply. Both are complete snapshots of this same field.
+		if order != 0 && order < c.configOrder {
+			return
+		}
+		c.configOrder = order
 		c.configOptions = data
 	case acpupdate.KindCommands:
 		c.commands = data
@@ -87,14 +94,14 @@ func (i *instance) consumeMetadata(updates <-chan acptransport.Message) {
 			continue
 		}
 		for _, ev := range acpupdate.Parse(i.sessionID, msg.Params) {
-			i.meta.store(ev.Kind, ev.Data)
+			i.meta.store(ev.Kind, ev.Data, msg.Order)
 		}
 	}
 }
 
 // cacheSessionConfigOptions stores the option snapshot in the same shape as
 // a config_option_update so turn-start replay events match live ones.
-func (i *instance) cacheSessionConfigOptions(result json.RawMessage) {
+func (i *instance) cacheSessionConfigOptions(result json.RawMessage, order uint64) {
 	var payload struct {
 		ConfigOptions json.RawMessage `json:"configOptions"`
 	}
@@ -108,5 +115,5 @@ func (i *instance) cacheSessionConfigOptions(result json.RawMessage) {
 	if err != nil {
 		return
 	}
-	i.meta.store(acpupdate.KindConfigOptions, synthesized)
+	i.meta.store(acpupdate.KindConfigOptions, synthesized, order)
 }

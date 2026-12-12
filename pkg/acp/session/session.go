@@ -21,14 +21,14 @@ func (i *instance) initialize(ctx context.Context, fresh bool, observe func(Sess
 		if !caps.Load {
 			return fmt.Errorf("%w: acp agent %q does not advertise session/load", ErrCapabilityNotSupported, i.agent.Name())
 		}
-		result, err := i.request(ctx, "session/load", i.agent.SessionLoadParams(i.sessionID))
+		result, order, err := i.requestWithOrder(ctx, "session/load", i.agent.SessionLoadParams(i.sessionID))
 		if err != nil {
 			return fmt.Errorf("session/load: %w", err)
 		}
-		i.cacheSessionConfigOptions(result)
+		i.cacheSessionConfigOptions(result, order)
 		return nil
 	}
-	result, err := i.request(ctx, "session/new", i.agent.SessionNewParams())
+	result, order, err := i.requestWithOrder(ctx, "session/new", i.agent.SessionNewParams())
 	if err != nil {
 		return fmt.Errorf("session/new: %w", err)
 	}
@@ -43,7 +43,7 @@ func (i *instance) initialize(ctx context.Context, fresh bool, observe func(Sess
 		return fmt.Errorf("session/new returned empty sessionId")
 	}
 	i.sessionID = session.ID
-	i.cacheSessionConfigOptions(result)
+	i.cacheSessionConfigOptions(result, order)
 	if err := i.applySessionModel(ctx, result); err != nil {
 		return err
 	}

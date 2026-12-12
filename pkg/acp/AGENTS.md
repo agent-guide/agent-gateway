@@ -59,6 +59,8 @@ status belong in `docs/architecture/acp-architecture.md`.
   result.
 - Match the exact bound session ID before parsing prompt updates, caching
   metadata or replaying transcripts. Ignore updates without a session ID.
+  Apply configuration replies and updates by inbound frame order. Deferred
+  metadata delivery must never overwrite a later confirmed model choice.
 - Keep raw wire session IDs and host ownership distinct. All launchers use
   the same ACP v1 session operations.
 - Prompt and transcript subscribers must report buffer overflow as an error.

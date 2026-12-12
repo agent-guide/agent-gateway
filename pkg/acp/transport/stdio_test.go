@@ -570,3 +570,21 @@ func TestOpenKeepsRelativeLauncherAnchoredToGatewayDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestResponsesAndUpdatesShareWireOrder(t *testing.T) {
+	ch := make(chan response, 1)
+	tr := &StdioTransport{pending: map[string]chan response{"opt": ch}, updates: make(map[chan Message]*updateSubscriber)}
+	updates, _, stop := tr.Updates(2)
+	defer stop()
+	err := tr.readLoop(strings.NewReader(`{"jsonrpc":"2.0","method":"session/update","params":{}}
+{"jsonrpc":"2.0","id":"opt","result":{}}
+{"jsonrpc":"2.0","method":"session/update","params":{}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, after := (<-updates).Order, (<-updates).Order
+	if seq := (<-ch).order; before == 0 || !(before < seq && seq < after) {
+		t.Fatalf("wire order %d, %d, %d", before, seq, after)
+	}
+}

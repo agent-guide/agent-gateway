@@ -45,10 +45,20 @@ func diagnosticPhase(ctx context.Context, phase string, fields ...zap.Field) fun
 }
 
 func (i *instance) request(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	finish := diagnosticPhase(ctx, "request", zap.String("method", method), zap.String("session_id", i.sessionID))
-	raw, err := i.t.Request(ctx, method, params)
-	finish(err)
+	raw, _, err := i.requestWithOrder(ctx, method, params)
 	return raw, err
+}
+
+func (i *instance) requestWithOrder(ctx context.Context, method string, params any) (raw json.RawMessage, order uint64, err error) {
+	finish := diagnosticPhase(ctx, "request", zap.String("method", method), zap.String("session_id", i.sessionID))
+	defer func() { finish(err) }()
+	if t, ok := i.t.(interface {
+		RequestWithOrder(context.Context, string, any) (json.RawMessage, uint64, error)
+	}); ok {
+		return t.RequestWithOrder(ctx, method, params)
+	}
+	raw, err = i.t.Request(ctx, method, params)
+	return raw, 0, err
 }
 
 // A remote cancellation can complete normally while the local context is live.
