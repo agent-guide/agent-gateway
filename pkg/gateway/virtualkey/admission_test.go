@@ -331,7 +331,7 @@ func TestConcurrentPolicyWritesMatchPersistedAdmissionSnapshot(t *testing.T) {
 		t.Fatal("cache differs from persisted policy")
 	}
 	m.limiters.mu.Lock()
-	policy := cloneRateLimits(m.limiters.policies[key.ID])
+	policy := m.limiters.policies[key.ID].Clone()
 	m.limiters.mu.Unlock()
 	if !rateLimitsEqual(current.RateLimits, policy) {
 		t.Fatalf("admission snapshot differs: stored=%+v admission=%+v", current.RateLimits.LLM, policy.LLM)

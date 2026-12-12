@@ -186,6 +186,10 @@ func TestVirtualKeyRateLimitsRoundTripPreservesCompletePolicy(t *testing.T) {
 	if back.RateLimits == nil {
 		t.Fatal("BundleVirtualKeyFromRuntime dropped rate_limits")
 	}
+	back.RateLimits.Agent.Burst = 777
+	if runtimeKey.RateLimits.Agent.Burst != 5 || bundleKey.RateLimits.Agent.Burst != 5 {
+		t.Fatal("Agent rate limits are shared between runtime and bundle copies")
+	}
 	back.RateLimits.MCP.Burst = 888
 	if runtimeKey.RateLimits.MCP.Burst != 20 {
 		t.Fatalf("runtime policy aliased bundle mutation: mcp burst = %d", runtimeKey.RateLimits.MCP.Burst)

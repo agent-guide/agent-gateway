@@ -31,6 +31,27 @@ func (limits *VirtualKeyRateLimits) UnmarshalJSON(data []byte) error {
 	return decodeStrictJSON(data, (*plain)(limits))
 }
 
+// Clone copies all configured dimensions and preserves a nil policy.
+func (limits *VirtualKeyRateLimits) Clone() *VirtualKeyRateLimits {
+	if limits == nil {
+		return nil
+	}
+	cloned := *limits
+	if limits.LLM != nil {
+		value := *limits.LLM
+		cloned.LLM = &value
+	}
+	if limits.MCP != nil {
+		value := *limits.MCP
+		cloned.MCP = &value
+	}
+	if limits.Agent != nil {
+		value := *limits.Agent
+		cloned.Agent = &value
+	}
+	return &cloned
+}
+
 // VirtualKey represents a gateway consumer identity, not an upstream provider credential.
 type VirtualKey struct {
 	ID          string `json:"id"`

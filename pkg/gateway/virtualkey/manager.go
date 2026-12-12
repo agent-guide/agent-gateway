@@ -323,28 +323,8 @@ func cloneVirtualKey(key VirtualKey) VirtualKey {
 	if len(key.AllowedRouteIDs) > 0 {
 		key.AllowedRouteIDs = append([]string(nil), key.AllowedRouteIDs...)
 	}
-	key.RateLimits = cloneRateLimits(key.RateLimits)
+	key.RateLimits = key.RateLimits.Clone()
 	return key
-}
-
-func cloneRateLimits(limits *VirtualKeyRateLimits) *VirtualKeyRateLimits {
-	if limits == nil {
-		return nil
-	}
-	cloned := *limits
-	if limits.LLM != nil {
-		value := *limits.LLM
-		cloned.LLM = &value
-	}
-	if limits.MCP != nil {
-		value := *limits.MCP
-		cloned.MCP = &value
-	}
-	if limits.Agent != nil {
-		value := *limits.Agent
-		cloned.Agent = &value
-	}
-	return &cloned
 }
 
 func rateLimitsEqual(a, b *VirtualKeyRateLimits) bool {

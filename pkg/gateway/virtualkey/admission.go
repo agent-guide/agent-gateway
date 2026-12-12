@@ -84,7 +84,7 @@ func (c *limiterController) remove(ctx context.Context, id string, policy *Virtu
 		defer lease.Release()
 	}
 	c.mu.Lock()
-	c.policies[id] = cloneRateLimits(policy)
+	c.policies[id] = policy.Clone()
 	c.deleted[id] = deleted
 	retired := []policyState{}
 	for k, s := range c.states {
@@ -113,7 +113,7 @@ func (c *limiterController) remember(key VirtualKey) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if _, exists := c.policies[key.ID]; !exists && !c.deleted[key.ID] {
-		c.policies[key.ID] = cloneRateLimits(key.RateLimits)
+		c.policies[key.ID] = key.RateLimits.Clone()
 	}
 }
 func (c *limiterController) admit(ctx context.Context, key VirtualKey, dim RateLimitDimension) (result Admission, err error) {

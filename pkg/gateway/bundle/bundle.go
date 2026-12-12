@@ -624,7 +624,7 @@ func (key BundleVirtualKey) ToRuntimeVirtualKey(generatedKey string) virtualkeyp
 		Disabled:           key.Disabled,
 		RouteGrantRequired: key.RouteGrantRequired,
 		AllowedRouteIDs:    append([]string(nil), key.AllowedRouteIDs...),
-		RateLimits:         cloneVirtualKeyRateLimits(key.RateLimits),
+		RateLimits:         key.RateLimits.Clone(),
 		StatusMessage:      key.StatusMessage,
 		ExpiresAt:          key.ExpiresAt,
 	}
@@ -638,30 +638,10 @@ func BundleVirtualKeyFromRuntime(key virtualkeypkg.VirtualKey) BundleVirtualKey 
 		Disabled:           key.Disabled,
 		RouteGrantRequired: key.RouteGrantRequired,
 		AllowedRouteIDs:    append([]string(nil), key.AllowedRouteIDs...),
-		RateLimits:         cloneVirtualKeyRateLimits(key.RateLimits),
+		RateLimits:         key.RateLimits.Clone(),
 		StatusMessage:      key.StatusMessage,
 		ExpiresAt:          key.ExpiresAt,
 	}
-}
-
-func cloneVirtualKeyRateLimits(limits *virtualkeypkg.VirtualKeyRateLimits) *virtualkeypkg.VirtualKeyRateLimits {
-	if limits == nil {
-		return nil
-	}
-	cloned := *limits
-	if limits.LLM != nil {
-		value := *limits.LLM
-		cloned.LLM = &value
-	}
-	if limits.MCP != nil {
-		value := *limits.MCP
-		cloned.MCP = &value
-	}
-	if limits.Agent != nil {
-		value := *limits.Agent
-		cloned.Agent = &value
-	}
-	return &cloned
 }
 
 func (e *ValidationErrors) Append(err error) {
