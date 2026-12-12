@@ -323,7 +323,9 @@ func (m *Manager) serveTurn(ctx context.Context, cfg Config, req TurnRequest, em
 		model = cfg.DefaultModel
 	}
 	scope := buildScope(cfg.OwnerID, cwd, req.ThreadID, req.SessionID, model)
-	release, err := m.active.Begin(scope)
+	release, err := m.active.begin(scope, activeSessionKey{
+		ownerID: cfg.OwnerID, clientScope: req.ClientScope, sessionID: req.SessionID,
+	})
 	if err != nil {
 		return err
 	}
@@ -460,6 +462,12 @@ func (m *Manager) LoadConfiguredTranscript(ctx context.Context, ownerID string, 
 		return TranscriptResponse{}, err
 	}
 	req.CWD = cwd
+	if id := strings.TrimSpace(req.SessionID); id != "" {
+		m.mu.Lock()
+		stale := m.collectIdleLocked(cfg.OwnerID, id, time.Now())
+		m.mu.Unlock()
+		closeInstances(stale)
+	}
 	result, err := loadAgentTranscript(ctx, cfg, req, m.sessionObserver(cfg.OwnerID, fingerprint))
 	if !errors.Is(err, ErrSessionBusy) {
 		return result, err
@@ -552,7 +560,7 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 		// Reuse only a live instance created under the current config
 		// fingerprint, and never when the caller asked for a fresh session.
 		// Otherwise evict and tear down the stale/dead/retired instance.
-		if !req.FreshSession && item.fingerprint == fingerprint && item.reusable(time.Now()) {
+		if !req.FreshSession && item.fingerprint == fingerprint && item.instance.clientScope == req.ClientScope && item.reusable(time.Now()) {
 			item.lastUsed = time.Now().UTC()
 			inst := item.instance
 			m.mu.Unlock()
@@ -569,18 +577,23 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 		diagnostic(ctx, "instance adopted", zap.String("session_id", inst.sessionID))
 		return inst, nil
 	}
+	// An expired instance at the previous thread address can still hold
+	// the adapter's write lock. Release it before issuing session/load.
+	if req.SessionID != "" && !req.FreshSession {
+		stale = append(stale, m.collectIdleLocked(cfg.OwnerID, req.SessionID, time.Now())...)
+	}
 	// Reserve capacity before dropping the lock. A handshake can take many
 	// seconds and other threads must see the slot until publication or failure.
 	if cfg.MaxInstances > 0 {
 		count := m.ownerInstanceCountLocked(cfg.OwnerID) + m.starting[cfg.OwnerID]
 		if count >= cfg.MaxInstances {
 			// Reclaim dead and expired slots before displacing a live session.
-			victims := m.collectIdleLocked(cfg.OwnerID, time.Now().UTC())
+			victims := m.collectIdleLocked(cfg.OwnerID, "", time.Now().UTC())
 			stale = append(stale, victims...)
 			count -= len(victims)
 		}
 		if count == cfg.MaxInstances && len(stale) == 0 && (req.FreshSession || req.SessionID != "") {
-			if idle := m.takeIdleSessionLocked(scope, fingerprint); idle != nil {
+			if idle := m.takeIdleSessionLocked(scope, fingerprint, req.ClientScope); idle != nil {
 				stale = append(stale, idle)
 				count--
 			}
@@ -667,7 +680,7 @@ func (m *Manager) sessionObserver(ownerID, fingerprint string) func(SessionCapab
 // idle process for this exact thread, workspace, model and generation.
 // Session ownership stays with the backend. Only adapters advertising load
 // can restore the displaced session by its original wire ID.
-func (m *Manager) takeIdleSessionLocked(scope, fingerprint string) *instance {
+func (m *Manager) takeIdleSessionLocked(scope, fingerprint, clientScope string) *instance {
 	target := strings.Split(scope, scopeSep)
 	if len(target) != 5 {
 		return nil
@@ -683,7 +696,7 @@ func (m *Manager) takeIdleSessionLocked(scope, fingerprint string) *instance {
 			parts[2] != target[2] || parts[4] != target[4] || m.active.IsActive(candidate) {
 			continue
 		}
-		if !item.instance.capabilities.Load || item.instance.sessionID == "" {
+		if item.instance.clientScope != clientScope || !item.instance.capabilities.Load || item.instance.sessionID == "" {
 			continue
 		}
 		if victim == nil || item.lastUsed.Before(victim.lastUsed) {
@@ -711,13 +724,9 @@ func (m *Manager) ownerInstanceCountLocked(ownerID string) int {
 	return count
 }
 
-// adoptSessionInstanceLocked rebinds the thread's empty-session-scope instance
-// to a session-addressed scope when the requested session id is the one that
-// instance is already bound to. This keeps one live agent process serving the
-// thread when a client switches from thread-only addressing (turn 1, no
-// session_id) to explicit session addressing (later turns echo back the
-// session id from the session event), instead of spawning a second process and
-// replaying session/load. The caller must hold m.mu.
+// adoptSessionInstanceLocked moves a live session to its explicit address.
+// A caller with a verified client binding may move between thread names.
+// Unscoped native calls can only adopt their own thread's initial instance.
 func (m *Manager) adoptSessionInstanceLocked(scope string, fingerprint string, cfg Config, req TurnRequest) (*instance, error) {
 	if req.FreshSession || req.SessionID == "" {
 		return nil, nil
@@ -730,24 +739,46 @@ func (m *Manager) adoptSessionInstanceLocked(scope string, fingerprint string, c
 	if model == "" {
 		model = cfg.DefaultModel
 	}
-	from := buildScope(cfg.OwnerID, cwd, req.ThreadID, "", model)
-	item := m.instances[from]
-	if item == nil || item.instance == nil || item.instance.sessionID != req.SessionID {
-		return nil, nil
+	var from string
+	var item *managedInstance
+	if req.ClientScope == "" {
+		from = buildScope(cfg.OwnerID, cwd, req.ThreadID, "", model)
+		item = m.instances[from]
+		if item == nil || item.instance == nil || item.retired || item.fingerprint != fingerprint ||
+			item.instance.clientScope != "" || item.instance.sessionID != req.SessionID {
+			return nil, nil
+		}
+	} else {
+		// Thread IDs are independently namespaced. Never use a wire session
+		// ID alone to select another thread's process.
+		for key, candidate := range m.instances {
+			if candidate == nil || candidate.instance == nil || candidate.retired || candidate.fingerprint != fingerprint {
+				continue
+			}
+			inst := candidate.instance
+			if inst.cfg.OwnerID != cfg.OwnerID || inst.clientScope != req.ClientScope ||
+				inst.sessionID != req.SessionID || !inst.alive() {
+				continue
+			}
+			// A thread-addressed turn has no session ID at admission. Check
+			// its live writer before filtering by workspace or model, or a
+			// nonmatching continuation could start a second session/load.
+			if item != nil || m.active.IsActive(key) {
+				return nil, ErrSessionBusy
+			}
+			if inst.cwd != cwd || inst.model != model {
+				return nil, fmt.Errorf("%w: session workspace or model differs from the live writer", ErrInvalidRequest)
+			}
+			from, item = key, candidate
+		}
+		if item == nil {
+			return nil, nil
+		}
 	}
-	// Never adopt an instance created under a retired config fingerprint.
-	if item.retired || item.fingerprint != fingerprint {
-		return nil, nil
-	}
-	// An explicit continuation of the current thread must not bypass
-	// its active turn by loading the same session in a second process.
 	if m.active.IsActive(from) {
 		return nil, ErrSessionBusy
 	}
-	if !item.reusable(time.Now()) {
-		return nil, nil
-	}
-	if !m.rebindLocked(from, scope) {
+	if !item.reusable(time.Now()) || !m.rebindLocked(from, scope) {
 		return nil, nil
 	}
 	return item.instance, nil
@@ -791,13 +822,13 @@ func (m *Manager) janitor() {
 // alone; the active turn owns them until it releases the scope.
 func (m *Manager) reapIdle(now time.Time) {
 	m.mu.Lock()
-	victims := m.collectIdleLocked("", now)
+	victims := m.collectIdleLocked("", "", now)
 	m.mu.Unlock()
 	closeInstances(victims)
 }
 
-// An empty owner selects all pools for the periodic janitor.
-func (m *Manager) collectIdleLocked(ownerID string, now time.Time) []*instance {
+// Empty owner and session filters select all pools for the periodic janitor.
+func (m *Manager) collectIdleLocked(ownerID, sessionID string, now time.Time) []*instance {
 	var victims []*instance
 	for scope, item := range m.instances {
 		if ownerID != "" && ScopeOwnerID(scope) != ownerID {
@@ -805,6 +836,9 @@ func (m *Manager) collectIdleLocked(ownerID string, now time.Time) []*instance {
 		}
 		if item == nil || item.instance == nil {
 			delete(m.instances, scope)
+			continue
+		}
+		if sessionID != "" && item.instance.sessionID != sessionID {
 			continue
 		}
 		if !shouldReap(now, item.lastUsed, item.idleTTL, item.instance.alive(), m.active.IsActive(scope), item.retired) {
@@ -849,16 +883,31 @@ type InFlightTurn struct {
 	Scope string `json:"scope"`
 }
 
+// During session/load the process is not in the pool yet. Reserve the
+// authenticated session independently of its destination thread so another
+// continuation cannot start a second writer during that window.
+type activeSessionKey struct {
+	ownerID, clientScope, sessionID string
+}
+
 type ActivityTracker struct {
-	mu     sync.Mutex
-	active map[string]struct{}
+	mu       sync.Mutex
+	active   map[string]struct{}
+	sessions map[activeSessionKey]struct{}
 }
 
 func NewActivityTracker() *ActivityTracker {
-	return &ActivityTracker{active: map[string]struct{}{}}
+	return &ActivityTracker{
+		active:   map[string]struct{}{},
+		sessions: map[activeSessionKey]struct{}{},
+	}
 }
 
 func (t *ActivityTracker) Begin(scope string) (func(), error) {
+	return t.begin(scope, activeSessionKey{})
+}
+
+func (t *ActivityTracker) begin(scope string, session activeSessionKey) (func(), error) {
 	scope = strings.TrimSpace(scope)
 	if scope == "" {
 		return nil, fmt.Errorf("scope is required")
@@ -868,10 +917,20 @@ func (t *ActivityTracker) Begin(scope string) (func(), error) {
 	if _, exists := t.active[scope]; exists {
 		return nil, ErrSessionBusy
 	}
+	owned := session.clientScope != "" && session.sessionID != ""
+	if owned {
+		if _, exists := t.sessions[session]; exists {
+			return nil, ErrSessionBusy
+		}
+		t.sessions[session] = struct{}{}
+	}
 	t.active[scope] = struct{}{}
 	return func() {
 		t.mu.Lock()
 		delete(t.active, scope)
+		if owned {
+			delete(t.sessions, session)
+		}
 		t.mu.Unlock()
 	}, nil
 }

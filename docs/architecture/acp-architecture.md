@@ -101,7 +101,8 @@ configuration fingerprint. The manager preserves:
 
 - dead-instance eviction and idle cleanup;
 - per-Agent instance caps;
-- session rebind to the already-live instance;
+- session rebind to the already-live instance, including a new thread name
+  for the same verified client, configuration, workspace and model;
 - setup handshake timeouts and stderr capture;
 - `fresh_session` isolation;
 - bounded retirement of stale generations.

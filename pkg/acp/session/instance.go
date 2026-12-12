@@ -15,6 +15,7 @@ import (
 type instance struct {
 	cfg          Config
 	cwd          string
+	clientScope  string
 	capabilities SessionCapabilities
 	model        string
 	agent        acpclient.Agent
@@ -63,7 +64,10 @@ func newInstance(ctx context.Context, cfg Config, req TurnRequest, permissions *
 	if err != nil {
 		return nil, err
 	}
-	inst := &instance{cfg: cfg, cwd: cwd, model: model, sessionID: strings.TrimSpace(req.SessionID), agent: agent, permissions: permissions}
+	inst := &instance{
+		cfg: cfg, cwd: cwd, clientScope: req.ClientScope, model: model,
+		sessionID: strings.TrimSpace(req.SessionID), agent: agent, permissions: permissions,
+	}
 	opened := diagnosticPhase(ctx, "process open")
 	t, err := agent.Open(ctx, acptransport.Handlers{Permission: inst.permissionFunc()})
 	opened(err)

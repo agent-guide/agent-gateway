@@ -29,7 +29,9 @@ Authorization: Bearer <virtual-key>
 ```
 
 For a new session, omit `session_id`. To continue, use the ID from a `session`
-event received with the same route and VirtualKey. To start over, set
+event received with the same route and VirtualKey. To move an idle session
+to a different `thread_id`, supply its ID and keep the workspace, model and
+Agent configuration unchanged. To start over, set
 `options.runtime.fresh_session` to `true` and omit `session_id`. If an owned
 ID is supplied with this flag, the fresh turn still starts a new session
 and leaves the old ID bound to its original conversation.

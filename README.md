@@ -375,14 +375,17 @@ eviction, start a new conversation.
 
 - Continue with the top-level `session_id` from the stream. To start over on
   the same thread, set `options.runtime.fresh_session` to `true` and use the
-  newly issued ID. Previous IDs retain their original bindings.
+  newly issued ID. Previous IDs retain their original bindings. An explicit
+  continuation can move to another thread name with the same route, key,
+  Agent configuration, workspace and model.
 - Session lists preserve each owned session’s `cwd`, metadata and pagination.
   The gateway resolves symbolic links when checking `allowed_roots` and
-  reuses a pool entry for equivalent workspace paths.
+  reuses a pool entry for equivalent workspace paths. After the idle timeout,
+  a continuation or transcript read releases the expired writer before loading.
 - Resolve permissions before the stream ends. Unanswered requests expire
   with the turn. Wait for completion before continuing the same thread or
-  reading a Codex transcript with an exclusive writer. Busy requests return
-  HTTP 429.
+  session, even when restoring on another thread. Reading a Codex transcript
+  also requires an idle writer. Busy requests return HTTP 429.
 - For pool recovery, copy the scoped `THREAD-ID` from `agwctl acp-runtime get`
   into `agwctl acp-runtime close-thread <agent-id> <thread-id>`.
 - At capacity, starting over or restoring a session can replace an idle process

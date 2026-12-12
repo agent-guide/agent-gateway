@@ -381,8 +381,9 @@ func (b *ACPBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req agente
 	ctx = bridgeRuntimeIdentities(ctx)
 	runtimeCfg := entry.config
 	nativeReq := acpsession.TurnRequest{
-		RunID:    req.RunID,
-		ThreadID: opts.ThreadID, SessionID: req.SessionID, Input: req.Input, CWD: opts.CWD,
+		ClientScope: scope,
+		RunID:       req.RunID,
+		ThreadID:    opts.ThreadID, SessionID: req.SessionID, Input: req.Input, CWD: opts.CWD,
 		Model: opts.Model, FreshSession: opts.FreshSession, ConfigOverrides: cloneStringMap(opts.ConfigOverrides),
 	}
 	terminalState, stopReason := agentexecution.RunStateCompleted, ""

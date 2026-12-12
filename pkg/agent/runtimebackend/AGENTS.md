@@ -44,6 +44,8 @@ Session ownership and permission registration use the published ACP config
 generation. Unchanged settings retain the generation. Restoring retired
 settings creates a fresh generation. Registration and retirement share the
 config lock to fence old requests.
+Pass the trusted client binding to native ACP for explicit session rebinds
+only after checking client ownership. Do not accept it from wire options.
 Keep the native `cwd` on each listed ACP session, together with its title,
 metadata and pagination cursor.
 Map native ACP scope contention to `session_busy` (HTTP 429).

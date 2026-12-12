@@ -6,6 +6,9 @@ import (
 )
 
 type TurnRequest struct {
+	// ClientScope is the trusted caller binding from the Agent backend.
+	// Never derive it from a wire field or include it in pool diagnostics.
+	ClientScope     string            `json:"-"`
 	RunID           string            `json:"run_id,omitempty"`
 	ThreadID        string            `json:"thread_id"`
 	SessionID       string            `json:"session_id,omitempty"`

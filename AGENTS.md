@@ -333,9 +333,13 @@ Important current directives:
   At capacity, only displace idle, reloadable sessions on the same scoped
   thread, workspace, model and runtime generation for fresh turns or restores.
   Resolve ACP working directories and allowed roots before pool lookup or reads.
+  An ACP continuation may move threads only within the same trusted client
+  binding, Agent, configuration, workspace and model.
+  Release expired ACP writers before a continuation or transcript load.
   Preserve each listed session’s native `cwd` for ACP transcript reads.
   Use the scoped `thread_id` from ACP runtime diagnostics for thread close.
-  Return `session_busy` for overlapping ACP turns on the same scope.
+  Return `session_busy` for overlapping ACP turns on the same scope or
+  concurrent continuations of the same owned session across threads.
   End pending ACP permissions with the owning turn, including on failure.
   Preserve a native permission_required stop as a final ACP done event.
   For structured ACP writer conflicts, replay only on the unique matching

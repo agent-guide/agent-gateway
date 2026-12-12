@@ -69,11 +69,12 @@
 		# GET /admin/acp/launchers lists built-in and custom launchers.
 		# The resolved workspace must stay inside the resolved allowed_roots.
 		# Use the listed session cwd for transcript reads and continuation.
+		# With a new thread name, continue by session_id using the same route, key, cwd and model.
 		# For thread recovery use the scoped THREAD-ID from agwctl acp-runtime get.
-		# Wait for the previous ACP turn to finish on the same scope (429 while busy).
+		# Wait for the previous turn before restoring the same session on any thread (429 while busy).
 		# Resolve interactive ACP permissions before the turn stream ends.
 		# A native permission_required stop closes the ACP run.
-		# Read Codex transcripts between turns so the writer is idle.
+		# Read Codex transcripts between turns. Expired writers close before loading.
 		# For a new conversation on an existing thread, set options.runtime.fresh_session to true.
 		# At max_instances, switching sessions on an idle thread requires session/load.
 		# Adapters must include the matching sessionId on every session/update.

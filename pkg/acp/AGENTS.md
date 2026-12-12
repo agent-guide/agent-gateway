@@ -87,15 +87,20 @@ status belong in `docs/architecture/acp-architecture.md`.
   `400`, and agent/transport failure is `502`.
 - Expose the exact pool thread ID to operators for CloseThread. Never
   recover a thread by matching an unscoped client name across callers.
+- Cross-thread adoption requires an explicitly owned session and a matching
+  trusted client scope, owner, fingerprint, cwd and model. Keep client scope
+  out of wire requests, diagnostic scopes and logs.
 - A busy thread and explicit continuation of its active session share the
-  same busy error. Never launch a second process to bypass the active turn.
+  same busy error. Reserve the authenticated session before starting a
+  restore, independent of the destination thread. Release it on all exits.
 - A fresh turn uses the thread scope even if an old session ID is supplied.
   Keep explicit session bindings and usage aligned with native IDs.
   At capacity, only fresh turns and
   explicit restores may displace an idle, load-capable session in the same
   scoped thread, cwd, model and configuration generation.
 - Count idle time from turn completion. Check expiry before both reuse and
-  adoption even between janitor ticks.
+  adoption even between janitor ticks. Close expired session writers before
+  a continuation or transcript reader opens a new connection.
 - Count in-progress process starts toward `max_instances`. Reserve a slot
   before opening the process and release it on every setup outcome. Reclaim
   dead, expired and retired idle slots before rejecting a turn for capacity.

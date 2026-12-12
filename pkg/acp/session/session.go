@@ -23,6 +23,9 @@ func (i *instance) initialize(ctx context.Context, fresh bool, observe func(Sess
 		}
 		result, order, err := i.requestWithOrder(ctx, "session/load", i.agent.SessionLoadParams(i.sessionID))
 		if err != nil {
+			if activeWriterConflict(err, i.sessionID) {
+				return ErrSessionBusy
+			}
 			return fmt.Errorf("session/load: %w", err)
 		}
 		i.cacheSessionConfigOptions(result, order)

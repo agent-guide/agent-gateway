@@ -362,6 +362,7 @@ Current status:
     Codex CLI. The default entry point uses Tini to forward signals to the
     gateway and reap orphaned ACP subprocesses.
   - the runtime driver handles `initialize`, `session/new`, `session/load`, `session/prompt`, full `session/update` parsing (`pkg/acp/session/acpupdate`: text, reasoning, tool calls, plan, usage, available commands, session info, mode, config options), route-scoped and Admin `session/list` and transcript replay (`session/load`) after ACP capability checking, model selection and `config_overrides` via `session/set_config_option`, and spec-correct fail-closed permission replies with an off-loop timeout
+  - a continuation or transcript read closes expired idle writers for that Agent and session before opening a new connection
   - transcript replay starts on a transient connection. On a structured single-writer conflict, the manager exclusively reserves the matching idle writer for replay and cancels permission requests
   - each pooled instance caches the latest session metadata (config options, slash commands, title, mode, usage) from a lifetime updates subscription; the cache is replayed as snapshot events at every turn start and exposed through the runtime Admin inspection
   - the ACP backend drains unanswered permissions for the exact run when its stream ends, including after a native `permission_required` stop. Only cursor-owning backends save a new-stream continuation
@@ -369,7 +370,8 @@ Current status:
   - the runtime resolves symlinks in working directories and allowed roots before admission and uses the canonical directory as the pool key and subprocess cwd
   - both AgentRoute and Admin ACP session lists include the native `cwd` for transcript reads and continuation
   - runtime diagnostics expose the scoped pool `thread_id` accepted by `CloseThread` so operators can target one client thread
-  - concurrent turns on a busy ACP scope receive HTTP 429, including continuations that address the active thread by its session ID
+  - an explicit ACP session can move to a new thread name when the verified client, owner, configuration fingerprint, cwd and model match the idle instance
+  - concurrent turns on a busy ACP scope receive HTTP 429. An explicit continuation also reserves the session by Agent and trusted client before process startup, across thread names
   - fresh turns use the thread scope and report the newly issued session ID in usage, preserving existing explicit session bindings
   - ACP process slots are reserved through setup. A full pool can replace an idle, load-capable process on the same scoped thread, workspace, model and configuration generation for fresh turns and explicit restores
   - runtime hardening: `PATH` preflight, stderr capture, a setup-handshake timeout, an idle janitor, dead-instance eviction, `fresh_session`, scope rebind (a session-addressed turn adopts the thread's live instance instead of spawning a second process), and `CloseScope`/`CloseThread` teardown

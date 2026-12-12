@@ -827,7 +827,7 @@ func TestFullPoolCanRestartAndReloadOnOneThread(t *testing.T) {
 }
 
 func TestFullPoolPreservesIneligibleSessions(t *testing.T) {
-	for _, reason := range []string{"active", "other thread", "other workspace", "other model", "no load", "ordinary turn"} {
+	for _, reason := range []string{"active", "other client", "other thread", "other workspace", "other model", "no load", "ordinary turn"} {
 		t.Run(reason, func(t *testing.T) {
 			m := newTestManager()
 			defer m.Close()
@@ -846,6 +846,8 @@ func TestFullPoolPreservesIneligibleSessions(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer release()
+			case "other client":
+				req.ClientScope = "different"
 			case "other thread":
 				req.ThreadID = "different"
 			case "other workspace":
@@ -950,5 +952,169 @@ func TestCapacityReclaimsIdleSlotsBeforeJanitor(t *testing.T) {
 				t.Fatal("old slot was not closed and replaced")
 			}
 		})
+	}
+}
+
+func TestExplicitSessionMovesOnlyWithinTrustedClientScope(t *testing.T) {
+	m := newTestManager()
+	defer m.Close()
+	cfg := testRuntimeConfig(t)
+	cfg.MaxInstances = 1
+	resolve := func(req TurnRequest) (*instance, error) {
+		scope := buildScope(cfg.OwnerID, req.CWD, req.ThreadID, req.SessionID, req.Model)
+		return m.resolveInstance(t.Context(), scope, cfg, req)
+	}
+	req := TurnRequest{ThreadID: "first", ClientScope: "trusted", CWD: cfg.CWD, Input: "hi"}
+	inst, err := resolve(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ThreadID = "second"
+	req.SessionID = inst.sessionID
+	for _, change := range []func(*TurnRequest){
+		func(r *TurnRequest) { r.ClientScope = "other" },
+		func(r *TurnRequest) { r.ClientScope = "" },
+		func(r *TurnRequest) { r.SessionID = "other" },
+	} {
+		other := req
+		change(&other)
+		if got, err := resolve(other); got != nil || !errors.Is(err, ErrCapacityExceeded) {
+			t.Fatalf("unrelated thread obtained a process: %p %v", got, err)
+		}
+	}
+	release, err := m.active.Begin(buildScope(cfg.OwnerID, cfg.CWD, "first", "", cfg.DefaultModel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := resolve(req); got != nil || !errors.Is(err, ErrSessionBusy) {
+		t.Fatalf("active session moved: %p %v", got, err)
+	}
+	release()
+	for _, name := range []string{"second", "third"} {
+		req.ThreadID = name
+		if got, err := resolve(req); err != nil || got != inst {
+			t.Fatalf("move to %q: %p %v", name, got, err)
+		}
+	}
+	if m.CloseThread(cfg.OwnerID, "first") != 0 || m.CloseThread(cfg.OwnerID, "third") != 1 {
+		t.Fatal("operator thread binding was not updated")
+	}
+}
+
+func TestExpiredWriterIsClosedBeforeExplicitLoad(t *testing.T) {
+	for _, action := range []string{"continue", "transcript"} {
+		t.Run(action, func(t *testing.T) {
+			m := newTestManager()
+			defer m.Close()
+			cfg := testRuntimeConfig(t)
+			cfg.IdleTTL = time.Minute
+			var writer *instance
+			cfg.factory = func(req acpclient.OpenRequest) (acpclient.Agent, error) {
+				if writer != nil && writer.alive() {
+					return nil, errors.New("previous writer still owns the session")
+				}
+				return fakePoolFactory(req)
+			}
+			cfg.Normalize()
+			req := TurnRequest{ThreadID: "t", Input: "hello", ClientScope: "client"}
+			if err := m.serveTurn(t.Context(), cfg, req, nil, false); err != nil {
+				t.Fatal(err)
+			}
+			item := m.instances[m.ListInstances()[0].Scope]
+			writer = item.instance
+			item.lastUsed = time.Now().Add(-time.Hour)
+			req.SessionID = writer.sessionID
+			var err error
+			if action == "continue" {
+				err = m.serveTurn(t.Context(), cfg, req, nil, false)
+			} else {
+				_, err = m.LoadConfiguredTranscript(t.Context(), cfg.OwnerID, cfg, TranscriptRequest{SessionID: req.SessionID})
+			}
+			if err != nil || writer.alive() {
+				t.Fatalf("load after expiry: %v, old writer alive=%v", err, writer.alive())
+			}
+		})
+	}
+}
+
+func TestConcurrentRestoreOnDifferentThreadsStartsOneProcess(t *testing.T) {
+	m := newTestManager()
+	defer m.Close()
+	cfg := testRuntimeConfig(t)
+	cfg.Normalize()
+	started, resume := make(chan struct{}), make(chan struct{})
+	var opens atomic.Int32
+	cfg.factory = func(req acpclient.OpenRequest) (acpclient.Agent, error) {
+		if opens.Add(1) == 1 {
+			close(started)
+			<-resume
+		}
+		return fakePoolFactory(req)
+	}
+	restore := func(thread string) error {
+		req := TurnRequest{ThreadID: thread, ClientScope: "client", SessionID: "saved", Input: "hi"}
+		return m.serveTurn(t.Context(), cfg, req, nil, false)
+	}
+	first := make(chan error, 1)
+	go func() { first <- restore("a") }()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		close(resume)
+		t.Fatal("restore did not start")
+	}
+	err := restore("b")
+	close(resume)
+	if got := <-first; got != nil {
+		t.Fatal(got)
+	}
+	if !errors.Is(err, ErrSessionBusy) || opens.Load() != 1 {
+		t.Fatalf("duplicate restore: err=%v, starts=%d", err, opens.Load())
+	}
+	if err := restore("b"); err != nil || opens.Load() != 1 {
+		t.Fatalf("later continuation: err=%v, starts=%d", err, opens.Load())
+	}
+}
+
+func TestImplicitWriterBlocksExplicitLoadAcrossWorkspaceAndModel(t *testing.T) {
+	m := newTestManager()
+	defer m.Close()
+	cfg := testRuntimeConfig(t)
+	cfg.MaxInstances = 2
+	otherCWD := t.TempDir()
+	cfg.AllowedRoots = []string{cfg.CWD, otherCWD}
+	cfg.Normalize()
+	req := TurnRequest{ThreadID: "first", Input: "hello", ClientScope: "trusted"}
+	var variants []TurnRequest
+	err := m.serveTurn(t.Context(), cfg, req, func(ev TurnEvent) error {
+		if ev.Event != "session" {
+			return nil
+		}
+		variants = []TurnRequest{
+			{ThreadID: "second", Input: "hi", ClientScope: req.ClientScope, SessionID: ev.SessionID, CWD: otherCWD},
+			{ThreadID: "second", Input: "hi", ClientScope: req.ClientScope, SessionID: ev.SessionID, Model: "other"},
+		}
+		for _, other := range variants {
+			if err := m.serveTurn(t.Context(), cfg, other, nil, false); !errors.Is(err, ErrSessionBusy) {
+				t.Fatalf("concurrent continuation: %v", err)
+			}
+		}
+		return nil
+	}, false)
+	if err != nil || len(variants) != 2 {
+		t.Fatalf("implicit turn: %v", err)
+	}
+	for _, other := range variants {
+		if err := m.serveTurn(t.Context(), cfg, other, nil, false); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("incompatible continuation: %v", err)
+		}
+	}
+	if got := len(m.ListInstances()); got != 1 {
+		t.Fatalf("instances = %d", got)
+	}
+	req.SessionID = variants[0].SessionID
+	req.ThreadID = "second"
+	if err := m.serveTurn(t.Context(), cfg, req, nil, false); err != nil {
+		t.Fatal(err)
 	}
 }

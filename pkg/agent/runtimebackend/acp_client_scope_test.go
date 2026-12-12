@@ -73,6 +73,9 @@ func TestACPClientScopesGuardNativeSessionsAndPermissions(t *testing.T) {
 	if err := turn(two, "", 2); err != nil {
 		t.Fatal(err)
 	}
+	if native.requests[0].ClientScope == "" || native.requests[0].ClientScope == native.requests[1].ClientScope {
+		t.Fatal("missing trusted ACP client isolation")
+	}
 	if sessions[0] == sessions[1] || native.requests[0].ThreadID == "same-thread" {
 		t.Fatal("client threads were not isolated")
 	}
