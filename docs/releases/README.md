@@ -19,6 +19,7 @@ checklists do not belong here.
 Current release notes:
 
 - [Unreleased](unreleased.md) — changes awaiting a target release tag
+- [v0.8.0-preview.4.md](v0.8.0-preview.4.md) — session recovery, tool approvals, and VirtualKey grants (preview)
 - [v0.8.0-preview.3.md](v0.8.0-preview.3.md) — ACP sessions, Agent Turn Protocol, model discovery, and Bundle reapply (preview)
 - [v0.8.0-preview.2.md](v0.8.0-preview.2.md) — Responses custom tools, ACP diagnostics, and shared Connector egress (preview)
 - [v0.8.0-preview.1.md](v0.8.0-preview.1.md) — Connector/HTTP tools, independent model catalogs, and configuration migrations (preview)

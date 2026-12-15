@@ -22,9 +22,9 @@ is not an Agent framework or a durable workflow engine.
 [Releases](https://github.com/agent-guide/agent-gateway/releases) ·
 [Support](https://github.com/agent-guide/agent-gateway/issues)
 
-The [v0.8.0-preview.3 prerelease](https://github.com/agent-guide/agent-gateway/releases/tag/v0.8.0-preview.3)
+The [v0.8.0-preview.4 prerelease](https://github.com/agent-guide/agent-gateway/releases/tag/v0.8.0-preview.4)
 provides source archives only. Read the
-[release notes](docs/releases/v0.8.0-preview.3.md) and
+[release notes](docs/releases/v0.8.0-preview.4.md) and
 [upgrade instructions](docs/guides/upgrade.md) before evaluation.
 The download examples below use stable v0.7.3. Previews leave `latest` unchanged.
 

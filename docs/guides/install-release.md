@@ -12,7 +12,7 @@ tag. With the Go toolchain from `go.mod` and Make installed, you can build the
 gateway, daemon and CLI locally.
 
 ```sh
-version=0.8.0-preview.3
+version=0.8.0-preview.4
 curl -fL "https://github.com/agent-guide/agent-gateway/archive/refs/tags/v${version}.tar.gz" -o "agent-gateway-${version}.tar.gz"
 tar -xzf "agent-gateway-${version}.tar.gz"
 cd "agent-gateway-${version}"
@@ -20,7 +20,7 @@ make build
 ./agw manifest
 ```
 
-Check for `0.8.0-preview.3` in the manifest and read the
+Check for `0.8.0-preview.4` in the manifest and read the
 [upgrade steps](upgrade.md) before opening an existing database. GitHub's
 latest release and container `latest` tags continue to select stable versions.
 

@@ -21,9 +21,9 @@ Code 和 MCP 的入口。
 [版本发布](https://github.com/agent-guide/agent-gateway/releases) ·
 [支持](https://github.com/agent-guide/agent-gateway/issues)
 
-[预览版 v0.8.0-preview.3](https://github.com/agent-guide/agent-gateway/releases/tag/v0.8.0-preview.3)
+[预览版 v0.8.0-preview.4](https://github.com/agent-guide/agent-gateway/releases/tag/v0.8.0-preview.4)
 仅提供源码包。试用前请阅读
-[发布说明](docs/releases/v0.8.0-preview.3.md)和
+[发布说明](docs/releases/v0.8.0-preview.4.md)和
 [升级步骤](docs/guides/upgrade.md)。
 下方下载示例使用正式版 v0.7.3。预览版不会更新 `latest`。
 
