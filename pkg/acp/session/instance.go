@@ -52,7 +52,7 @@ func (i *instance) permissionTurn() (context.Context, EventSink) {
 	return i.turnContext, i.turnEmit
 }
 
-func newInstance(ctx context.Context, cfg Config, req TurnRequest, permissions *permissionBroker, observe func(SessionCapabilities), observeNotify func(string, json.RawMessage)) (*instance, error) {
+func newInstance(ctx context.Context, cfg Config, req TurnRequest, permissions *permissionBroker, observe func(SessionCapabilities), observeNotify func(string, json.RawMessage)) (ready *instance, err error) {
 	cwd := strings.TrimSpace(req.CWD)
 	if cwd == "" {
 		cwd = cfg.CWD
@@ -70,17 +70,23 @@ func newInstance(ctx context.Context, cfg Config, req TurnRequest, permissions *
 		sessionID: strings.TrimSpace(req.SessionID), agent: agent, permissions: permissions,
 	}
 	opened := diagnosticPhase(ctx, "process open")
-	t, err := agent.Open(ctx, acptransport.Handlers{Permission: inst.permissionFunc()})
+	inst.t, err = agent.Open(ctx, acptransport.Handlers{Permission: inst.permissionFunc()})
+	// Setup owns the process until the instance is handed to the pool. This
+	// runs before the caller releases its reservation, even on a panic.
+	defer func() {
+		if ready == nil {
+			inst.close()
+		}
+	}()
 	opened(err)
 	if err != nil {
 		return nil, err
 	}
-	inst.t = t
 	inst.notifyObserver = observeNotify
 	// Subscribe for the whole instance lifetime so state pushed outside a turn
 	// is not lost — the real opencode binary pushes available_commands_update
 	// right after session/new, before any prompt.
-	metaCh, _, metaUnsub := t.Updates(64)
+	metaCh, _, metaUnsub := inst.t.Updates(64)
 	inst.metaUnsub = metaUnsub
 	// A loaded session already has its wire ID. Drain its replay immediately.
 	// For session/new, buffer early notifications until the ID is known.
@@ -95,7 +101,6 @@ func newInstance(ctx context.Context, cfg Config, req TurnRequest, permissions *
 	initialized := diagnosticPhase(ctx, "initialize session")
 	if err := inst.initialize(setupCtx, req.FreshSession, observe); err != nil {
 		initialized(err)
-		inst.close()
 		return nil, err
 	}
 	if !loading {

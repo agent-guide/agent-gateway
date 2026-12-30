@@ -118,7 +118,7 @@ func (m *Manager) Close() {
 		}
 		delete(m.instances, scope)
 	}
-	m.unlockAndClose(victims, nil)
+	m.unlockAndClose(victims)
 }
 
 const scopeSep = "\x00"
@@ -171,7 +171,7 @@ func (m *Manager) CloseScope(scope string) bool {
 		return false
 	}
 	delete(m.instances, scope)
-	m.unlockAndClose([]*instance{item.instance}, nil)
+	m.unlockAndClose([]*instance{item.instance})
 	return true
 }
 
@@ -195,7 +195,7 @@ func (m *Manager) CloseThread(ownerID, threadID string) int {
 			delete(m.instances, scope)
 		}
 	}
-	m.unlockAndClose(victims, nil)
+	m.unlockAndClose(victims)
 	return len(victims)
 }
 
@@ -218,7 +218,7 @@ func (m *Manager) CloseOwner(ownerID string) int {
 			delete(m.instances, scope)
 		}
 	}
-	m.unlockAndClose(victims, nil)
+	m.unlockAndClose(victims)
 	return len(victims)
 }
 
@@ -281,7 +281,7 @@ func (m *Manager) RetireOwnerDeferred(ownerID, keepFingerprint string) (int, fun
 		victims = append(victims, item.instance)
 		delete(m.instances, scope)
 	}
-	cleanup := m.trackCleanupLocked(victims, nil)
+	cleanup := m.trackCleanupLocked(victims, cleanupCoverage{})
 	m.mu.Unlock()
 	return len(victims) + marked, cleanup
 }
@@ -491,12 +491,15 @@ func (m *Manager) LoadConfiguredTranscript(ctx context.Context, ownerID string, 
 	if id == "" {
 		return TranscriptResponse{}, fmt.Errorf("%w: session_id is required", ErrInvalidRequest)
 	}
-	if err := m.reserveReader(cfg.OwnerID, fingerprint, id); err != nil {
-		return TranscriptResponse{}, err
-	}
-	result, err := loadAgentTranscript(ctx, cfg, req, m.sessionObserver(cfg.OwnerID, fingerprint))
-	m.recordInitializeError(ctx, err)
-	m.releaseReader()
+	result, err := func() (TranscriptResponse, error) {
+		if err := m.reserveReader(cfg.OwnerID, fingerprint, id); err != nil {
+			return TranscriptResponse{}, err
+		}
+		defer m.releaseReader()
+		res, err := loadAgentTranscript(ctx, cfg, req, m.sessionObserver(cfg.OwnerID, fingerprint))
+		m.recordInitializeError(ctx, err)
+		return res, err
+	}()
 	if !errors.Is(err, ErrSessionBusy) {
 		return result, err
 	}
@@ -628,11 +631,20 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 	}
 	m.starting++
 	m.addPendingWriterLocked(cfg.OwnerID)
-	m.unlockAndClose(stale, &cfg)
+	reserved := true
+	defer func() {
+		if reserved {
+			m.mu.Lock()
+			m.starting--
+			m.releasePendingWriterLocked(cfg.OwnerID)
+			m.mu.Unlock()
+		}
+	}()
+	m.unlockAndCloseCovered(stale, cleanupCoverage{global: true, ownerID: cfg.OwnerID})
 
 	var inst *instance
-	if len(stale) > 0 && enforceOwnerFingerprint && !m.acceptsOwner(cfg.OwnerID, fingerprint) {
-		err = ErrRuntimeConfigRetired
+	if len(stale) > 0 && (m.closed() || enforceOwnerFingerprint && !m.acceptsOwner(cfg.OwnerID, fingerprint)) {
+		err = fmt.Errorf("%w: owner %q", ErrRuntimeConfigRetired, cfg.OwnerID)
 	} else {
 		diagnostic(ctx, "instance creating")
 		inst, err = newInstance(ctx, cfg, req, m.permissions, m.sessionObserver(cfg.OwnerID, fingerprint), m.notifyObserver)
@@ -641,12 +653,13 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 	m.mu.Lock()
 	m.starting--
 	m.releasePendingWriterLocked(cfg.OwnerID)
+	reserved = false
 	if err != nil {
 		m.mu.Unlock()
 		return nil, err
 	}
 	if m.closed() || enforceOwnerFingerprint && !m.ownerFingerprintCurrentLocked(cfg.OwnerID, fingerprint) {
-		m.unlockAndClose([]*instance{inst}, nil)
+		m.unlockAndClose([]*instance{inst})
 		return nil, fmt.Errorf("%w: owner %q", ErrRuntimeConfigRetired, cfg.OwnerID)
 	}
 	if m.atCapacityLocked(cfg) {
@@ -840,7 +853,7 @@ func (m *Manager) janitor() {
 func (m *Manager) reapIdle(now time.Time) {
 	m.mu.Lock()
 	victims := m.collectIdleLocked("", "", now)
-	m.unlockAndClose(victims, nil)
+	m.unlockAndClose(victims)
 }
 
 // Empty owner and session filters select all pools for the periodic janitor.

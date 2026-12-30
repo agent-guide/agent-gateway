@@ -312,3 +312,112 @@ func TestOwnerLimitDoesNotSweepUnrelatedAgents(t *testing.T) {
 		t.Fatal("per-Agent rejection waited for an unrelated Agent's cleanup")
 	}
 }
+
+func TestNilManagerPoolStats(t *testing.T) {
+	var m *Manager
+	if s := m.PoolStats(); s != (PoolStats{}) {
+		t.Fatalf("nil manager stats = %+v", s)
+	}
+}
+
+type panicInitializeAgent struct {
+	stubAgent
+	transport *fakePoolTransport
+}
+
+func (a panicInitializeAgent) Open(context.Context, acptransport.Handlers) (acptransport.Transport, error) {
+	return a.transport, nil
+}
+
+func (panicInitializeAgent) InitializeParams() map[string]any { panic("initialize") }
+
+func TestPoolSlotsReleasedOnPanic(t *testing.T) {
+	for _, kind := range []string{"writer", "transcript_reader", "writer_after_open"} {
+		t.Run(kind, func(t *testing.T) {
+			m := cappedManager(t)
+			cfg := testRuntimeConfig(t)
+			publishTestOwner(t, m, cfg)
+			var opened *fakePoolTransport
+			cfg.factory = func(acpclient.OpenRequest) (acpclient.Agent, error) {
+				if kind == "writer_after_open" {
+					opened = newFakePoolTransport()
+					return panicInitializeAgent{transport: opened}, nil
+				}
+				panic("boom")
+			}
+			recovered := false
+			func() {
+				defer func() {
+					if recover() != nil {
+						recovered = true
+					}
+				}()
+				if kind != "transcript_reader" {
+					_, _ = m.resolveInstance(t.Context(), buildScope(cfg.OwnerID, cfg.CWD, "t", "", ""), cfg, TurnRequest{ThreadID: "t"})
+				} else {
+					_, _ = m.LoadConfiguredTranscript(t.Context(), cfg.OwnerID, cfg, TranscriptRequest{SessionID: "s"})
+				}
+			}()
+			if !recovered {
+				t.Fatal("expected panic")
+			}
+			if s := m.PoolStats(); s.Total() != 0 {
+				t.Fatalf("leaked slot after panic: %+v", s)
+			}
+			m.mu.Lock()
+			pending := len(m.pendingWriters)
+			m.mu.Unlock()
+			if pending != 0 {
+				t.Fatalf("leaked pendingWriters after panic: %d", pending)
+			}
+			if opened != nil && opened.Alive() {
+				t.Fatal("released slot while the adapter was still running")
+			}
+		})
+	}
+}
+
+func TestReaderCleanupDoesNotUncoverEmptyOwnerWriter(t *testing.T) {
+	m := NewManager()
+	t.Cleanup(m.Close)
+	inst := &instance{cfg: Config{OwnerID: ""}, t: newFakePoolTransport()}
+	m.mu.Lock()
+	cleanup := m.trackCleanupLocked([]*instance{inst}, cleanupCoverage{global: true})
+	pending := m.pendingWriters[""]
+	closing := m.closing
+	m.mu.Unlock()
+	if pending != 1 || closing != 0 {
+		t.Fatalf("pending=%d closing=%d, want pending=1 closing=0", pending, closing)
+	}
+	cleanup()
+	m.mu.Lock()
+	remaining := len(m.pendingWriters)
+	m.mu.Unlock()
+	if remaining != 0 || m.PoolStats().Total() != 0 {
+		t.Fatalf("leaked cleanup state: remaining=%d stats=%+v", remaining, m.PoolStats())
+	}
+}
+
+func TestManagerCloseDuringCleanupStopsUnenforcedReplacement(t *testing.T) {
+	m := cappedManager(t)
+	cfg := testRuntimeConfig(t)
+	scope := buildScope(cfg.OwnerID, cfg.CWD, "old", "", "")
+	inst, err := m.resolveInstance(t.Context(), scope, cfg, TurnRequest{ThreadID: "old"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	transportOf(t, inst).kill()
+	unsubscribe := inst.metaUnsub
+	inst.metaUnsub = func() error {
+		m.Close()
+		return unsubscribe()
+	}
+	cfg.factory = func(acpclient.OpenRequest) (acpclient.Agent, error) {
+		t.Fatal("manager close during cleanup did not stop replacement start")
+		return nil, nil
+	}
+	_, err = m.resolveInstance(t.Context(), buildScope(cfg.OwnerID, cfg.CWD, "next", "", ""), cfg, TurnRequest{ThreadID: "next"})
+	if !errors.Is(err, ErrRuntimeConfigRetired) || m.PoolStats().Total() != 0 {
+		t.Fatalf("err=%v stats=%+v", err, m.PoolStats())
+	}
+}

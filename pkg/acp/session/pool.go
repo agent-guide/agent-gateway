@@ -17,6 +17,9 @@ func (s PoolStats) Total() int {
 }
 
 func (m *Manager) PoolStats() PoolStats {
+	if m == nil {
+		return PoolStats{}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	stats := PoolStats{
@@ -98,7 +101,7 @@ func (m *Manager) reclaimLocked(cfg Config, sessionID string) (stale []*instance
 func (m *Manager) rejectLocked(cfg Config, stale []*instance) error {
 	m.rejections++
 	global := m.globalFullLocked()
-	m.unlockAndClose(stale, nil)
+	m.unlockAndClose(stale)
 	if global {
 		return fmt.Errorf("%w: reached max_total_instances %d", ErrCapacityExceeded, m.pool.MaxTotalInstances)
 	}
@@ -119,11 +122,17 @@ func (m *Manager) reserveReader(ownerID, fingerprint, sessionID string) error {
 		return m.rejectLocked(cfg, stale)
 	}
 	m.readers++
-	m.unlockAndClose(stale, &Config{}) // Readers reserve only gateway capacity.
+	ok := false
+	defer func() {
+		if !ok {
+			m.releaseReader()
+		}
+	}()
+	m.unlockAndCloseCovered(stale, cleanupCoverage{global: true}) // Readers reserve only gateway capacity.
 	if len(stale) > 0 && !m.acceptsOwner(ownerID, fingerprint) {
-		m.releaseReader()
 		return ErrRuntimeConfigRetired
 	}
+	ok = true
 	return nil
 }
 
@@ -133,20 +142,27 @@ func (m *Manager) releaseReader() {
 	m.mu.Unlock()
 }
 
+// cleanupCoverage describes how much of a detached cleanup batch is already
+// covered by the caller's own slot reservation.
+type cleanupCoverage struct {
+	global  bool   // caller holds one global slot (starting or readers)
+	ownerID string // if non-empty, caller also holds one owner slot for this Agent
+}
+
 // A replacement already holds one global slot. Its writer reservation
 // covers one detached writer only if both belong to the same Agent.
 // A reader or a different Agent must leave the old owner's charge intact.
-func (m *Manager) trackCleanupLocked(victims []*instance, replacement *Config) func() {
+func (m *Manager) trackCleanupLocked(victims []*instance, cover cleanupCoverage) func() {
 	if len(victims) == 0 {
 		return func() {}
 	}
 	pending := len(victims)
 	var covered *instance
-	if replacement != nil {
+	if cover.global {
 		pending--
 	}
 	for _, inst := range victims {
-		if covered == nil && replacement != nil && replacement.OwnerID == inst.cfg.OwnerID {
+		if covered == nil && cover.ownerID != "" && cover.ownerID == inst.cfg.OwnerID {
 			covered = inst
 			continue
 		}
@@ -154,20 +170,26 @@ func (m *Manager) trackCleanupLocked(victims []*instance, replacement *Config) f
 	}
 	m.closing += pending
 	return sync.OnceFunc(func() {
-		closeInstances(victims)
-		m.mu.Lock()
-		m.closing -= pending
-		for _, inst := range victims {
-			if inst != covered {
-				m.releasePendingWriterLocked(inst.cfg.OwnerID)
+		defer func() {
+			m.mu.Lock()
+			m.closing -= pending
+			for _, inst := range victims {
+				if inst != covered {
+					m.releasePendingWriterLocked(inst.cfg.OwnerID)
+				}
 			}
-		}
-		m.mu.Unlock()
+			m.mu.Unlock()
+		}()
+		closeInstances(victims)
 	})
 }
 
-func (m *Manager) unlockAndClose(victims []*instance, replacement *Config) {
-	closeVictims := m.trackCleanupLocked(victims, replacement)
+func (m *Manager) unlockAndClose(victims []*instance) {
+	m.unlockAndCloseCovered(victims, cleanupCoverage{})
+}
+
+func (m *Manager) unlockAndCloseCovered(victims []*instance, cover cleanupCoverage) {
+	closeVictims := m.trackCleanupLocked(victims, cover)
 	m.mu.Unlock()
 	closeVictims()
 }
