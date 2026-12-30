@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/agent-guide/agent-gateway/pkg/acp"
@@ -589,5 +590,110 @@ func TestContinuationReplacesClosedWriterOnSameScope(t *testing.T) {
 	}
 	if got := m.ListInstances(); len(got) != 1 || !got[0].Alive || got[0].SessionID != req.SessionID {
 		t.Fatalf("restored writer: %+v", got)
+	}
+}
+
+func TestCleanupReleasesEachExitedWriterIndependently(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newTestManager()
+		m.pool.MaxTotalInstances = 2
+		resume := make(chan struct{})
+		defer close(resume)
+		slow := &instance{cfg: Config{OwnerID: "slow"}, sessionID: "s", t: newFakePoolTransport()}
+		slow.metaUnsub = func() error { <-resume; return nil }
+		fast := &instance{cfg: Config{OwnerID: "fast"}, sessionID: "f", t: newFakePoolTransport()}
+		m.mu.Lock()
+		cleanup := m.trackCleanupLocked([]*instance{slow, fast}, cleanupCoverage{})
+		m.mu.Unlock()
+		go cleanup()
+		synctest.Wait()
+
+		if s := m.PoolStats(); s.Closing != 1 || s.Total() != 1 {
+			t.Errorf("finished process still counts toward capacity: %+v", s)
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.sessionClosingLocked("fast", "f", "") || m.atCapacityLocked(Config{OwnerID: "fast", MaxInstances: 1}) {
+			t.Error("finished writer still prevents restoring its session")
+		}
+		if !m.sessionClosingLocked("slow", "s", "") || !m.ownerFullLocked(Config{OwnerID: "slow", MaxInstances: 1}) {
+			t.Error("slow writer released before exit")
+		}
+	})
+}
+
+func TestCoveredCleanupReleasesExtraSlotsRegardlessOfVictimOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		fastFirst bool
+		sameOwner bool
+	}{
+		{"global_fast_first", true, false},
+		{"global_slow_first", false, false},
+		{"owner_fast_first", true, true},
+		{"owner_slow_first", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := newTestManager()
+				m.pool.MaxTotalInstances = 2
+				resume := make(chan struct{})
+				slowOwner, fastOwner := "slow", "fast"
+				cover := cleanupCoverage{global: true, ownerID: "caller"}
+				if tc.sameOwner {
+					slowOwner, fastOwner = "caller", "caller"
+				}
+				slow := &instance{cfg: Config{OwnerID: slowOwner}, sessionID: "s", t: newFakePoolTransport()}
+				slow.metaUnsub = func() error { <-resume; return nil }
+				fast := &instance{cfg: Config{OwnerID: fastOwner}, sessionID: "f", t: newFakePoolTransport()}
+				victims := []*instance{slow, fast}
+				if tc.fastFirst {
+					victims = []*instance{fast, slow}
+				}
+
+				m.mu.Lock()
+				m.starting = 1
+				m.addPendingWriterLocked("caller")
+				cleanup := m.trackCleanupLocked(victims, cover)
+				m.mu.Unlock()
+
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					cleanup()
+				}()
+				synctest.Wait()
+
+				// Only slow is still exiting and the caller is blocked waiting
+				// for it, so total charged global slots must drop from 2 to 1.
+				if s := m.PoolStats(); s.Closing != 0 || s.Starting != 1 || s.Total() != 1 {
+					t.Errorf("fast exit left extra global slot charged: %+v", s)
+				}
+				m.mu.Lock()
+				if tc.sameOwner && m.pendingWriters["caller"] != 1 {
+					t.Errorf("fast exit left extra owner slot charged: pending=%d", m.pendingWriters["caller"])
+				}
+				if !tc.sameOwner && m.pendingWriters[fastOwner] != 0 {
+					t.Errorf("fast owner still charged: pending=%d", m.pendingWriters[fastOwner])
+				}
+				if !tc.sameOwner && m.pendingWriters[slowOwner] != 1 {
+					t.Errorf("slow owner released early: pending=%d", m.pendingWriters[slowOwner])
+				}
+				m.mu.Unlock()
+
+				close(resume)
+				<-done
+
+				m.mu.Lock()
+				m.starting--
+				m.releasePendingWriterLocked("caller")
+				pending := len(m.pendingWriters)
+				detached := len(m.detached)
+				m.mu.Unlock()
+				if s := m.PoolStats(); s.Total() != 0 || pending != 0 || detached != 0 {
+					t.Errorf("leaked state after cleanup: stats=%+v pending=%d detached=%d", s, pending, detached)
+				}
+			})
+		})
 	}
 }

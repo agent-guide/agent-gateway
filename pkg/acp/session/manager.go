@@ -907,15 +907,6 @@ func (m *Manager) collectIdleLocked(ownerID, sessionID string, now time.Time) []
 	return victims
 }
 
-func closeInstances(victims []*instance) {
-	// Drain unrelated adapters concurrently so their pipe timeouts do not add up.
-	var wg sync.WaitGroup
-	for _, inst := range victims {
-		wg.Go(inst.close)
-	}
-	wg.Wait()
-}
-
 // reusable checks the idle interval preceding the turn taking the scope.
 func (item *managedInstance) reusable(now time.Time) bool {
 	return !shouldReap(now, item.lastUsed, item.idleTTL, item.instance.alive(), false, item.retired)

@@ -183,36 +183,62 @@ func (m *Manager) trackCleanupLocked(victims []*instance, cover cleanupCoverage)
 	if len(victims) == 0 {
 		return func() {}
 	}
-	pending := len(victims)
-	var covered *instance
-	if cover.global {
-		pending--
-	}
 	if m.detached == nil {
 		m.detached = make(map[*instance]struct{})
 	}
+	// Track extra slots charged beyond the caller's coverage by count rather
+	// than pinning specific victims, so capacity releases monotonically as
+	// each process exits regardless of map order or exit timing.
+	ownerPending := 0
+	ownerCovered := false
 	for _, inst := range victims {
 		m.detached[inst] = struct{}{}
-		if covered == nil && cover.ownerID != "" && cover.ownerID == inst.cfg.OwnerID {
-			covered = inst
+		if !ownerCovered && cover.ownerID != "" && cover.ownerID == inst.cfg.OwnerID {
+			ownerCovered = true
 			continue
 		}
 		m.addPendingWriterLocked(inst.cfg.OwnerID)
+		if cover.ownerID != "" && cover.ownerID == inst.cfg.OwnerID {
+			ownerPending++
+		}
 	}
-	m.closing += pending
-	return sync.OnceFunc(func() {
+	globalClosing := len(victims)
+	if cover.global {
+		globalClosing--
+	}
+	m.closing += globalClosing
+	// Publish each exit independently. An unrelated adapter may still be
+	// draining its pipes when this session is ready for another writer.
+	closeOne := func(inst *instance) {
 		defer func() {
 			m.mu.Lock()
-			m.closing -= pending
-			for _, inst := range victims {
-				delete(m.detached, inst)
-				if inst != covered {
+			delete(m.detached, inst)
+			if globalClosing > 0 {
+				globalClosing--
+				m.closing--
+			}
+			if cover.ownerID != "" && inst.cfg.OwnerID == cover.ownerID {
+				if ownerPending > 0 {
+					ownerPending--
 					m.releasePendingWriterLocked(inst.cfg.OwnerID)
 				}
+			} else {
+				m.releasePendingWriterLocked(inst.cfg.OwnerID)
 			}
 			m.mu.Unlock()
 		}()
-		closeInstances(victims)
+		inst.close()
+	}
+	return sync.OnceFunc(func() {
+		if len(victims) == 1 {
+			closeOne(victims[0])
+			return
+		}
+		var wg sync.WaitGroup
+		for _, inst := range victims {
+			wg.Go(func() { closeOne(inst) })
+		}
+		wg.Wait()
 	})
 }
 
