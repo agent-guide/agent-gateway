@@ -302,6 +302,7 @@ production path.
   `GET /admin/acp/launchers` lists the registered built-in and custom launchers
   with their settings and an `is_custom` flag.
   See [deployment launchers](docs/reference/acp-technical-spec.md#deployment-launchers).
+- Declare each ACP field once. Case variants count as duplicates.
 - Standalone startup bundles load providers, model declarations, and LLM routes.
   Apply Agent definitions and Agent/MCP routes with `agwctl apply`.
 - OAuth refresh requires the separately installed `agw-auth` command or a

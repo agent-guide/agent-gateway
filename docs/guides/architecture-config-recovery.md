@@ -58,6 +58,14 @@ repeat adaptation and inspection. The tool can repair the adapted JSON if
 that JSON is the configuration you actually run. It does not rewrite the
 Caddyfile from adapted JSON.
 
+## Repair invalid ACP pool settings
+
+For negative `runtime.acp.idle_ttl` or `max_instances` values or repeated fields,
+use an explicit Agent `replace` operation with the complete corrected definition.
+Keep one spelling of each Agent, runtime and ACP field. Case variants count
+as duplicates. Keys inside `env` and `config_overrides` remain case-sensitive.
+Recheck the repaired store and update any source Bundle before restarting the gateway.
+
 ## Repair ACP launcher references
 
 The exporter can convert stored legacy Codex and OpenCode Agents that use the

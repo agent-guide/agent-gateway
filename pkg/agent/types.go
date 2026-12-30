@@ -120,14 +120,14 @@ type Budget struct {
 }
 
 // DecodeDefinition checks the enclosing fields before encoding/json can
-// replace an entire builtin policy with a second definition. Keep this
+// replace an entire runtime policy with a second definition. Keep this
 // separate from Agent, which is also embedded in Admin response views.
 func DecodeDefinition(data []byte) (Agent, error) {
 	v, err := strictjson.Parse(data, len(data), 64)
 	if err != nil {
 		return Agent{}, err
 	}
-	if err := strictjson.CheckUniquePath(v, "runtime", "builtin"); err != nil {
+	if err := strictjson.CheckUniqueFields(v, "runtime"); err != nil {
 		return Agent{}, err
 	}
 	var a Agent
@@ -287,7 +287,7 @@ func (c *ACPRuntime) normalize() {
 func (c *ACPRuntime) UnmarshalJSON(data []byte) error {
 	type plain ACPRuntime
 	var cfg plain
-	if err := strictjson.Decode(data, &cfg, 4<<20, 64); err != nil {
+	if err := strictjson.DecodeEnvelope(data, &cfg, 4<<20, 64); err != nil {
 		return fmt.Errorf("runtime.acp: %w (use scripts/repair-architecture-config for old stored Agent configurations)", err)
 	}
 	*c = ACPRuntime(cfg)

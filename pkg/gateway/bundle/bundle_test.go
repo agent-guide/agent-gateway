@@ -1037,10 +1037,12 @@ agents:
 	}
 }
 
-func TestBundleRejectsRepeatedBuiltinEnvelopes(t *testing.T) {
+func TestBundleRejectsRepeatedRuntimeFields(t *testing.T) {
 	for _, raw := range []string{
 		`agents: [{runtime: {type: builtin, Builtin: {permissions: {mode: interactive}}, builtin: {}}}]`,
 		`agents: [{Runtime: {type: builtin, builtin: {permissions: {mode: interactive}}}, runtime: {builtin: {}}}]`,
+		`agents: [{runtime: {type: acp, acp: {idle_ttl: 1, IDLE_TTL: 0}}}]`,
+		`agents: [{runtime: {type: acp, acp: {max_instances: 2}, ACP: {max_instances: 20}}}]`,
 		"Agents: [{id: a}]\nagents: [{id: b}]",
 	} {
 		if _, err := DecodeYAML([]byte(raw)); err == nil || !strings.Contains(err.Error(), "duplicate") {

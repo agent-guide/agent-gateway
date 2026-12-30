@@ -37,6 +37,8 @@ inline ACP definitions can use [offline launcher repair](../guides/architecture-
 
 Supported ACP fields are `launcher`, `args`, `cwd`, `allowed_roots`, `default_model`,
 `env`, `config_overrides`, `idle_ttl`, `max_instances`, and `permission_mode`.
+Agent, runtime and ACP field names must be unique even when capitalization
+differs. Keys within `env` and `config_overrides` are case-sensitive.
 Set `idle_ttl` as an integer number of nanoseconds. A positive value enables
 idle expiration for pooled processes. Idle time starts when the turn ends.
 An expired instance cannot be reused between cleanup passes. The per-Agent

@@ -49,8 +49,10 @@ func object(data []byte, uniquePath ...string) (map[string]json.RawMessage, erro
 	if err != nil {
 		return nil, err
 	}
-	if err := strictjson.CheckUniquePath(v, uniquePath...); err != nil {
-		return nil, err
+	if len(uniquePath) > 0 {
+		if err := strictjson.CheckUniqueFields(v, uniquePath...); err != nil {
+			return nil, err
+		}
 	}
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(data, &obj); err != nil {
@@ -154,7 +156,7 @@ func Inspect(records []Record) []Issue {
 		// the enclosing fields before using runtime.type for diagnostics.
 		var path []string
 		if r.Family == "agents" {
-			path = []string{"runtime", "builtin"}
+			path = []string{"runtime", "acp"}
 		}
 		obj, err := object(r.Data, path...)
 		if err != nil {
@@ -234,9 +236,17 @@ func Inspect(records []Record) []Issue {
 			// Read the discriminator independently. A malformed tool or resource
 			// can abort Agent decoding before runtime.type is populated.
 			var header struct {
-				Runtime struct{ Type string }
+				Runtime struct {
+					Type string
+					ACP  map[string]json.RawMessage
+				}
 			}
-			if json.Unmarshal(r.Data, &header) == nil && strings.TrimSpace(header.Runtime.Type) == agent.RuntimeTypeBuiltin {
+			if err := json.Unmarshal(r.Data, &header); err != nil {
+				add("runtime", "replace the malformed Agent runtime")
+				continue
+			}
+			switch strings.TrimSpace(header.Runtime.Type) {
+			case agent.RuntimeTypeBuiltin:
 				var a agent.Agent
 				if err := json.Unmarshal(r.Data, &a); err != nil {
 					add("runtime.builtin", "replace the malformed builtin Agent record")
@@ -246,8 +256,16 @@ func Inspect(records []Record) []Issue {
 						add("runtime.builtin", "replace the Agent with a valid builtin definition: "+err.Error())
 					}
 				}
-			}
-			if _, acp, err := rawACP(obj); err == nil && acp != nil {
+			case agent.RuntimeTypeACP:
+				acp := header.Runtime.ACP
+				for field, value := range acp {
+					if strings.EqualFold(field, "idle_ttl") || strings.EqualFold(field, "max_instances") {
+						var n int64
+						if json.Unmarshal(value, &n) != nil || n < 0 {
+							add("runtime.acp."+field, "replace the Agent with a non-negative ACP pool setting")
+						}
+					}
+				}
 				name := acpLauncherReference(acp)
 				if hasLegacyACPFields(acp) {
 					add("runtime.acp", "use --export-repairs for legacy built-in defaults or explicitly replace the Agent ACP configuration")

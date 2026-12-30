@@ -73,6 +73,8 @@ merge them or extend the Agent policy to other runtimes in this refactoring.
   stored loading and recovery validate the arguments and launcher reference
   before publication. Launcher writes share `WithDefinitionSnapshot` with
   Agent mutations and publish ACP state from the locked definition snapshot.
+  Reject repeated Agent, runtime and ACP fields even when their case differs.
+  Preserve case-sensitive keys in `env` and `config_overrides`.
   HTTP execution is governed by
   `docs/design/http-agent-runtime.md`: A2A Protocol 1.0 JSON-RPC is the first
   southbound dialect; `HTTPRuntime` uses `card_url` plus required `protocol`

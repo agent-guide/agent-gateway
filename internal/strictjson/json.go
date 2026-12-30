@@ -152,32 +152,33 @@ func foldRune(r rune) rune {
 	}
 }
 
-// CheckUniquePath checks each component of a struct field path on a
-// Parse result. Arrays apply the remaining path to each element. Leave
-// unrelated objects alone, as they may contain case-sensitive map keys.
-func CheckUniquePath(v any, path ...string) error {
-	if len(path) == 0 {
-		return nil
-	}
+// CheckUniqueFields checks the struct at the root and each struct on path.
+// Follow array elements, but leave unrelated maps (such as ACP environment
+// variables and Provider options) case-sensitive.
+func CheckUniqueFields(v any, path ...string) error {
 	switch x := v.(type) {
 	case []any:
 		for _, item := range x {
-			if err := CheckUniquePath(item, path...); err != nil {
+			if err := CheckUniqueFields(item, path...); err != nil {
 				return err
 			}
 		}
 	case map[string]any:
+		seen := make(map[string]struct{}, len(x))
 		var child any
-		found := false
-		for name, value := range x {
-			if strings.EqualFold(name, path[0]) {
-				if found {
-					return fmt.Errorf("duplicate JSON member %q", path[0])
-				}
-				found, child = true, value
+		for key, value := range x {
+			name := strings.Map(foldRune, key)
+			if _, ok := seen[name]; ok {
+				return fmt.Errorf("duplicate JSON member")
+			}
+			seen[name] = struct{}{}
+			if len(path) > 0 && strings.EqualFold(key, path[0]) {
+				child = value
 			}
 		}
-		return CheckUniquePath(child, path[1:]...)
+		if len(path) > 0 {
+			return CheckUniqueFields(child, path[1:]...)
+		}
 	}
 	return nil
 }
@@ -196,16 +197,7 @@ func DecodeEnvelope(data []byte, dst any, maxBytes, maxDepth int, path ...string
 	if err != nil {
 		return err
 	}
-	root, _ := v.(map[string]any)
-	seen := make(map[string]struct{}, len(root))
-	for key := range root {
-		name := strings.Map(foldRune, key)
-		if _, ok := seen[name]; ok {
-			return fmt.Errorf("duplicate JSON member")
-		}
-		seen[name] = struct{}{}
-	}
-	if err := CheckUniquePath(v, path...); err != nil {
+	if err := CheckUniqueFields(v, path...); err != nil {
 		return err
 	}
 	return decodeParsed(data, dst)

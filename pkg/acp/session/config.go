@@ -171,6 +171,9 @@ func (c Config) ValidateDefinition() error {
 	default:
 		return fmt.Errorf("unsupported permission_mode %q", mode)
 	}
+	if c.IdleTTL < 0 {
+		return fmt.Errorf("idle_ttl must be non-negative")
+	}
 	if c.MaxInstances < 0 {
 		return fmt.Errorf("max_instances must be non-negative")
 	}

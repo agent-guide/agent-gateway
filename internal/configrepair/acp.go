@@ -28,9 +28,14 @@ func rawACP(agent map[string]json.RawMessage) (map[string]json.RawMessage, map[s
 }
 
 func acpLauncherReference(acp map[string]json.RawMessage) string {
-	var name string
-	_ = json.Unmarshal(acp["launcher"], &name)
-	return strings.TrimSpace(name)
+	for field, value := range acp {
+		if strings.EqualFold(field, "launcher") {
+			var name string
+			_ = json.Unmarshal(value, &name)
+			return strings.TrimSpace(name)
+		}
+	}
+	return ""
 }
 
 func hasLegacyACPFields(acp map[string]json.RawMessage) bool {

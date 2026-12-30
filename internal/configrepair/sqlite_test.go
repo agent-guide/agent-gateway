@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agent-guide/agent-gateway/pkg/agent"
 	"github.com/agent-guide/agent-gateway/pkg/configstore"
 	"github.com/agent-guide/agent-gateway/pkg/configstore/schema"
 	configsqlite "github.com/agent-guide/agent-gateway/pkg/configstore/sqlite"
@@ -502,5 +503,64 @@ func TestSQLiteRouteDeletionAndExplicitGrantRepair(t *testing.T) {
 			(key.ValidateForRoute("a") == nil) != (want != "locked") || (key.ValidateForRoute("b") == nil) != (want == "all") {
 			t.Errorf("wrong access for %q", id)
 		}
+	}
+}
+
+func TestRepairInvalidACPIdleTTL(t *testing.T) {
+	ctx := t.Context()
+	path, db := oldDatabase(t)
+	if _, err := db.Exec("DELETE FROM routes"); err != nil {
+		t.Fatal(err)
+	}
+	const bad = `{"id":"agent","name":"Agent","runtime":{"type":"acp","acp":{"launcher":"opencode","cwd":"/workspace","idle_ttl":-1}}}`
+	if _, err := db.Exec("UPDATE agents SET config=? WHERE id='agent'", bad); err != nil {
+		t.Fatal(err)
+	}
+	if issues := Inspect([]Record{{Family: "agents", ID: "agent", Data: json.RawMessage(bad)}}); len(issues) != 1 || issues[0].Field != "runtime.acp.idle_ttl" {
+		t.Fatalf("inspection = %+v", issues)
+	}
+	fixed := strings.Replace(bad, `"idle_ttl":-1`, `"idle_ttl":0`, 1)
+	err := RepairSQLite(ctx, db, path+".backup", nil, []Operation{{Family: "agents", ID: "agent", Action: "replace", Data: json.RawMessage(fixed)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := ReadSQLite(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(rows); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRepairAmbiguousACPPoolSettings(t *testing.T) {
+	ctx := t.Context()
+	path, db := oldDatabase(t)
+	if _, err := db.Exec("DELETE FROM routes"); err != nil {
+		t.Fatal(err)
+	}
+	const fixed = `{"id":"agent","name":"Agent","runtime":{"type":"acp","acp":{"launcher":"opencode","cwd":"/workspace","idle_ttl":0,"env":{"TOKEN":"a","token":"b"}}}}`
+	for _, bad := range []string{
+		strings.Replace(fixed, `"idle_ttl":0`, `"idle_ttl":123,"IDLE_TTL":0`, 1),
+		strings.Replace(fixed, `"acp":{`, `"ACP":{"idle_ttl":123},"acp":{`, 1),
+		strings.Replace(fixed, `"idle_ttl":0`, `"max_instances":1,"Max_Instances":20`, 1),
+	} {
+		if _, err := agent.DecodeStoredAgentConfig([]byte(bad)); err == nil {
+			t.Errorf("ambiguous settings accepted on load")
+		}
+		if issues := Inspect([]Record{{Family: "agents", ID: "agent", Data: json.RawMessage(bad)}}); len(issues) == 0 {
+			t.Errorf("inspection missed ambiguous settings")
+		}
+	}
+	mixed := strings.NewReplacer(`"runtime"`, `"Runtime"`, `"acp":`, `"ACP":`, `"launcher"`, `"Launcher"`, `"idle_ttl":0`, `"Idle_TTL":-1`).Replace(fixed)
+	if issues := Inspect([]Record{{Family: "agents", ID: "agent", Data: json.RawMessage(mixed)}}); len(issues) != 1 || issues[0].Field != "runtime.acp.Idle_TTL" {
+		t.Fatalf("mixed-case inspection = %+v", issues)
+	}
+	bad := strings.Replace(fixed, `"idle_ttl":0`, `"idle_ttl":123,"IDLE_TTL":0`, 1)
+	if _, err := db.Exec("UPDATE agents SET config=? WHERE id='agent'", bad); err != nil {
+		t.Fatal(err)
+	}
+	if err := RepairSQLite(ctx, db, path+".backup", nil, []Operation{{Family: "agents", ID: "agent", Action: "replace", Data: json.RawMessage(fixed)}}); err != nil {
+		t.Fatal(err)
 	}
 }

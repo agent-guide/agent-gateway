@@ -739,7 +739,7 @@ func (b *GatewayBundle) ValidateExtensions(ctx context.Context, r *extension.Reg
 func (b *GatewayBundle) UnmarshalJSON(data []byte) error {
 	type plain GatewayBundle
 	var p plain
-	if err := strictjson.DecodeEnvelope(data, &p, 64<<20, 256, "agents", "runtime", "builtin"); err != nil {
+	if err := strictjson.DecodeEnvelope(data, &p, 64<<20, 256, "agents", "runtime"); err != nil {
 		return err
 	}
 	*b = GatewayBundle(p)
