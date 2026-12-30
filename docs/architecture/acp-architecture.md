@@ -96,6 +96,12 @@ ACP and builtin does not change its route ID, URL, or VirtualKey allowlist.
 
 ## Pooling And Sessions
 
+The manager reserves both owner and gateway capacity under the pool lock
+before opening a writer. Transient readers reserve global slots. Detached
+writers count against both limits through deferred cleanup. A replacement reserves
+a slot and closes its victims before starting. No subprocess I/O holds the
+pool lock. Exhausted requests receive HTTP 429.
+
 Pools are keyed by Agent owner, thread/session scope, adapter, and accepted
 configuration fingerprint. The manager preserves:
 

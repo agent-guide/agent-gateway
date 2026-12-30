@@ -1061,6 +1061,7 @@ func TestExpiredWriterIsClosedBeforeExplicitLoad(t *testing.T) {
 				return fakePoolFactory(req)
 			}
 			cfg.Normalize()
+			publishTestOwner(t, m, cfg)
 			req := TurnRequest{ThreadID: "t", Input: "hello", ClientScope: "client"}
 			if err := m.serveTurn(t.Context(), cfg, req, nil, false); err != nil {
 				t.Fatal(err)

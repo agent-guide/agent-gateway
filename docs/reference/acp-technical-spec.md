@@ -39,16 +39,33 @@ Supported ACP fields are `launcher`, `args`, `cwd`, `allowed_roots`, `default_mo
 `env`, `config_overrides`, `idle_ttl`, `max_instances`, and `permission_mode`.
 Agent, runtime and ACP field names must be unique even when capitalization
 differs. Keys within `env` and `config_overrides` are case-sensitive.
-Set `idle_ttl` as an integer number of nanoseconds. A positive value enables
-idle expiration for pooled processes. Idle time starts when the turn ends.
-An expired instance cannot be reused between cleanup passes. The per-Agent
-`max_instances` limit includes processes that are still starting. At capacity,
-the manager first reclaims dead or expired idle processes. A fresh turn or
-explicit restore can then replace an idle process on the same scoped thread,
-workspace, model and configuration if the adapter supports `session/load`.
-A turn that still needs an unavailable slot receives HTTP 429.
 An empty permission mode defaults to `deny`. Auto-approval requires an attached
 turn stream. Session listing and transcript replay cancel permission requests.
+
+### ACP process pool
+
+Each gateway shares a limit of 32 ACP processes. Agents can set a positive
+`max_instances` limit and enable idle expiration with a positive `idle_ttl`
+in integer nanoseconds.
+
+Idle time starts when the turn ends. The janitor checks every 30 seconds.
+The manager also checks expiry before reuse, adoption and new starts at
+capacity. Expiry releases the process. Use the original `session_id` to
+continue a saved session with a load-capable adapter. A thread ID alone
+cannot restore the conversation.
+
+Writers count toward both caps from reservation through cleanup. A replacement
+can reserve the closing writer’s slot but starts only after cleanup. Transient
+session list and transcript connections consume only global capacity.
+The cap counts ACP slots, not OS threads or the adapter's own child processes.
+Leave room for those when sizing a container. Separate gateways have separate
+budgets.
+
+Live reuse and adoption need no new slot. Under pressure the manager first
+reclaims dead, expired or retired idle processes. A fresh turn or explicit
+restore can replace an idle, reloadable writer on the same scoped thread,
+workspace, model and configuration. Requests needing an unavailable slot
+receive HTTP 429 before opening another process.
 
 ### Deployment launchers
 

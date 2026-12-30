@@ -35,8 +35,8 @@ status belong in `docs/architecture/acp-architecture.md`.
   accepted owner fingerprint and rechecks it before inserting a newly created
   process, so a pre-retirement request cannot repopulate the pool afterward.
   Shutdown also rejects late launcher publications and process insertions.
-  Never bypass the fingerprint check when adding pool creation, reuse, or
-  adoption paths.
+  Require the current fingerprint for transient readers as well as writers.
+  Recheck it after closing displaced processes before opening a replacement.
 
 ## Protocol invariants
 
@@ -101,7 +101,12 @@ status belong in `docs/architecture/acp-architecture.md`.
 - Count idle time from turn completion. Check expiry before both reuse and
   adoption even between janitor ticks. Close expired session writers before
   a continuation or transcript reader opens a new connection.
-- Count in-progress process starts toward `max_instances`. Reserve a slot
+- The gateway-wide cap counts pooled writers, pending starts, transient
+  session and transcript readers, and deferred cleanup. Reserve under the
+  pool lock, close outside it and keep replacement slots reserved until
+  publication or failure. Never evict an unrelated live writer at capacity.
+- Count starts and writers awaiting cleanup toward the owning Agent’s
+  `max_instances`. A same-owner replacement shares one slot. Reserve a slot
   before opening the process and release it on every setup outcome. Reclaim
   dead, expired and retired idle slots before rejecting a turn for capacity.
 - Pool changes must preserve dead-instance eviction, idle cleanup, instance

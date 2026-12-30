@@ -303,6 +303,7 @@ production path.
   with their settings and an `is_custom` flag.
   See [deployment launchers](docs/reference/acp-technical-spec.md#deployment-launchers).
 - Declare each ACP field once. Case variants count as duplicates.
+- The [ACP pool](docs/reference/acp-technical-spec.md#acp-process-pool) limits each gateway to 32 processes, including pending starts and transient readers.
 - Standalone startup bundles load providers, model declarations, and LLM routes.
   Apply Agent definitions and Agent/MCP routes with `agwctl apply`.
 - OAuth refresh requires the separately installed `agw-auth` command or a

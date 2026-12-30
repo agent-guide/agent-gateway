@@ -240,6 +240,7 @@ Responses 转 Chat 时自动使用可逆别名展开工具；原生 Responses �
   `runtime.acp.args` 追加自己的参数。
   参见[部署级 Launcher](docs/reference/acp-technical-spec.md#deployment-launchers)。
 - ACP 字段名不区分大小写，重复声明会被拒绝。
+- 每个网关的 [ACP 进程池](docs/reference/acp-technical-spec.md#acp-process-pool) 最多容纳 32 个进程，包括启动中的进程和读取会话的临时进程。
 - 独立服务的启动配置加载 Provider、模型声明和 LLM 路由。通过
   `agwctl apply` 应用 Agent 定义以及 Agent/MCP 路由。
 - OAuth 刷新需要单独安装 `agw-auth` 命令或兼容的外部刷新程序。

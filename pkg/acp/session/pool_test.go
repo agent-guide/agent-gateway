@@ -1,0 +1,261 @@
+package session
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/agent-guide/agent-gateway/pkg/acp"
+	acpclient "github.com/agent-guide/agent-gateway/pkg/acp/client"
+)
+
+func cappedManager(t *testing.T) *Manager {
+	t.Helper()
+	m, err := NewManagerWithPool(acp.PoolConfig{MaxTotalInstances: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	return m
+}
+
+func TestGlobalLimitReservesAcrossOwnersAndReaders(t *testing.T) {
+	for _, kind := range []string{"reader", "turn"} {
+		t.Run(kind, func(t *testing.T) {
+			m := cappedManager(t)
+			cfg := testRuntimeConfig(t)
+			entered, release := make(chan struct{}), make(chan struct{})
+			failed := errors.New("open failed")
+			cfg.factory = func(acpclient.OpenRequest) (acpclient.Agent, error) {
+				close(entered)
+				<-release
+				return nil, failed
+			}
+			publishTestOwner(t, m, cfg)
+			result := make(chan error, 1)
+			go func() {
+				if kind == "reader" {
+					_, err := m.ListConfiguredSessions(t.Context(), cfg.OwnerID, cfg, ListSessionsRequest{})
+					result <- err
+					return
+				}
+				_, err := m.resolveInstance(t.Context(), buildScope(cfg.OwnerID, cfg.CWD, "a", "", ""), cfg, TurnRequest{ThreadID: "a"})
+				result <- err
+			}()
+			select {
+			case <-entered:
+			case <-time.After(3 * time.Second):
+				close(release)
+				t.Fatal("first open did not start")
+			}
+			other := testRuntimeConfig(t)
+			other.OwnerID = "other"
+			other.MaxInstances = 40
+			publishTestOwner(t, m, other)
+			scope := buildScope(other.OwnerID, other.CWD, "b", "", "")
+			turn := func() error {
+				_, err := m.resolveInstance(t.Context(), scope, other, TurnRequest{ThreadID: "b"})
+				return err
+			}
+			turnErr := turn()
+			_, listErr := m.ListConfiguredSessions(t.Context(), other.OwnerID, other, ListSessionsRequest{})
+			_, transcriptErr := m.LoadConfiguredTranscript(t.Context(), other.OwnerID, other, TranscriptRequest{SessionID: "s"})
+			stats := m.PoolStats()
+			close(release)
+			if err := <-result; !errors.Is(err, failed) {
+				t.Fatal(err)
+			}
+			for _, err := range []error{turnErr, listErr, transcriptErr} {
+				if !errors.Is(err, ErrCapacityExceeded) {
+					t.Fatalf("concurrent request: %v", err)
+				}
+			}
+			if stats.Total() != 1 || stats.Rejections != 3 ||
+				(kind == "reader" && stats.Readers != 1) || (kind == "turn" && stats.Starting != 1) {
+				t.Fatalf("stats=%+v", stats)
+			}
+			if err := turn(); err != nil {
+				t.Fatalf("leaked reservation: %v", err)
+			}
+		})
+	}
+}
+
+func TestGlobalLimitReclaimsOnlyEligibleIdleProcesses(t *testing.T) {
+	m := cappedManager(t)
+	a, b := testRuntimeConfig(t), testRuntimeConfig(t)
+	a.IdleTTL = time.Minute
+	b.OwnerID = "b"
+	open := func(cfg Config, fresh bool) (*instance, error) {
+		return m.resolveInstance(t.Context(), buildScope(cfg.OwnerID, cfg.CWD, "thread", "", ""), cfg, TurnRequest{ThreadID: "thread", FreshSession: fresh})
+	}
+	first, err := open(a, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reused, err := open(a, false); err != nil || reused != first {
+		t.Fatalf("reuse: %v", err)
+	}
+	if _, err := open(b, true); !errors.Is(err, ErrCapacityExceeded) || !first.alive() {
+		t.Fatalf("unrelated live writer displaced: %v", err)
+	}
+	first.capabilities.Load = false
+	if _, err := open(a, true); !errors.Is(err, ErrCapacityExceeded) || !first.alive() {
+		t.Fatalf("lost non-restorable writer: %v", err)
+	}
+	first.capabilities.Load = true
+	second, err := open(a, true)
+	if err != nil || first.alive() || second == first {
+		t.Fatalf("same-thread replacement: %v", err)
+	}
+	scope := m.ListInstances()[0].Scope
+	release, err := m.active.Begin(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	m.instances[scope].lastUsed = time.Now().Add(-2 * time.Minute)
+	m.mu.Unlock()
+	if _, err := open(b, false); !errors.Is(err, ErrCapacityExceeded) || !second.alive() || m.PoolStats().Active != 1 {
+		t.Fatalf("displaced active writer: %v", err)
+	}
+	release()
+	if _, err := open(b, false); err != nil || second.alive() {
+		t.Fatalf("expired writer was not reclaimed: %v", err)
+	}
+	_, cleanup := m.RetireOwnerDeferred(b.OwnerID, "")
+	if _, err := open(a, false); !errors.Is(err, ErrCapacityExceeded) || m.PoolStats().Closing != 1 {
+		t.Fatalf("prematurely reused detached slot: %v", err)
+	}
+	cleanup()
+	if _, err := open(a, false); err != nil {
+		t.Fatalf("cleanup leaked a slot: %v", err)
+	}
+}
+
+func TestOwnerLimitCountsDeferredCleanup(t *testing.T) {
+	m := NewManager()
+	t.Cleanup(m.Close)
+	cfg := testRuntimeConfig(t)
+	cfg.MaxInstances = 1
+	open := func(cfg Config) error {
+		scope := buildScope(cfg.OwnerID, cfg.CWD, "thread", "", "")
+		_, err := m.resolveInstance(t.Context(), scope, cfg, TurnRequest{ThreadID: "thread"})
+		return err
+	}
+	if err := open(cfg); err != nil {
+		t.Fatal(err)
+	}
+	_, cleanup := m.RetireOwnerDeferred(cfg.OwnerID, "")
+	defer cleanup()
+	if err := open(cfg); !errors.Is(err, ErrCapacityExceeded) {
+		t.Fatalf("reused owner's slot before cleanup: %v", err)
+	}
+	other := cfg
+	other.OwnerID = "other"
+	if err := open(other); err != nil {
+		t.Fatalf("unrelated owner rejected: %v", err)
+	}
+	cleanup()
+	if err := open(cfg); err != nil {
+		t.Fatalf("owner's slot not released: %v", err)
+	}
+	if stats := m.PoolStats(); stats.Closing != 0 || stats.Total() != 2 || stats.Rejections != 1 {
+		t.Fatal(stats)
+	}
+}
+
+func TestReadersRejectRetiredConfigBeforeOpeningProcess(t *testing.T) {
+	m := cappedManager(t)
+	cfg := testRuntimeConfig(t)
+	publishTestOwner(t, m, cfg)
+	cfg.factory = func(acpclient.OpenRequest) (acpclient.Agent, error) {
+		t.Fatal("retired reader opened a process")
+		return nil, nil
+	}
+	for _, keep := range []string{"new-fingerprint", ""} {
+		m.RetireOwner(cfg.OwnerID, keep)
+		_, listErr := m.ListConfiguredSessions(t.Context(), cfg.OwnerID, cfg, ListSessionsRequest{})
+		_, loadErr := m.LoadConfiguredTranscript(t.Context(), cfg.OwnerID, cfg, TranscriptRequest{SessionID: "s"})
+		if !errors.Is(listErr, ErrRuntimeConfigRetired) || !errors.Is(loadErr, ErrRuntimeConfigRetired) {
+			t.Fatalf("list %v, transcript %v", listErr, loadErr)
+		}
+		if s := m.PoolStats(); s.Total() != 0 || s.Rejections != 0 {
+			t.Fatal(s)
+		}
+	}
+}
+
+func publishTestOwner(t *testing.T, m *Manager, cfg Config) {
+	t.Helper()
+	fp, err := cfg.Fingerprint(cfg.OwnerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.RetireOwner(cfg.OwnerID, fp)
+}
+
+func TestReplacementRetiredDuringCleanupDoesNotStart(t *testing.T) {
+	for _, operation := range []string{"turn", "transcript"} {
+		t.Run(operation, func(t *testing.T) {
+			m := cappedManager(t)
+			cfg := testRuntimeConfig(t)
+			cfg.Normalize()
+			publishTestOwner(t, m, cfg)
+			scope := buildScope(cfg.OwnerID, cfg.CWD, "old", "", "")
+			inst, err := m.resolveInstance(t.Context(), scope, cfg, TurnRequest{ThreadID: "old"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			transportOf(t, inst).kill()
+			unsubscribe := inst.metaUnsub
+			inst.metaUnsub = func() error {
+				if s := m.PoolStats(); s.Total() != 1 || s.Closing != 0 {
+					t.Errorf("slot not reserved during cleanup: %+v", s)
+				}
+				m.RetireOwner(cfg.OwnerID, "")
+				return unsubscribe()
+			}
+			cfg.factory = func(acpclient.OpenRequest) (acpclient.Agent, error) {
+				t.Fatal("retirement during cleanup did not stop the open")
+				return nil, nil
+			}
+			if operation == "turn" {
+				err = m.ServeConfiguredTurn(t.Context(), cfg.OwnerID, cfg, TurnRequest{ThreadID: "next", Input: "hi"}, nil)
+			} else {
+				_, err = m.LoadConfiguredTranscript(t.Context(), cfg.OwnerID, cfg, TranscriptRequest{SessionID: inst.sessionID})
+			}
+			if !errors.Is(err, ErrRuntimeConfigRetired) || m.PoolStats().Total() != 0 {
+				t.Fatalf("err=%v stats=%+v", err, m.PoolStats())
+			}
+		})
+	}
+}
+
+func TestOwnerLimitDoesNotSweepUnrelatedAgents(t *testing.T) {
+	m := NewManager()
+	t.Cleanup(m.Close)
+	a, b := testRuntimeConfig(t), testRuntimeConfig(t)
+	a.MaxInstances = 1
+	b.OwnerID, b.IdleTTL = "b", time.Minute
+	open := func(cfg Config, thread string) error {
+		scope := buildScope(cfg.OwnerID, cfg.CWD, thread, "", "")
+		_, err := m.resolveInstance(t.Context(), scope, cfg, TurnRequest{ThreadID: thread})
+		return err
+	}
+	if err := open(b, "idle"); err != nil {
+		t.Fatal(err)
+	}
+	if err := open(a, "first"); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	m.instances[buildScope(b.OwnerID, b.CWD, "idle", "", "")].lastUsed = time.Now().Add(-time.Hour)
+	m.mu.Unlock()
+	if err := open(a, "second"); !errors.Is(err, ErrCapacityExceeded) {
+		t.Fatal(err)
+	}
+	if len(m.ListOwnerInstances(b.OwnerID)) != 1 {
+		t.Fatal("per-Agent rejection waited for an unrelated Agent's cleanup")
+	}
+}

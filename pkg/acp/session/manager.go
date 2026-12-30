@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"go.uber.org/zap"
-
+	"github.com/agent-guide/agent-gateway/pkg/acp"
 	acptransport "github.com/agent-guide/agent-gateway/pkg/acp/transport"
+	"go.uber.org/zap"
 )
 
 const defaultJanitorInterval = 30 * time.Second
@@ -39,10 +39,16 @@ type Manager struct {
 	janitorInterval time.Duration
 	notifyObserver  func(string, json.RawMessage)
 
-	mu        sync.Mutex
-	instances map[string]*managedInstance
-	starting  map[string]int // process slots reserved during setup, by owner
-	owners    map[string]ownerRuntime
+	mu             sync.Mutex
+	instances      map[string]*managedInstance
+	pendingWriters map[string]int // starts and detached writers, by owner
+	owners         map[string]ownerRuntime
+
+	pool       acp.PoolConfig
+	starting   int // reserved writer slots
+	closing    int // detached processes still awaiting cleanup
+	readers    int // transient session/list and transcript connections
+	rejections uint64
 
 	closeOnce sync.Once
 	done      chan struct{}
@@ -68,7 +74,20 @@ type managedInstance struct {
 }
 
 func NewManager() *Manager {
+	return newManager(acp.PoolConfig{})
+}
+
+// NewManagerWithPool starts one gateway-wide pool.
+func NewManagerWithPool(pool acp.PoolConfig) (*Manager, error) {
+	if err := pool.Validate(); err != nil {
+		return nil, err
+	}
+	return newManager(pool), nil
+}
+
+func newManager(pool acp.PoolConfig) *Manager {
 	m := &Manager{
+		pool:            pool.WithDefaults(),
 		active:          NewActivityTracker(),
 		permissions:     newPermissionBroker(),
 		runs:            newActiveRunRegistry(),
@@ -97,8 +116,7 @@ func (m *Manager) Close() {
 		}
 		delete(m.instances, scope)
 	}
-	m.mu.Unlock()
-	closeInstances(victims)
+	m.unlockAndClose(victims, nil)
 }
 
 const scopeSep = "\x00"
@@ -151,9 +169,7 @@ func (m *Manager) CloseScope(scope string) bool {
 		return false
 	}
 	delete(m.instances, scope)
-	inst := item.instance
-	m.mu.Unlock()
-	inst.close()
+	m.unlockAndClose([]*instance{item.instance}, nil)
 	return true
 }
 
@@ -177,8 +193,7 @@ func (m *Manager) CloseThread(ownerID, threadID string) int {
 			delete(m.instances, scope)
 		}
 	}
-	m.mu.Unlock()
-	closeInstances(victims)
+	m.unlockAndClose(victims, nil)
 	return len(victims)
 }
 
@@ -201,8 +216,7 @@ func (m *Manager) CloseOwner(ownerID string) int {
 			delete(m.instances, scope)
 		}
 	}
-	m.mu.Unlock()
-	closeInstances(victims)
+	m.unlockAndClose(victims, nil)
 	return len(victims)
 }
 
@@ -265,8 +279,8 @@ func (m *Manager) RetireOwnerDeferred(ownerID, keepFingerprint string) (int, fun
 		victims = append(victims, item.instance)
 		delete(m.instances, scope)
 	}
+	cleanup := m.trackCleanupLocked(victims, nil)
 	m.mu.Unlock()
-	cleanup := func() { closeInstances(victims) }
 	return len(victims) + marked, cleanup
 }
 
@@ -415,6 +429,10 @@ func (m *Manager) ListConfiguredSessions(ctx context.Context, ownerID string, ru
 	} else {
 		req.CWD = cwd
 	}
+	if err := m.reserveReader(cfg.OwnerID, fingerprint, ""); err != nil {
+		return ListSessionsResponse{}, err
+	}
+	defer m.releaseReader()
 	return listAgentSessions(ctx, cfg, req, m.sessionObserver(cfg.OwnerID, fingerprint))
 }
 
@@ -465,20 +483,22 @@ func (m *Manager) LoadConfiguredTranscript(ctx context.Context, ownerID string, 
 		return TranscriptResponse{}, err
 	}
 	req.CWD = cwd
-	if id := strings.TrimSpace(req.SessionID); id != "" {
-		m.mu.Lock()
-		stale := m.collectIdleLocked(cfg.OwnerID, id, time.Now())
-		m.mu.Unlock()
-		closeInstances(stale)
+	id := strings.TrimSpace(req.SessionID)
+	if id == "" {
+		return TranscriptResponse{}, fmt.Errorf("%w: session_id is required", ErrInvalidRequest)
+	}
+	if err := m.reserveReader(cfg.OwnerID, fingerprint, id); err != nil {
+		return TranscriptResponse{}, err
 	}
 	result, err := loadAgentTranscript(ctx, cfg, req, m.sessionObserver(cfg.OwnerID, fingerprint))
+	m.releaseReader()
 	if !errors.Is(err, ErrSessionBusy) {
 		return result, err
 	}
 	if err := ctx.Err(); err != nil {
 		return TranscriptResponse{}, err
 	}
-	inst, release, err := m.borrowTranscriptInstance(cfg.OwnerID, fingerprint, cwd, strings.TrimSpace(req.SessionID))
+	inst, release, err := m.borrowTranscriptInstance(cfg.OwnerID, fingerprint, cwd, id)
 	if err != nil {
 		return TranscriptResponse{}, err
 	}
@@ -571,12 +591,14 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 				diagnostic(ctx, "instance reused", zap.String("session_id", inst.sessionID))
 				return inst, nil
 			}
-			// A fresh turn addresses the thread's original (implicit) session.
-			// Check eligibility before removing it from the capacity count.
-			if cfg.MaxInstances > 0 && !inst.reloadableBy(req.ClientScope) &&
-				m.ownerInstanceCountLocked(cfg.OwnerID)+m.starting[cfg.OwnerID] >= cfg.MaxInstances {
-				m.mu.Unlock()
-				return nil, fmt.Errorf("%w: owner %q reached max_instances %d", ErrCapacityExceeded, cfg.OwnerID, cfg.MaxInstances)
+			// The current turn holds activity on this scope. A full pool
+			// cannot replace its live writer unless it can be restored.
+			if !inst.reloadableBy(req.ClientScope) {
+				var full bool
+				stale, full = m.reclaimLocked(cfg, "")
+				if full {
+					return nil, m.rejectLocked(cfg, stale)
+				}
 			}
 		}
 		delete(m.instances, scope)
@@ -589,62 +611,40 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 		diagnostic(ctx, "instance adopted", zap.String("session_id", inst.sessionID))
 		return inst, nil
 	}
-	// An expired instance at the previous thread address can still hold
-	// the adapter's write lock. Release it before issuing session/load.
-	if req.SessionID != "" && !req.FreshSession {
-		stale = append(stale, m.collectIdleLocked(cfg.OwnerID, req.SessionID, time.Now())...)
+	reclaimed, full := m.reclaimLocked(cfg, req.SessionID)
+	stale = append(stale, reclaimed...)
+	if full {
+		if idle := m.takeIdleSessionLocked(scope, fingerprint, req); idle != nil {
+			stale = append(stale, idle)
+		}
+		if m.atCapacityLocked(cfg) {
+			return nil, m.rejectLocked(cfg, stale)
+		}
 	}
-	// Reserve capacity before dropping the lock. A handshake can take many
-	// seconds and other threads must see the slot until publication or failure.
-	if cfg.MaxInstances > 0 {
-		count := m.ownerInstanceCountLocked(cfg.OwnerID) + m.starting[cfg.OwnerID]
-		if count >= cfg.MaxInstances {
-			// Reclaim dead and expired slots before displacing a live session.
-			victims := m.collectIdleLocked(cfg.OwnerID, "", time.Now().UTC())
-			stale = append(stale, victims...)
-			count -= len(victims)
-		}
-		if count == cfg.MaxInstances && len(stale) == 0 && (req.FreshSession || req.SessionID != "") {
-			if idle := m.takeIdleSessionLocked(scope, fingerprint, req.ClientScope); idle != nil {
-				stale = append(stale, idle)
-				count--
-			}
-		}
-		if count >= cfg.MaxInstances {
-			m.mu.Unlock()
-			closeInstances(stale)
-			return nil, fmt.Errorf("%w: owner %q reached max_instances %d", ErrCapacityExceeded, cfg.OwnerID, cfg.MaxInstances)
-		}
-		if m.starting == nil {
-			m.starting = make(map[string]int)
-		}
-		m.starting[cfg.OwnerID]++
-	}
-	m.mu.Unlock()
-	closeInstances(stale)
+	m.starting++
+	m.addPendingWriterLocked(cfg.OwnerID)
+	m.unlockAndClose(stale, &cfg)
 
-	diagnostic(ctx, "instance creating")
-	inst, err := newInstance(ctx, cfg, req, m.permissions, m.sessionObserver(cfg.OwnerID, fingerprint), m.notifyObserver)
-	m.mu.Lock()
-	if cfg.MaxInstances > 0 {
-		m.starting[cfg.OwnerID]--
-		if m.starting[cfg.OwnerID] == 0 {
-			delete(m.starting, cfg.OwnerID)
-		}
+	var inst *instance
+	if len(stale) > 0 && enforceOwnerFingerprint && !m.acceptsOwner(cfg.OwnerID, fingerprint) {
+		err = ErrRuntimeConfigRetired
+	} else {
+		diagnostic(ctx, "instance creating")
+		inst, err = newInstance(ctx, cfg, req, m.permissions, m.sessionObserver(cfg.OwnerID, fingerprint), m.notifyObserver)
 	}
+	m.mu.Lock()
+	m.starting--
+	m.releasePendingWriterLocked(cfg.OwnerID)
 	if err != nil {
 		m.mu.Unlock()
 		return nil, err
 	}
 	if m.closed() || enforceOwnerFingerprint && !m.ownerFingerprintCurrentLocked(cfg.OwnerID, fingerprint) {
-		m.mu.Unlock()
-		inst.close()
+		m.unlockAndClose([]*instance{inst}, nil)
 		return nil, fmt.Errorf("%w: owner %q", ErrRuntimeConfigRetired, cfg.OwnerID)
 	}
-	if cfg.MaxInstances > 0 && m.ownerInstanceCountLocked(cfg.OwnerID) >= cfg.MaxInstances {
-		m.mu.Unlock()
-		inst.close()
-		return nil, fmt.Errorf("%w: owner %q reached max_instances %d", ErrCapacityExceeded, cfg.OwnerID, cfg.MaxInstances)
+	if m.atCapacityLocked(cfg) {
+		return nil, m.rejectLocked(cfg, []*instance{inst})
 	}
 	m.instances[scope] = &managedInstance{instance: inst, idleTTL: cfg.IdleTTL, lastUsed: time.Now().UTC(), fingerprint: fingerprint}
 	m.mu.Unlock()
@@ -658,6 +658,14 @@ func (m *Manager) closed() bool {
 	default:
 		return false
 	}
+}
+
+// Recheck after closing displaced processes outside the pool lock. The
+// gateway may have shut down or replaced the Agent while cleanup blocked.
+func (m *Manager) acceptsOwner(ownerID, fingerprint string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return !m.closed() && m.ownerFingerprintCurrentLocked(ownerID, fingerprint)
 }
 
 func (m *Manager) ownerFingerprintCurrentLocked(ownerID, fingerprint string) bool {
@@ -696,7 +704,10 @@ func (i *instance) reloadableBy(clientScope string) bool {
 // idle process for this exact thread, workspace, model and generation.
 // Session ownership stays with the backend. Only adapters advertising load
 // can restore the displaced session by its original wire ID.
-func (m *Manager) takeIdleSessionLocked(scope, fingerprint, clientScope string) *instance {
+func (m *Manager) takeIdleSessionLocked(scope, fingerprint string, req TurnRequest) *instance {
+	if !req.FreshSession && req.SessionID == "" {
+		return nil
+	}
 	target, ok := threadFromScope(scope)
 	if !ok {
 		return nil
@@ -710,7 +721,7 @@ func (m *Manager) takeIdleSessionLocked(scope, fingerprint, clientScope string) 
 		if thread, ok := threadFromScope(candidate); !ok || thread != target || m.active.IsActive(candidate) {
 			continue
 		}
-		if !item.instance.reloadableBy(clientScope) {
+		if !item.instance.reloadableBy(req.ClientScope) {
 			continue
 		}
 		if victim == nil || item.lastUsed.Before(victim.lastUsed) {
@@ -722,19 +733,6 @@ func (m *Manager) takeIdleSessionLocked(scope, fingerprint, clientScope string) 
 	}
 	delete(m.instances, key)
 	return victim.instance
-}
-
-func (m *Manager) ownerInstanceCountLocked(ownerID string) int {
-	count := 0
-	for scope, item := range m.instances {
-		if item == nil || item.instance == nil {
-			continue
-		}
-		if ScopeOwnerID(scope) == ownerID {
-			count++
-		}
-	}
-	return count
 }
 
 // adoptSessionInstanceLocked moves a live session to its explicit address.
@@ -836,19 +834,18 @@ func (m *Manager) janitor() {
 func (m *Manager) reapIdle(now time.Time) {
 	m.mu.Lock()
 	victims := m.collectIdleLocked("", "", now)
-	m.mu.Unlock()
-	closeInstances(victims)
+	m.unlockAndClose(victims, nil)
 }
 
 // Empty owner and session filters select all pools for the periodic janitor.
 func (m *Manager) collectIdleLocked(ownerID, sessionID string, now time.Time) []*instance {
 	var victims []*instance
 	for scope, item := range m.instances {
-		if ownerID != "" && ScopeOwnerID(scope) != ownerID {
-			continue
-		}
 		if item == nil || item.instance == nil {
 			delete(m.instances, scope)
+			continue
+		}
+		if ownerID != "" && item.instance.cfg.OwnerID != ownerID {
 			continue
 		}
 		if sessionID != "" && item.instance.sessionID != sessionID {

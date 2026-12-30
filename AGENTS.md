@@ -347,6 +347,8 @@ Important current directives:
 - LLM routes use `protocol <openai|anthropic|cc>` and MCP routes use `protocol mcp`. Agent ingress routes use Agent Turn Protocol (`protocol: at`, the default) or native A2A (`protocol: a2a`, HTTP Agent Path A). SQLite store registration upgrades legacy AgentRoute protocol values before loading the routes. See `docs/design/http-agent-runtime.md`.
 - Reject duplicate Agent, runtime and ACP fields even when their case differs.
   Preserve case-sensitive environment and override keys.
+- Reserve global capacity for starts and readers, preserve live reuse,
+  and return 429 before opening an excess process.
 - `runtime.acp.launcher` names a deployment-owned ACP v1 stdio adapter. A launcher
   defines its executable, fixed startup arguments, and optional `cwd_flag`
   parameter name. Each Agent sets its default directory in `runtime.acp.cwd`

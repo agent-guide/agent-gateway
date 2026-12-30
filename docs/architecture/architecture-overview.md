@@ -356,6 +356,8 @@ Current status:
   - `streamable_http`, `stdio`, and legacy `sse` are integrated upstream transports
 - `pkg/acp/`
   - Agent, runtime and ACP fields are checked for duplicates regardless of case.
+  - The shared ACP budget includes setup, pooled processes, transient readers
+    and pending retirement. Exhaustion returns HTTP 429 before a new subprocess starts.
   - `Agent.runtime.acp.launcher` selects a deployment-owned executable and shared arguments. Optional `runtime.acp.args` appends Agent-specific arguments before the cwd flag. The backend resolves the combined command into `session.Config` before publishing the Agent.
   - one stdio ACP v1 client drives all launchers. The reserved names `codex` and `opencode` run `codex-acp` and `opencode acp --cwd <cwd>`. Both hosts load custom adapter launchers from `acp_launchers`. A launcher supplies the executable, its fixed startup arguments, and an optional cwd flag. Online Bundle apply publishes the affected ACP runtime configurations before applying Agents.
   - `GET /admin/acp/launchers` reads the published launcher inventory and identifies custom entries through `is_custom`. Bundle export includes the custom definitions.
