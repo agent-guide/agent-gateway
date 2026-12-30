@@ -9,8 +9,8 @@ import (
 	acpclient "github.com/agent-guide/agent-gateway/pkg/acp/client"
 )
 
-// initializeTimeout bounds the setup handshake (initialize + session/new|load +
-// model selection). It is a var so tests can shorten it.
+// initializeTimeout bounds writer setup and each session read, including
+// the initialize handshake. It is a var so tests can shorten it.
 var initializeTimeout = 30 * time.Second
 
 // SessionCapabilities holds the optional features reported at ACP initialize.

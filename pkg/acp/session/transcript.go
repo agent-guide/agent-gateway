@@ -23,31 +23,18 @@ func loadAgentTranscript(ctx context.Context, cfg Config, req TranscriptRequest,
 	if sessionID == "" {
 		return TranscriptResponse{}, fmt.Errorf("%w: session_id is required", ErrInvalidRequest)
 	}
-	openCWD := strings.TrimSpace(req.CWD)
-	if openCWD == "" {
-		openCWD = cfg.CWD
-	}
-	agent, err := cfg.newAgent(openCWD)
-	if err != nil {
-		return TranscriptResponse{}, err
-	}
-	t, err := agent.Open(ctx, acptransport.Handlers{})
-	if err != nil {
-		return TranscriptResponse{}, err
-	}
-	defer func() { _ = t.Close() }()
-
-	setupCtx, cancel := context.WithTimeout(ctx, initializeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, initializeTimeout)
 	defer cancel()
-	caps, err := initializeAgent(setupCtx, t.Request, agent.InitializeParams(), observe)
-	if err != nil {
+	var reader instance
+	defer reader.close()
+	if err := reader.openReader(ctx, cfg, req.CWD, observe); err != nil {
 		return TranscriptResponse{}, err
 	}
-	if !caps.Load {
-		return TranscriptResponse{}, fmt.Errorf("%w: acp agent %q does not advertise session/load", ErrCapabilityNotSupported, agent.Name())
+	if !reader.capabilities.Load {
+		return TranscriptResponse{}, fmt.Errorf("%w: acp agent %q does not advertise session/load", ErrCapabilityNotSupported, reader.agent.Name())
 	}
 
-	return replayTranscript(ctx, t, agent, sessionID)
+	return replayTranscript(ctx, reader.t, reader.agent, sessionID)
 }
 
 // Codex rejects a second writer but supports replay on the session's own

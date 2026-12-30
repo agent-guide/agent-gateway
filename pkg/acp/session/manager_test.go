@@ -500,35 +500,31 @@ func TestCloseOwnerTearsDownMatchingInstances(t *testing.T) {
 	}
 }
 
-// slowInitAgent blocks session/new until the context is cancelled, to exercise
-// the initialize timeout.
-type slowInitAgent struct{ stubAgent }
-
-func (slowInitAgent) Open(context.Context, acptransport.Handlers) (acptransport.Transport, error) {
-	return &slowInitTransport{}, nil
+// Complete initialize, then stall on the first session operation.
+type slowInitAgent struct {
+	stubAgent
+	transport *slowInitTransport
 }
 
-type slowInitTransport struct{ closed bool }
+func (a slowInitAgent) Open(ctx context.Context, _ acptransport.Handlers) (acptransport.Transport, error) {
+	a.transport.deadline, _ = ctx.Deadline()
+	return a.transport, nil
+}
+
+type slowInitTransport struct {
+	*fakePoolTransport
+	deadline time.Time
+}
 
 func (s *slowInitTransport) Request(ctx context.Context, method string, _ any) (json.RawMessage, error) {
+	if deadline, ok := ctx.Deadline(); !ok || !deadline.Equal(s.deadline) {
+		return nil, errors.New("process open and " + method + " must share one deadline")
+	}
 	if method == "initialize" {
-		return json.RawMessage(`{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}`), nil
+		return json.RawMessage(`{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"list":{}}}}`), nil
 	}
-	if method == "session/new" {
-		<-ctx.Done()
-		return nil, ctx.Err()
-	}
-	return json.RawMessage(`{}`), nil
-}
-func (s *slowInitTransport) Notify(context.Context, string, any) error { return nil }
-func (s *slowInitTransport) Updates(int) (<-chan acptransport.Message, <-chan struct{}, func() error) {
-	return make(chan acptransport.Message), nil, func() error { return nil }
-}
-func (s *slowInitTransport) Alive() bool  { return !s.closed }
-func (s *slowInitTransport) Close() error { s.closed = true; return nil }
-
-var slowInitFactory = func(acpclient.OpenRequest) (acpclient.Agent, error) {
-	return slowInitAgent{}, nil
+	<-ctx.Done()
+	return nil, ctx.Err()
 }
 
 func TestInitializeTimesOut(t *testing.T) {
@@ -536,14 +532,32 @@ func TestInitializeTimesOut(t *testing.T) {
 	initializeTimeout = 100 * time.Millisecond
 	defer func() { initializeTimeout = prev }()
 
-	m := newTestManager()
-	cfg := testRuntimeConfig(t)
-	cfg.Launcher = "slow-init"
-	cfg.factory = slowInitFactory
-
-	_, err := m.resolveInstance(context.Background(), "scope", cfg, TurnRequest{ThreadID: "t1", Input: "hi"})
-	if err == nil {
-		t.Fatal("resolveInstance returned nil error despite a hung session/new")
+	for _, operation := range []string{"session/new", "session/list", "session/load"} {
+		t.Run(operation, func(t *testing.T) {
+			m := cappedManager(t)
+			cfg := testRuntimeConfig(t)
+			tr := &slowInitTransport{fakePoolTransport: newFakePoolTransport()}
+			cfg.factory = func(acpclient.OpenRequest) (acpclient.Agent, error) {
+				return slowInitAgent{transport: tr}, nil
+			}
+			publishTestOwner(t, m, cfg)
+			ctx := context.Background()
+			var err error
+			switch operation {
+			case "session/new":
+				_, err = m.resolveInstance(ctx, "scope", cfg, TurnRequest{ThreadID: "t1", Input: "hi"})
+			case "session/list":
+				_, err = m.ListConfiguredSessions(ctx, cfg.OwnerID, cfg, ListSessionsRequest{})
+			case "session/load":
+				_, err = m.LoadConfiguredTranscript(ctx, cfg.OwnerID, cfg, TranscriptRequest{SessionID: "s"})
+			}
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("expected a session timeout, got %v", err)
+			}
+			if stats := m.PoolStats(); tr.Alive() || stats.Total() != 0 || stats.InitializeFailures != 0 {
+				t.Fatalf("alive=%v stats=%+v", tr.Alive(), stats)
+			}
+		})
 	}
 }
 

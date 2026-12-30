@@ -354,6 +354,7 @@ Important current directives:
   when their case differs. Preserve case-sensitive environment and override
   keys. Reserve global capacity for starts and readers,
   preserve live reuse, and return 429 before opening an excess process.
+  Bound transient session reads including initialization to 30 seconds.
 - `runtime.acp.launcher` names a deployment-owned ACP v1 stdio adapter. A launcher
   defines its executable, fixed startup arguments, and optional `cwd_flag`
   parameter name. Each Agent sets its default directory in `runtime.acp.cwd`

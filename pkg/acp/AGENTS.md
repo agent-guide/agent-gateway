@@ -107,6 +107,8 @@ status belong in `docs/architecture/acp-architecture.md`.
   session and transcript readers, and deferred cleanup. Reserve under the
   pool lock, close outside it and keep replacement slots reserved until
   publication or failure. Never evict an unrelated live writer at capacity.
+  Apply the 30-second deadline to the entire transient ACP exchange,
+  including session/list or session/load after a successful initialize.
   Initialize warnings must use structured status only. Keep raw stderr,
   RPC text and scope identifiers out of logs and Prometheus labels.
 - Count starts and writers awaiting cleanup toward the owning Agent’s

@@ -53,29 +53,36 @@ func (i *instance) initialize(ctx context.Context, fresh bool, observe func(Sess
 	return i.applyConfigOverrides(ctx, i.cfg.ConfigOverrides)
 }
 
-func listAgentSessions(ctx context.Context, cfg Config, req ListSessionsRequest, observe func(SessionCapabilities)) (ListSessionsResponse, error) {
-	openCWD := strings.TrimSpace(req.CWD)
-	if openCWD == "" {
-		openCWD = cfg.CWD
+// Transient readers never install permission handlers or enter the writer
+// pool. The caller defers close before opening to cover partial setup too.
+func (i *instance) openReader(ctx context.Context, cfg Config, cwd string, observe func(SessionCapabilities)) error {
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" {
+		cwd = cfg.CWD
 	}
-	agent, err := cfg.newAgent(openCWD)
+	var err error
+	i.agent, err = cfg.newAgent(cwd)
 	if err != nil {
-		return ListSessionsResponse{}, err
+		return err
 	}
-	t, err := agent.Open(ctx, acptransport.Handlers{})
+	i.t, err = i.agent.Open(ctx, acptransport.Handlers{})
 	if err != nil {
-		return ListSessionsResponse{}, err
+		return err
 	}
-	defer func() { _ = t.Close() }()
+	i.capabilities, err = initializeAgent(ctx, i.t.Request, i.agent.InitializeParams(), observe)
+	return err
+}
 
-	setupCtx, cancel := context.WithTimeout(ctx, initializeTimeout)
+func listAgentSessions(ctx context.Context, cfg Config, req ListSessionsRequest, observe func(SessionCapabilities)) (ListSessionsResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, initializeTimeout)
 	defer cancel()
-	caps, err := initializeAgent(setupCtx, t.Request, agent.InitializeParams(), observe)
-	if err != nil {
+	var reader instance
+	defer reader.close()
+	if err := reader.openReader(ctx, cfg, req.CWD, observe); err != nil {
 		return ListSessionsResponse{}, err
 	}
-	if !caps.List {
-		return ListSessionsResponse{}, fmt.Errorf("%w: acp agent %q does not advertise session/list", ErrCapabilityNotSupported, agent.Name())
+	if !reader.capabilities.List {
+		return ListSessionsResponse{}, fmt.Errorf("%w: acp agent %q does not advertise session/list", ErrCapabilityNotSupported, reader.agent.Name())
 	}
 	// The cwd filter is applied gateway-side instead of being forwarded to the
 	// agent: stored-cwd shapes differ per agent (the real opencode binary
@@ -83,7 +90,7 @@ func listAgentSessions(ctx context.Context, cfg Config, req ListSessionsRequest,
 	// the session/new cwd verbatim), so an agent-side exact match silently
 	// drops sessions for one agent or the other. Comparing both sides through
 	// canonicalCWD is agent-agnostic.
-	raw, err := t.Request(ctx, "session/list", agent.SessionListParams(req.Cursor))
+	raw, err := reader.t.Request(ctx, "session/list", reader.agent.SessionListParams(req.Cursor))
 	if err != nil {
 		return ListSessionsResponse{}, fmt.Errorf("session/list: %w", err)
 	}

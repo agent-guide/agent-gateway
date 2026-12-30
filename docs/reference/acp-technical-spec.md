@@ -72,6 +72,9 @@ a continuation or transcript read for that Agent and session returns HTTP 429
 Writers count toward both caps from reservation through cleanup. A replacement
 can reserve the closing writer’s slot but starts only after cleanup. Transient
 session list and transcript connections consume only global capacity.
+On each such connection, process startup, initialization and the subsequent
+`session/list` or `session/load` request share a 30-second deadline. A shorter caller
+deadline takes precedence. The gateway closes the connection on timeout.
 The cap counts ACP slots, not OS threads or the adapter's own child processes.
 Leave room for those when sizing a container. Separate gateways have separate
 budgets.

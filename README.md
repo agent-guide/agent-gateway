@@ -421,6 +421,8 @@ eviction, start a new conversation.
   reuses a pool entry for equivalent workspace paths. After the idle timeout,
   a continuation or transcript read releases the expired writer before loading.
   If cleanup is already in progress, retry after HTTP 429 (`session_busy`).
+  On a transient connection, initialization and the session list or
+  transcript request share a 30-second deadline.
 - Resolve permissions before the stream ends. Unanswered requests expire
   with the turn. Wait for completion before continuing the same thread or
   session, even when restoring on another thread. Reading a Codex transcript

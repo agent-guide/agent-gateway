@@ -343,14 +343,14 @@ func (a panicInitializeAgent) Open(context.Context, acptransport.Handlers) (acpt
 func (panicInitializeAgent) InitializeParams() map[string]any { panic("initialize") }
 
 func TestPoolSlotsReleasedOnPanic(t *testing.T) {
-	for _, kind := range []string{"writer", "transcript_reader", "writer_after_open"} {
+	for _, kind := range []string{"writer", "transcript_reader", "writer_after_open", "transcript_reader_after_open"} {
 		t.Run(kind, func(t *testing.T) {
 			m := cappedManager(t)
 			cfg := testRuntimeConfig(t)
 			publishTestOwner(t, m, cfg)
 			var opened *fakePoolTransport
 			cfg.factory = func(acpclient.OpenRequest) (acpclient.Agent, error) {
-				if kind == "writer_after_open" {
+				if strings.HasSuffix(kind, "_after_open") {
 					opened = newFakePoolTransport()
 					return panicInitializeAgent{transport: opened}, nil
 				}
@@ -363,7 +363,7 @@ func TestPoolSlotsReleasedOnPanic(t *testing.T) {
 						recovered = true
 					}
 				}()
-				if kind != "transcript_reader" {
+				if strings.HasPrefix(kind, "writer") {
 					_, _ = m.resolveInstance(t.Context(), buildScope(cfg.OwnerID, cfg.CWD, "t", "", ""), cfg, TurnRequest{ThreadID: "t"})
 				} else {
 					_, _ = m.LoadConfiguredTranscript(t.Context(), cfg.OwnerID, cfg, TranscriptRequest{SessionID: "s"})

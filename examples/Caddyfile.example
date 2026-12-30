@@ -85,6 +85,7 @@
 		# One process pool per gateway. Agent idle_ttl (nanoseconds) overrides
 		# the expiry below. Explicit idle_ttl 0 keeps live idle processes.
 		# At capacity, new processes including session readers may get 429.
+		# Transient session reads have a separate 30s deadline, including initialization.
 		acp {
 			default_idle_ttl 60s
 			default_max_instances 12

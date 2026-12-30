@@ -69,8 +69,12 @@ func newInstance(ctx context.Context, cfg Config, req TurnRequest, permissions *
 		cfg: cfg, cwd: cwd, clientScope: req.ClientScope, model: model,
 		sessionID: strings.TrimSpace(req.SessionID), agent: agent, permissions: permissions,
 	}
+	// Startup and initialization share one deadline. A pooled prompt keeps
+	// its own caller context after setup completes.
+	setupCtx, cancel := context.WithTimeout(ctx, initializeTimeout)
+	defer cancel()
 	opened := diagnosticPhase(ctx, "process open")
-	inst.t, err = agent.Open(ctx, acptransport.Handlers{Permission: inst.permissionFunc()})
+	inst.t, err = agent.Open(setupCtx, acptransport.Handlers{Permission: inst.permissionFunc()})
 	// Setup owns the process until the instance is handed to the pool. This
 	// runs before the caller releases its reservation, even on a panic.
 	defer func() {
@@ -94,10 +98,6 @@ func newInstance(ctx context.Context, cfg Config, req TurnRequest, permissions *
 	if loading {
 		go inst.consumeMetadata(metaCh)
 	}
-	// Bound the setup handshake so a wedged agent does not hang the turn until
-	// the client disconnects. Streaming (prompt) is intentionally not bounded.
-	setupCtx, cancel := context.WithTimeout(ctx, initializeTimeout)
-	defer cancel()
 	initialized := diagnosticPhase(ctx, "initialize session")
 	if err := inst.initialize(setupCtx, req.FreshSession, observe); err != nil {
 		initialized(err)
