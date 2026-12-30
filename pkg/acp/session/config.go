@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +22,8 @@ import (
 // by the runtime adapter from the owning Agent and is never serialized as an
 // independent management identity.
 type Config struct {
+	// Generation is assigned on publication and never supplied by Agent JSON.
+	Generation      uint64            `json:"-"`
 	OwnerID         string            `json:"-"`
 	Launcher        string            `json:"launcher"`
 	CWD             string            `json:"cwd"`
@@ -46,8 +49,8 @@ func (c Config) Clone() Config {
 	return c
 }
 
-// Fingerprint returns a canonical process-config fingerprint. It requires an
-// owner ID, which is excluded from the fingerprint.
+// Fingerprint returns the normalized configuration's pool key. The owner
+// ID is required for validation but excluded from the key.
 func (c Config) Fingerprint(ownerID string) (string, error) {
 	if strings.TrimSpace(ownerID) == "" {
 		return "", fmt.Errorf("runtime owner id is required")
@@ -76,7 +79,16 @@ func configFingerprint(cfg Config) (string, error) {
 		return "", err
 	}
 	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]), nil
+	return cfg.PoolKey(hex.EncodeToString(sum[:])), nil
+}
+
+// PoolKey binds an effective config hash to its publication. Restoring the
+// same settings must not re-admit a retired reader or pending process start.
+func (c Config) PoolKey(contentHash string) string {
+	if c.Generation == 0 {
+		return contentHash
+	}
+	return contentHash + ":" + strconv.FormatUint(c.Generation, 10)
 }
 
 // ResolveLauncher applies the selected executable, startup arguments, and cwd

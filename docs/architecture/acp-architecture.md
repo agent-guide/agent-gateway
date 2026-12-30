@@ -98,7 +98,9 @@ ACP and builtin does not change its route ID, URL, or VirtualKey allowlist.
 
 The Caddy app and standalone daemon supply the same host-owned
 [pool settings](../reference/acp-technical-spec.md#acp-process-pool).
-The backend resolves defaults before computing each runtime fingerprint.
+The backend resolves defaults before comparing effective configurations.
+Unchanged settings retain their generation. The pool checks both the config
+hash and generation so reverting an update cannot readmit an old request.
 The manager reserves both owner and gateway capacity under the pool lock
 before opening a writer. Transient readers reserve global slots. Detached
 writers count against both limits through deferred cleanup. A replacement reserves

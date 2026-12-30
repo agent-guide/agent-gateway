@@ -1,10 +1,14 @@
 package runtimebackend
 
 import (
+	"errors"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/agent-guide/agent-gateway/pkg/acp"
+	"github.com/agent-guide/agent-gateway/pkg/acp/launcher"
+	"github.com/agent-guide/agent-gateway/pkg/acp/session"
 	"github.com/agent-guide/agent-gateway/pkg/agent"
 	agentexecution "github.com/agent-guide/agent-gateway/pkg/agent/execution"
 )
@@ -44,6 +48,39 @@ func TestAssemblySharesControlsAndHTTPGeneration(t *testing.T) {
 	}
 }
 
+func TestRestoringACPPoolSettingsDoesNotReadmitOldRequests(t *testing.T) {
+	m := session.NewManager()
+	t.Cleanup(m.Close)
+	b := NewACPBackend(m)
+	b.launchers = launcher.Launchers{"test": {Command: t.TempDir() + "/absent"}}
+	def := &agent.ACPRuntime{Launcher: "test", CWD: t.TempDir()}
+	a := agent.Agent{ID: "test", Runtime: agent.Runtime{Type: "acp", ACP: def}}
+	publish := func(limit int) acpAgentConfig {
+		def.MaxInstances = limit
+		b.RefreshRuntimeConfigs(t.Context(), []agent.Agent{a})
+		entry, err := b.agentRuntimeConfig(a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entry
+	}
+	old := publish(1)
+	publish(2)
+	current := publish(1)
+	turn := func(entry acpAgentConfig) error {
+		return m.ServeConfiguredTurn(t.Context(), a.ID, entry.config, session.TurnRequest{ThreadID: "thread", Input: "hello"}, nil)
+	}
+	if err := turn(old); !errors.Is(err, session.ErrRuntimeConfigRetired) {
+		t.Errorf("stale turn reached the launcher: %v", err)
+	}
+	if _, err := m.ListConfiguredSessions(t.Context(), a.ID, old.config, session.ListSessionsRequest{}); !errors.Is(err, session.ErrRuntimeConfigRetired) {
+		t.Errorf("stale reader reached the launcher: %v", err)
+	}
+	if err := turn(current); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expected current turn to reach the missing executable: %v", err)
+	}
+}
+
 func TestACPPoolDefaultsAreResolvedBeforeFingerprinting(t *testing.T) {
 	for _, pool := range []acp.PoolConfig{{}, {DefaultIdleTTL: 10 * time.Second, DefaultMaxInstances: 3, MaxTotalInstances: 4}} {
 		set, err := Assemble(t.Context(), AssemblyOptions{Registry: agentexecution.NewRegistry(), ACP: pool})
@@ -71,14 +108,14 @@ func TestACPPoolDefaultsAreResolvedBeforeFingerprinting(t *testing.T) {
 		}
 		def.IdleTTL = &want.DefaultIdleTTL
 		def.MaxInstances = want.DefaultMaxInstances
-		if same := publish(); same.generation != inherited.generation {
+		if same := publish(); same.config.Generation != inherited.config.Generation {
 			t.Fatal("equivalent effective settings retired the generation")
 		}
 		zero := time.Duration(0)
 		def.IdleTTL = &zero
 		def.MaxInstances = 7
 		override := publish()
-		if override.generation == inherited.generation || override.config.IdleTTL != 0 || override.config.MaxInstances != 7 {
+		if override.config.Generation == inherited.config.Generation || override.config.IdleTTL != 0 || override.config.MaxInstances != 7 {
 			t.Fatalf("lost explicit override: %+v", override)
 		}
 	}

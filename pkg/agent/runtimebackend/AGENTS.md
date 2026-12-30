@@ -50,7 +50,8 @@ path under the Agent mutation lock and leave unrelated runtime listeners idle.
 Session ownership and permission registration use the published ACP config
 generation. Unchanged effective pool settings retain the generation and the client
 binding for threads, saved sessions and permissions. Restoring retired
-settings creates a fresh generation. Registration and retirement share the
+settings creates a fresh generation. Include that generation in the native
+pool key for starts, reads, retirement and capability lookup. Registration and retirement share the
 config lock to fence old requests.
 Pass the trusted client binding to native ACP for explicit session rebinds
 only after checking client ownership. Do not accept it from wire options.

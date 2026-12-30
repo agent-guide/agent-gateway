@@ -26,8 +26,9 @@ status belong in `docs/architecture/acp-architecture.md`.
   session creation or loading regardless of whether a flag is configured.
   Supply `agent_id` separately as the runtime owner key and keep Agent
   control-plane dependencies out of `pkg/acp`.
-- Pooled instances record the config content fingerprint they were created
-  under (`session.Config.Fingerprint` / the internal `configFingerprint`). A
+- Pooled instances record the effective config hash and publication generation
+  in `session.Config.Fingerprint`. Reverting a change must never readmit an
+  earlier generation's requests or capability observations. A
   turn never reuses an instance whose fingerprint differs from the current
   config, and `Manager.RetireOwner(ownerID, keepFingerprint)` closes idle
   stale instances immediately while active ones drain their in-flight turn

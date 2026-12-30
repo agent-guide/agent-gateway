@@ -41,10 +41,13 @@ type ACPTurnServer interface {
 // session/transcript reads consume only this shape.
 type acpAgentConfig struct {
 	config      acpsession.Config
-	fingerprint string
-	generation  uint64
+	fingerprint string // effective settings before the generation is assigned
 	disabled    bool
 	configError string
+}
+
+func (e acpAgentConfig) poolKey() string {
+	return e.config.PoolKey(e.fingerprint)
 }
 
 // ACPBackend is the permanent Agent runtime adapter over the native ACP
@@ -128,14 +131,13 @@ func (b *ACPBackend) prepareRuntimeConfigs(ctx context.Context, agents []agentpk
 			old, exists := prev[agentID]
 			if exists && old.fingerprint == entry.fingerprint &&
 				old.disabled == entry.disabled && old.configError == entry.configError {
-				entry.generation = old.generation
-				next[agentID] = entry
+				next[agentID] = old
 				continue
 			}
 			b.nextGeneration++
-			entry.generation = b.nextGeneration
+			entry.config.Generation = b.nextGeneration
 			next[agentID] = entry
-			keep := entry.fingerprint
+			keep := entry.poolKey()
 			if entry.disabled || entry.configError != "" {
 				keep = ""
 			}
@@ -321,7 +323,7 @@ func (b *ACPBackend) Capabilities(_ context.Context, a agentpkg.Agent) (agentexe
 	if observer, ok := b.runtime.(interface {
 		ConfiguredSessionCapabilities(string, string) (acpsession.SessionCapabilities, bool)
 	}); ok {
-		if observed, known := observer.ConfiguredSessionCapabilities(a.ID, entry.fingerprint); known {
+		if observed, known := observer.ConfiguredSessionCapabilities(a.ID, entry.poolKey()); known {
 			sessions = agentexecution.SessionCapabilities{
 				Resume: observed.Load, List: observed.List, Transcript: observed.Load,
 			}
@@ -367,7 +369,7 @@ func (b *ACPBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req agente
 		return agentexecution.NewError(agentexecution.ErrorAgentDisabled, "acp runtime is disabled")
 	}
 	scope := agentpkg.ACPClientScope(ctx, a, b.pool)
-	if req.SessionID != "" && !b.clientScopes.ownsSession(acpSessionKey{a.ID, req.SessionID, entry.generation}, scope) {
+	if req.SessionID != "" && !b.clientScopes.ownsSession(acpSessionKey{a.ID, req.SessionID, entry.config.Generation}, scope) {
 		return agentexecution.NewError(agentexecution.ErrorSessionNotFound, "session is not available to this client")
 	}
 	if opts.FreshSession {
@@ -443,7 +445,7 @@ func (b *ACPBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req agente
 	}()
 	err = b.runtime.ServeConfiguredTurn(ctx, a.ID, runtimeCfg, nativeReq, func(ev acpsession.TurnEvent) error {
 		registeredPermission := false
-		if err := b.rememberACPSession(acpSessionKey{a.ID, ev.SessionID, entry.generation}, scope); err != nil {
+		if err := b.rememberACPSession(acpSessionKey{a.ID, ev.SessionID, entry.config.Generation}, scope); err != nil {
 			return err
 		}
 		if ev.SessionID != "" && b.runs != nil {
@@ -467,7 +469,7 @@ func (b *ACPBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req agente
 					return agentexecution.WrapError(agentexecution.ErrorTurnFailed, "generate permission continuation token", tokenErr)
 				}
 				record := agentexecution.PendingPermission{RequestID: ev.RequestID, AgentID: a.ID, RuntimeType: a.Runtime.Type, RunID: req.RunID, SessionID: ev.SessionID, ExpiresAt: ev.PermissionExpiresAt, Actions: acpPermissionActions(ev.Data), Options: acpPermissionOptions(ev.Data), ResumeMode: agentexecution.PermissionResumeActiveStream}
-				regErr := b.registerACPContinuation(entry.generation, record, token, acpPermissionContinuation{runtime: resolver, requestID: ev.RequestID})
+				regErr := b.registerACPContinuation(entry.config.Generation, record, token, acpPermissionContinuation{runtime: resolver, requestID: ev.RequestID})
 				if regErr != nil {
 					return regErr
 				}
@@ -499,7 +501,7 @@ func (b *ACPBackend) rememberACPSession(key acpSessionKey, scope string) error {
 	}
 	b.configMu.RLock()
 	defer b.configMu.RUnlock()
-	if b.configs[key.agent].generation != key.generation {
+	if b.configs[key.agent].config.Generation != key.generation {
 		return nil // A draining turn cannot establish ownership in the replacement configuration.
 	}
 	return b.clientScopes.rememberSession(key, scope)
@@ -509,7 +511,7 @@ func (b *ACPBackend) registerACPContinuation(generation uint64, permission agent
 	b.configMu.RLock()
 	defer b.configMu.RUnlock()
 	entry := b.configs[permission.AgentID]
-	if entry.generation != generation {
+	if entry.config.Generation != generation {
 		return agentexecution.NewError(agentexecution.ErrorBackendUnavailable, "ACP runtime configuration changed")
 	}
 	b.storeACPContinuation(token, continuation)
@@ -559,7 +561,7 @@ func (b *ACPBackend) ListSessions(ctx context.Context, a agentpkg.Agent, req age
 	out := agentexecution.ListSessionsResponse{NextCursor: resp.NextCursor, Sessions: make([]agentexecution.Session, 0, len(resp.Sessions))}
 	scope := agentpkg.ACPClientScope(ctx, a, b.pool)
 	for _, s := range resp.Sessions {
-		if !b.clientScopes.ownsSession(acpSessionKey{a.ID, s.SessionID, entry.generation}, scope) {
+		if !b.clientScopes.ownsSession(acpSessionKey{a.ID, s.SessionID, entry.config.Generation}, scope) {
 			continue
 		}
 		out.Sessions = append(out.Sessions, agentexecution.Session{SessionID: s.SessionID, CWD: s.CWD, Title: s.Title, UpdatedAt: s.UpdatedAt, Details: s.Meta})
@@ -572,7 +574,7 @@ func (b *ACPBackend) LoadTranscript(ctx context.Context, a agentpkg.Agent, req a
 	if err != nil {
 		return agentexecution.TranscriptResponse{}, err
 	}
-	if !b.clientScopes.ownsSession(acpSessionKey{a.ID, req.SessionID, entry.generation}, agentpkg.ACPClientScope(ctx, a, b.pool)) {
+	if !b.clientScopes.ownsSession(acpSessionKey{a.ID, req.SessionID, entry.config.Generation}, agentpkg.ACPClientScope(ctx, a, b.pool)) {
 		return agentexecution.TranscriptResponse{}, agentexecution.NewError(agentexecution.ErrorSessionNotFound, "session is not available to this client")
 	}
 

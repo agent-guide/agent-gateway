@@ -89,7 +89,7 @@ func (s *acpClientScopes) pruneSessions(configs map[string]acpAgentConfig) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for key := range s.sessions {
-		if configs[key.agent].generation != key.generation {
+		if configs[key.agent].config.Generation != key.generation {
 			delete(s.sessions, key)
 		}
 	}

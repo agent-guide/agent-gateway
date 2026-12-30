@@ -839,7 +839,7 @@ func TestACPRefreshTracksEffectiveLaunchSettings(t *testing.T) {
 	backend.launchers["codex"] = acplauncher.Launcher{Command: "/usr/local/bin/codex-acp", Args: []string{"--profile", "work"}}
 	backend.RefreshRuntimeConfigs(t.Context(), []agent.Agent{a})
 	updated, err := backend.agentRuntimeConfig(a.ID)
-	if err != nil || len(native.retirements) != 2 || native.retirements[1] != a.ID+"|"+updated.fingerprint ||
+	if err != nil || len(native.retirements) != 2 || native.retirements[1] != a.ID+"|"+updated.poolKey() ||
 		updated.fingerprint == initial.fingerprint ||
 		!slices.Equal(updated.config.Args, backend.launchers["codex"].Args) {
 		t.Fatalf("updated launcher arguments = %v, retirements = %v, err = %v", updated.config.Args, native.retirements, err)
@@ -850,7 +850,7 @@ func TestACPRefreshTracksEffectiveLaunchSettings(t *testing.T) {
 	custom, err := backend.agentRuntimeConfig(a.ID)
 	want := []string{"--profile", "work", "--setting", "two words", ""}
 	if err != nil || !slices.Equal(custom.config.Args, want) || custom.fingerprint == updated.fingerprint ||
-		len(native.retirements) != 3 || native.retirements[2] != a.ID+"|"+custom.fingerprint {
+		len(native.retirements) != 3 || native.retirements[2] != a.ID+"|"+custom.poolKey() {
 		t.Fatalf("custom arguments = %v, retirements = %v, err = %v", custom.config.Args, native.retirements, err)
 	}
 	cfg.Args[1] = "changed"
@@ -909,8 +909,8 @@ func TestACPRefreshRuntimeConfigsIsAtomicAndRetiresFingerprints(t *testing.T) {
 	if err != nil || fresh.config.DefaultModel != "model-b" {
 		t.Fatalf("snapshot after refresh = %+v, err=%v", fresh, err)
 	}
-	if len(native.retirements) != 2 || native.retirements[1] != "agent-1|"+fresh.fingerprint {
-		t.Fatalf("retirements = %v, want refreshed keep=%s", native.retirements, fresh.fingerprint)
+	if len(native.retirements) != 2 || native.retirements[1] != "agent-1|"+fresh.poolKey() {
+		t.Fatalf("retirements = %v, want refreshed keep=%s", native.retirements, fresh.poolKey())
 	}
 	if got := permissions.List(a.ID); len(got) != 0 || permissionResolver.count() != 1 {
 		t.Fatalf("retired fingerprint left permission claimable: pending=%v expired=%d", got, permissionResolver.count())
