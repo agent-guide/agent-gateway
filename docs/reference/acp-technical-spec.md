@@ -44,9 +44,22 @@ turn stream. Session listing and transcript replay cancel permission requests.
 
 ### ACP process pool
 
-Each gateway shares a limit of 32 ACP processes. Agents can set a positive
-`max_instances` limit and enable idle expiration with a positive `idle_ttl`
-in integer nanoseconds.
+Both servers use a single ACP manager per gateway. Host settings are startup
+configuration. Use the `acp` block inside `agent_gateway`, Caddy JSON under
+`apps.agent_gateway.acp`, or the corresponding standalone flags.
+
+| Host option | Standalone flag | Default | Agent override |
+| --- | --- | --- | --- |
+| `default_idle_ttl` | `--acp-default-idle-ttl` | `60s` | `runtime.acp.idle_ttl` in integer nanoseconds. Explicit zero disables idle expiry. |
+| `default_max_instances` | `--acp-default-max-instances` | 12 | Positive `runtime.acp.max_instances`. Omitted or zero inherits the host default. |
+| `max_total_instances` | `--acp-max-total-instances` | 32 | All Agents share this limit. |
+
+Host zeros select built-in defaults. Negative values are invalid. Use a Go
+duration such as `90s` or `2m` for the Caddyfile and CLI. Caddy JSON also
+accepts integer nanoseconds. Agent records and Bundles retain only declared
+settings. An omitted `idle_ttl` inherits the host value, including on existing
+records. Earlier versions could omit zero when saving an Agent. To keep live
+writers indefinitely, explicitly set `idle_ttl: 0` on the updated gateway.
 
 Idle time starts when the turn ends. The janitor checks every 30 seconds.
 The manager also checks expiry before reuse, adoption and new starts at

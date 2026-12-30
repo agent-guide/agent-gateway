@@ -64,7 +64,9 @@ For negative `runtime.acp.idle_ttl` or `max_instances` values or repeated fields
 use an explicit Agent `replace` operation with the complete corrected definition.
 Keep one spelling of each Agent, runtime and ACP field. Case variants count
 as duplicates. Keys inside `env` and `config_overrides` remain case-sensitive.
-Recheck the repaired store and update any source Bundle before restarting the gateway.
+Omit a pool setting to inherit the gateway default, or use
+`idle_ttl: 0` to keep live idle processes. Recheck the repaired store and
+update any source Bundle before restarting the gateway.
 
 ## Repair ACP launcher references
 

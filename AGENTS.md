@@ -321,7 +321,8 @@ mode; no request may bypass explicit model exposure.
 
 ## Caddyfile Shape
 
-The main config lives in the global `agent_gateway` block.
+Use a single global `agent_gateway` block. Reject repeated ACP blocks and
+pool options, including case variants in Caddy JSON.
 `examples/Caddyfile.example` is the working reference config.
 
 Important current directives:
@@ -345,10 +346,14 @@ Important current directives:
   export. Provider option readers must handle that representation.
 - LLM `type: models` routes expose named `provider-model` bindings (Provider ID + upstream model) or `logical-model` references (`logical_model_id`). Concrete targets and logical candidates can use upstream discovery without a ProviderModel record. Explicit route exposure controls client access. LogicalModel owns scheduling, fallback and per-candidate capability overrides. Caddyfile/Caddy JSON and standalone static Bundles accept optional ProviderModel policies and LogicalModel declarations. Static models are read-only through Admin; static/dynamic identity conflicts fail loading. Old inline logical definitions require offline `extract-models` repair.
 - LLM routes use `protocol <openai|anthropic|cc>` and MCP routes use `protocol mcp`. Agent ingress routes use Agent Turn Protocol (`protocol: at`, the default) or native A2A (`protocol: a2a`, HTTP Agent Path A). SQLite store registration upgrades legacy AgentRoute protocol values before loading the routes. See `docs/design/http-agent-runtime.md`.
-- Reject duplicate Agent, runtime and ACP fields even when their case differs.
-  Preserve case-sensitive environment and override keys.
-- Reserve global capacity for starts and readers, preserve live reuse,
-  and return 429 before opening an excess process.
+- Caddy `agent_gateway.acp` and standalone `--acp-*` flags share host-owned
+  pool defaults. `default_idle_ttl` is 60s, `default_max_instances` is 12
+  per Agent and `max_total_instances` is 32 across the gateway. Host zero
+  selects the built-in default. Agent `idle_ttl` is nanoseconds and explicit
+  zero disables expiry. Reject duplicate Agent, runtime and ACP fields even
+  when their case differs. Preserve case-sensitive environment and override
+  keys. Reserve global capacity for starts and readers,
+  preserve live reuse, and return 429 before opening an excess process.
 - `runtime.acp.launcher` names a deployment-owned ACP v1 stdio adapter. A launcher
   defines its executable, fixed startup arguments, and optional `cwd_flag`
   parameter name. Each Agent sets its default directory in `runtime.acp.cwd`

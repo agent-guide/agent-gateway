@@ -14,6 +14,7 @@ import (
 	"slices"
 	"syscall"
 
+	"github.com/agent-guide/agent-gateway/pkg/acp"
 	"github.com/agent-guide/agent-gateway/pkg/connector/egress"
 	"github.com/agent-guide/agent-gateway/pkg/dispatcher"
 	"github.com/agent-guide/agent-gateway/pkg/distribution"
@@ -38,6 +39,7 @@ type ServerOptions struct {
 	CredentialRefreshCommand string
 	CredentialRefreshArgs    []string
 	AdminBasicAuthHash       string
+	ACP                      acp.PoolConfig
 	ConnectorEgress          egress.Policy
 	Metrics                  distribution.MetricsConfig
 	MaxLLMRequestBodyBytes   int64
@@ -48,6 +50,7 @@ func NewCommand(assembly Options) *cobra.Command {
 	assembly.Assembly = assembly.Assembly.Clone()
 	registry, assemblyErr := assembly.Assembly.Registry()
 	opts := assembly.Server
+	opts.ACP = opts.ACP.WithDefaults()
 	opts.ProviderTypes = slices.Clone(opts.ProviderTypes)
 	opts.CredentialRefreshArgs = slices.Clone(opts.CredentialRefreshArgs)
 	opts.ConnectorEgress = opts.ConnectorEgress.Clone()
@@ -81,6 +84,7 @@ func NewCommand(assembly Options) *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			return server.Run(ctx, server.Options{
+				ACP:                    opts.ACP,
 				MaxLLMRequestBodyBytes: opts.MaxLLMRequestBodyBytes,
 				Registry:               registry, Assembly: assembly.Assembly, Addr: opts.Addr, AdminAddr: opts.AdminAddr, ConfigStorePath: opts.ConfigStorePath, StaticConfigPath: opts.StaticConfigPath, ProviderTypes: opts.ProviderTypes, CredentialRefreshCommand: opts.CredentialRefreshCommand, CredentialRefreshArgs: opts.CredentialRefreshArgs, AdminBasicAuthHash: opts.AdminBasicAuthHash, Metrics: opts.Metrics, ConnectorEgress: opts.ConnectorEgress,
 			})
@@ -95,6 +99,9 @@ func NewCommand(assembly Options) *cobra.Command {
 	rootCmd.Flags().StringArrayVar(&opts.ProviderTypes, "provider-type", opts.ProviderTypes, "provider type enabled for this process; repeat to allow multiple types")
 	rootCmd.Flags().StringVar(&opts.CredentialRefreshCommand, "credential-refresh-command", opts.CredentialRefreshCommand, "external credential refresh executable (default: agw-auth)")
 	rootCmd.Flags().StringArrayVar(&opts.CredentialRefreshArgs, "credential-refresh-arg", opts.CredentialRefreshArgs, "static argument for the credential refresh executable; repeat as needed (default: refresh)")
+	rootCmd.Flags().DurationVar(&opts.ACP.DefaultIdleTTL, "acp-default-idle-ttl", opts.ACP.DefaultIdleTTL, "idle expiry when Agent idle_ttl is omitted")
+	rootCmd.Flags().IntVar(&opts.ACP.DefaultMaxInstances, "acp-default-max-instances", opts.ACP.DefaultMaxInstances, "default pooled process limit per ACP Agent")
+	rootCmd.Flags().IntVar(&opts.ACP.MaxTotalInstances, "acp-max-total-instances", opts.ACP.MaxTotalInstances, "gateway-wide ACP process limit including starts and transient readers")
 	rootCmd.Flags().StringVar(&opts.ConnectorEgress.Mode, "connector-egress-mode", opts.ConnectorEgress.Mode, "connector egress mode: unrestricted (default) or public_only")
 	rootCmd.Flags().StringArrayVar(&opts.ConnectorEgress.AllowOrigins, "connector-egress-allow-origin", opts.ConnectorEgress.AllowOrigins, "exact HTTP(S) origin allowed by connector egress policy; repeat as needed")
 	rootCmd.Flags().IntVar(&opts.Metrics.RetentionDays, "metrics-retention-days", opts.Metrics.RetentionDays, "retention window in days for persisted usage events")

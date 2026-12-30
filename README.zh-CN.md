@@ -239,8 +239,12 @@ Responses 转 Chat 时自动使用可逆别名展开工具；原生 Responses �
   `cwd_flag`。每个 Agent 通过 `runtime.acp.cwd` 设置默认工作目录，也可以通过
   `runtime.acp.args` 追加自己的参数。
   参见[部署级 Launcher](docs/reference/acp-technical-spec.md#deployment-launchers)。
-- ACP 字段名不区分大小写，重复声明会被拒绝。
-- 每个网关的 [ACP 进程池](docs/reference/acp-technical-spec.md#acp-process-pool) 最多容纳 32 个进程，包括启动中的进程和读取会话的临时进程。
+- ACP 进程池默认在空闲 60 秒后回收实例，每个 Agent 最多 12 个常驻实例，
+  整个网关最多 32 个，包括启动中的进程和读取会话的临时进程。在唯一的全局
+  `agent_gateway` 块或 `agwd --acp-*` 参数中修改[进程池设置](docs/reference/acp-technical-spec.md#acp-process-pool)。
+  已有 Agent 未设置 `idle_ttl` 时会继承新的回收时间。ACP 字段名不区分大小写，
+  重复声明会被拒绝。实例回收后，使用
+  支持 `session/load` 的适配器和原 `session_id` 恢复会话。
 - 独立服务的启动配置加载 Provider、模型声明和 LLM 路由。通过
   `agwctl apply` 应用 Agent 定义以及 Agent/MCP 路由。
 - OAuth 刷新需要单独安装 `agw-auth` 命令或兼容的外部刷新程序。

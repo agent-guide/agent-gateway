@@ -5,24 +5,25 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
-	"github.com/agent-guide/agent-gateway/internal/serverassembly"
-	"github.com/agent-guide/agent-gateway/pkg/connector/egress"
-	"github.com/agent-guide/agent-gateway/pkg/distribution"
-	"github.com/agent-guide/agent-gateway/pkg/extension"
 	"net"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
+	"github.com/agent-guide/agent-gateway/internal/serverassembly"
+	"github.com/agent-guide/agent-gateway/pkg/acp"
 	"github.com/agent-guide/agent-gateway/pkg/admin"
 	configstore "github.com/agent-guide/agent-gateway/pkg/configstore"
 	"github.com/agent-guide/agent-gateway/pkg/configstore/schema"
 	configstoresqlite "github.com/agent-guide/agent-gateway/pkg/configstore/sqlite"
+	"github.com/agent-guide/agent-gateway/pkg/connector/egress"
 	"github.com/agent-guide/agent-gateway/pkg/dispatcher"
 	anthropicapi "github.com/agent-guide/agent-gateway/pkg/dispatcher/llmapi/anthropic"
 	ccapi "github.com/agent-guide/agent-gateway/pkg/dispatcher/llmapi/cc"
 	openaiapi "github.com/agent-guide/agent-gateway/pkg/dispatcher/llmapi/openai"
+	"github.com/agent-guide/agent-gateway/pkg/distribution"
+	"github.com/agent-guide/agent-gateway/pkg/extension"
 	"github.com/agent-guide/agent-gateway/pkg/gateway"
 	bundlepkg "github.com/agent-guide/agent-gateway/pkg/gateway/bundle"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/modelcatalog"
@@ -46,6 +47,7 @@ type Options struct {
 	CredentialRefreshCommand string
 	CredentialRefreshArgs    []string
 	AdminBasicAuthHash       string
+	ACP                      acp.PoolConfig
 	ConnectorEgress          egress.Policy
 	Metrics                  distribution.MetricsConfig
 	MaxLLMRequestBodyBytes   int64
@@ -65,6 +67,9 @@ func (o *Options) setDefaults() {
 }
 
 func Run(ctx context.Context, opts Options) (result error) {
+	if err := opts.ACP.Validate(); err != nil {
+		return err
+	}
 	if err := opts.ConnectorEgress.Validate(); err != nil {
 		return err
 	}
@@ -225,6 +230,7 @@ func bootstrapGateway(ctx context.Context, opts Options, logger *zap.Logger) (_ 
 	if err := agentGateway.Bootstrap(ctx, gateway.BootstrapOptions{
 		ExtensionRegistry: opts.Registry, Distribution: opts.Assembly, EventPublisher: usageService,
 		HTTPClientObserver:   usageService.HTTPClientObserver,
+		ACP:                  opts.ACP,
 		ConnectorEgress:      opts.ConnectorEgress,
 		StaticLLMRoutes:      staticConfig.LLMRoutes,
 		StaticProviderModels: staticConfig.ProviderModels,

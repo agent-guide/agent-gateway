@@ -1,12 +1,13 @@
 package gateway
 
 import (
-	"github.com/agent-guide/agent-gateway/internal/serverassembly"
-	"github.com/agent-guide/agent-gateway/pkg/gateway/modelcatalog"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/agent-guide/agent-gateway/internal/serverassembly"
 	llmroutepkg "github.com/agent-guide/agent-gateway/pkg/gateway/llmroute"
+	"github.com/agent-guide/agent-gateway/pkg/gateway/modelcatalog"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
 	"github.com/caddyserver/caddy/v2"
@@ -20,18 +21,18 @@ func init() {
 }
 
 func parseApp(d *caddyfile.Dispenser, existingVal any) (any, error) {
-	app := &App{}
-	if current, ok := existingVal.(*App); ok && current != nil {
-		app = current
-	}
-
 	if !d.Next() {
 		return nil, d.Err("expected directive name")
 	}
+	if existingVal != nil {
+		return nil, d.Err("duplicate agent_gateway block")
+	}
+	app := &App{}
 	if d.NextArg() {
 		return nil, d.ArgErr()
 	}
 
+	seenACP := false
 	for d.NextBlock(0) {
 		switch d.Val() {
 		case "provider":
@@ -60,6 +61,14 @@ func parseApp(d *caddyfile.Dispenser, existingVal any) (any, error) {
 			}
 		case "route":
 			if err := parseRoute(d, app); err != nil {
+				return nil, err
+			}
+		case "acp":
+			if seenACP {
+				return nil, d.Err("duplicate acp block")
+			}
+			seenACP = true
+			if err := parseACP(d, app); err != nil {
 				return nil, err
 			}
 		case "connector_egress":
@@ -822,6 +831,48 @@ func parseCandidateCapabilityOverrides(seg *caddyfile.Dispenser, overrides *mode
 		default:
 			return seg.Errf("unknown capability override %q", name)
 		}
+	}
+	return nil
+}
+
+func parseACP(d *caddyfile.Dispenser, app *App) error {
+	if d.NextArg() {
+		return d.ArgErr()
+	}
+	seen := map[string]bool{}
+	for d.NextBlock(1) {
+		key := d.Val()
+		if seen[key] {
+			return d.Errf("duplicate acp option %s", key)
+		}
+		seen[key] = true
+		var value string
+		if !d.AllArgs(&value) {
+			return d.ArgErr()
+		}
+		var err error
+		switch key {
+		case "default_idle_ttl":
+			app.ACP.DefaultIdleTTL, err = time.ParseDuration(value)
+		case "default_max_instances":
+			app.ACP.DefaultMaxInstances, err = strconv.Atoi(value)
+		case "max_total_instances":
+			app.ACP.MaxTotalInstances, err = strconv.Atoi(value)
+		default:
+			return d.Errf("unknown acp option %s", key)
+		}
+		if err != nil {
+			return d.Errf("invalid acp.%s: %v", key, err)
+		}
+		if d.NextBlock(2) {
+			return d.Err("acp options do not accept blocks")
+		}
+	}
+	if len(seen) == 0 {
+		return d.Err("acp requires a non-empty block")
+	}
+	if err := app.ACP.Validate(); err != nil {
+		return d.Err(err.Error())
 	}
 	return nil
 }

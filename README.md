@@ -302,8 +302,13 @@ production path.
   `GET /admin/acp/launchers` lists the registered built-in and custom launchers
   with their settings and an `is_custom` flag.
   See [deployment launchers](docs/reference/acp-technical-spec.md#deployment-launchers).
-- Declare each ACP field once. Case variants count as duplicates.
-- The [ACP pool](docs/reference/acp-technical-spec.md#acp-process-pool) limits each gateway to 32 processes, including pending starts and transient readers.
+- The ACP pool defaults to 60 seconds of idle time, 12 processes per Agent
+  and 32 across the gateway, including pending starts and transient readers.
+  Configure the [ACP pool](docs/reference/acp-technical-spec.md#acp-process-pool)
+  in a single global `agent_gateway` block or with `agwd --acp-*` flags. Existing
+  Agents that omit `idle_ttl` inherit the new expiry. Declare each ACP field
+  once. Case variants count as duplicates. Pass the returned
+  `session_id` to restore an expired conversation on a load-capable adapter.
 - Standalone startup bundles load providers, model declarations, and LLM routes.
   Apply Agent definitions and Agent/MCP routes with `agwctl apply`.
 - OAuth refresh requires the separately installed `agw-auth` command or a

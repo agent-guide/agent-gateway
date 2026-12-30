@@ -11,6 +11,11 @@ The gateway is configured in the global `agent_gateway` block:
 	agent_gateway {
 		config_store sqlite { ... }
 		credential_refresh_command agw-auth refresh
+		acp {
+			default_idle_ttl 60s
+			default_max_instances 12
+			max_total_instances 32
+		}
 		metrics { ... }
 		provider <provider-id> { ... }
 		route <route-id> { ... }
@@ -49,6 +54,15 @@ config_store sqlite {
 
 - `path` sets the SQLite database path
 - if `path` is omitted in `agw`, the store defaults to Caddy's app data directory under `agent-gateway/configstore.db`
+
+## `acp`
+
+The optional `acp` block sets the default idle expiry, default per-Agent process
+cap and gateway-wide process cap. The values above are the built-in defaults.
+Use one global `agent_gateway` block, one `acp` block and at most one value
+per option. Caddy JSON uses the same fields under `apps.agent_gateway.acp`
+and rejects repeated pool options even when their capitalization differs. See [ACP process pool](acp-technical-spec.md#acp-process-pool)
+for units, Agent overrides and admission behavior.
 
 ## `credential_refresh_command`
 

@@ -102,3 +102,32 @@ func TestRejectLegacyACPLaunchersFileFlag(t *testing.T) {
 		t.Fatalf("legacy ACP launcher flag error = %v", err)
 	}
 }
+
+func TestACPPoolFlags(t *testing.T) {
+	a, b := NewCommand(Options{}), NewCommand(Options{})
+	if err := a.ParseFlags([]string{"--acp-default-idle-ttl", "23s", "--acp-default-max-instances", "5", "--acp-max-total-instances", "19"}); err != nil {
+		t.Fatal(err)
+	}
+	for flag, want := range map[string]string{"acp-default-idle-ttl": "1m0s", "acp-default-max-instances": "12", "acp-max-total-instances": "32"} {
+		if got := b.Flags().Lookup(flag).Value.String(); got != want {
+			t.Fatalf("%s = %s", flag, got)
+		}
+		path := filepath.Join(t.TempDir(), "db")
+		cmd := NewCommand(Options{Assembly: distribution.CommunityRuntime()})
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		value := "-1"
+		if flag == "acp-default-idle-ttl" {
+			value = "-1s"
+		}
+		cmd.SetArgs([]string{"--" + flag + "=" + value, "--config-store", path})
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := cmd.ExecuteContext(ctx); err == nil || !strings.Contains(err.Error(), "acp.") {
+			t.Errorf("flag %s failed validation: %v", flag, err)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("invalid ACP setting created storage")
+		}
+	}
+}

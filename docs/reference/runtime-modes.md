@@ -16,6 +16,9 @@
   `--credential-refresh-arg` (together defaulting to `agw-auth refresh`)
 - does not use a Caddyfile runtime
 - if any `--provider-type` flag is set, only those provider types are enabled for the process
+- `--acp-default-idle-ttl 60s`, `--acp-default-max-instances 12` and
+  `--acp-max-total-instances 32` configure the [ACP process pool](acp-technical-spec.md#acp-process-pool).
+  These host options are independent of the static Bundle.
 - `--max-llm-request-body-bytes` sets the LLM body limit in integer bytes;
   the default is 16,777,216 (16 MiB), `0` selects that default, and negative
   values are invalid. For example, `67108864` allows 64 MiB.

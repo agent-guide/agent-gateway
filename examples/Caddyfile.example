@@ -80,7 +80,17 @@
 		level DEBUG
 	}
 
+	# Keep all gateway settings in this single global block.
 	agent_gateway {
+		# One process pool per gateway. Agent idle_ttl (nanoseconds) overrides
+		# the expiry below. Explicit idle_ttl 0 keeps live idle processes.
+		# At capacity, new processes including session readers may get 429.
+		acp {
+			default_idle_ttl 60s
+			default_max_instances 12
+			max_total_instances 32
+		}
+
 		# Apply acpLaunchers from a GatewayBundle to register custom ACP v1 stdio adapters.
 		# GET /admin/acp/launchers lists built-in and custom launchers.
 		# The resolved workspace must stay inside the resolved allowed_roots.

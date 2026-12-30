@@ -3,25 +3,26 @@ package gateway
 import (
 	"errors"
 	"fmt"
-	"github.com/agent-guide/agent-gateway/internal/serverassembly"
-	"github.com/agent-guide/agent-gateway/internal/strictjson"
-	"github.com/agent-guide/agent-gateway/pkg/connector/egress"
-	"github.com/agent-guide/agent-gateway/pkg/distribution"
-
-	"github.com/caddyserver/caddy/v2"
-	"github.com/caddyserver/caddy/v2/caddyconfig"
-	"go.uber.org/zap"
+	"time"
 
 	configstoresqlite "github.com/agent-guide/agent-gateway/caddy/configstore/sqlite"
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
+	"github.com/agent-guide/agent-gateway/internal/serverassembly"
+	"github.com/agent-guide/agent-gateway/internal/strictjson"
+	"github.com/agent-guide/agent-gateway/pkg/acp"
 	"github.com/agent-guide/agent-gateway/pkg/configstore"
 	"github.com/agent-guide/agent-gateway/pkg/configstore/schema"
+	"github.com/agent-guide/agent-gateway/pkg/connector/egress"
 	"github.com/agent-guide/agent-gateway/pkg/credential"
 	credentialscheduler "github.com/agent-guide/agent-gateway/pkg/credential/scheduler"
+	"github.com/agent-guide/agent-gateway/pkg/distribution"
 	runtimegateway "github.com/agent-guide/agent-gateway/pkg/gateway"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/modelcatalog"
 	"github.com/agent-guide/agent-gateway/pkg/gateway/routecore"
 	"github.com/agent-guide/agent-gateway/pkg/llm/provider"
+	"github.com/caddyserver/caddy/v2"
+	"github.com/caddyserver/caddy/v2/caddyconfig"
+	"go.uber.org/zap"
 )
 
 func init() {
@@ -48,6 +49,8 @@ type App struct {
 	CredentialRefreshArgs []string `json:"credential_refresh_args,omitempty"`
 	// LLMRoutes lists statically configured gateway LLM route configs from the Caddyfile app block.
 	LLMRoutes []routecore.RouteConfig `json:"llm_routes,omitempty"`
+	// ACP configures the shared process pool for all ACP Agents.
+	ACP acp.PoolConfig `json:"acp,omitzero"`
 	// ConnectorEgress controls outbound HTTP API and MCP HTTP/SSE destinations.
 	ConnectorEgress egress.Policy `json:"connector_egress,omitzero"`
 	// Metrics configures observability retention, agent-chain governance and OTLP.
@@ -73,6 +76,9 @@ func (App) CaddyModule() caddy.ModuleInfo {
 
 // Provision sets up the app.
 func (a *App) Provision(ctx caddy.Context) (provisionErr error) {
+	if err := a.ACP.Validate(); err != nil {
+		return err
+	}
 	if err := a.ConnectorEgress.Validate(); err != nil {
 		return err
 	}
@@ -127,6 +133,7 @@ func (a *App) Provision(ctx caddy.Context) (provisionErr error) {
 	if err := a.agentGateway.Bootstrap(ctx, runtimegateway.BootstrapOptions{
 		ExtensionRegistry: registry, Distribution: assembly, EventPublisher: a.usageService,
 		HTTPClientObserver:   a.usageService.HTTPClientObserver,
+		ACP:                  a.ACP,
 		ConnectorEgress:      a.ConnectorEgress,
 		StaticLLMRoutes:      a.LLMRoutes,
 		StaticProviderModels: a.ProviderModels,
@@ -182,7 +189,7 @@ func (a *App) Provider(name string) (provider.Provider, bool) {
 
 // Validate validates the app configuration.
 func (a *App) Validate() error {
-	return nil
+	return a.ACP.Validate()
 }
 
 // Start starts the app.
@@ -286,10 +293,22 @@ func (a *App) Cleanup() error {
 
 func (a *App) UnmarshalJSON(data []byte) error {
 	type plain App
-	var p plain
-	if err := strictjson.Decode(data, &p, 64<<20, 256); err != nil {
+	// Accept Caddy duration strings as well as integer nanoseconds.
+	var p struct {
+		plain
+		ACP struct {
+			acp.PoolConfig
+			DefaultIdleTTL caddy.Duration `json:"default_idle_ttl"`
+		} `json:"acp"`
+	}
+	if err := strictjson.DecodeEnvelope(data, &p, 64<<20, 256, "acp"); err != nil {
 		return err
 	}
-	*a = App(p)
+	p.plain.ACP = p.ACP.PoolConfig
+	p.plain.ACP.DefaultIdleTTL = time.Duration(p.ACP.DefaultIdleTTL)
+	if err := p.plain.ACP.Validate(); err != nil {
+		return err
+	}
+	*a = App(p.plain)
 	return nil
 }

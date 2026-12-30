@@ -35,6 +35,11 @@ writers and avoid package-global flags, output state or command pointers.
 selects the 16 MiB default; negative values fail before server/storage startup.
 Keep this host-owned request-byte limit aligned with the Caddy dispatcher setting.
 
+`daemoncmd.ServerOptions.ACP` supplies `--acp-default-idle-ttl`,
+`--acp-default-max-instances` and `--acp-max-total-instances`. Keep their
+defaults and validation aligned with the Caddy app's `acp` block. Invalid
+settings fail before opening storage.
+
 Both hosts read the `acp_launchers` ConfigStore at startup. Online Bundle
 apply sets `acpLaunchers` by ID before Agents, and export includes custom
 launchers. Apply checks ACP Agent launcher references against the built-ins,
