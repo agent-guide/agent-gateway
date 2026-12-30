@@ -24,6 +24,7 @@ type instance struct {
 	// sessionID is the ACP wire ID. The pool tracks ownership separately.
 	sessionID string
 	closed    atomic.Bool
+	closeOnce sync.Once
 
 	meta           sessionMetaCache
 	metaUnsub      func() error
@@ -94,7 +95,7 @@ func newInstance(ctx context.Context, cfg Config, req TurnRequest, permissions *
 	initialized := diagnosticPhase(ctx, "initialize session")
 	if err := inst.initialize(setupCtx, req.FreshSession, observe); err != nil {
 		initialized(err)
-		_ = inst.close()
+		inst.close()
 		return nil, err
 	}
 	if !loading {
@@ -133,15 +134,18 @@ func (i *instance) cancel(ctx context.Context) error {
 	return i.agent.Cancel(ctx, t, i.sessionID)
 }
 
-func (i *instance) close() error {
-	if i == nil || i.t == nil || !i.closed.CompareAndSwap(false, true) {
-		return nil
+func (i *instance) close() {
+	if i == nil || i.t == nil {
+		return
 	}
-	// End the metadata subscription first so its consumer goroutine exits.
-	if i.metaUnsub != nil {
-		_ = i.metaUnsub()
-	}
-	return i.t.Close()
+	// A concurrent pool eviction must wait for a prompt's teardown too.
+	i.closeOnce.Do(func() {
+		i.closed.Store(true)
+		if i.metaUnsub != nil {
+			_ = i.metaUnsub()
+		}
+		_ = i.t.Close()
+	})
 }
 
 func (i *instance) alive() bool {

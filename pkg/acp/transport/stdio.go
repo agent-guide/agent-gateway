@@ -180,6 +180,9 @@ func Open(ctx context.Context, cfg ProcessConfig, handlers Handlers) (Transport,
 	if command == "" {
 		return nil, fmt.Errorf("acp command is required")
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	resolved, err := exec.LookPath(command)
 	if err != nil {
 		return nil, fmt.Errorf("acp command %q not found: %w", command, err)
@@ -235,7 +238,7 @@ func Open(ctx context.Context, cfg ProcessConfig, handlers Handlers) (Transport,
 		err := t.readLoop(stdout)
 		// EOF ends the protocol even if the adapter is still running.
 		// Retire it so pending requests can receive the process exit error.
-		_ = t.Close()
+		t.stop()
 		readDone <- err
 	}()
 	go func() {
@@ -287,7 +290,7 @@ func (t *StdioTransport) RequestWithOrder(ctx context.Context, method string, pa
 	if writeErr != nil {
 		// A closed stdin makes the transport unusable. Let the exit path
 		// finish capturing stdout and stderr before failing the request.
-		_ = t.Close()
+		t.stop()
 	}
 	select {
 	case res := <-ch:
@@ -352,15 +355,27 @@ func (t *StdioTransport) Alive() bool {
 	}
 }
 
+// Close keeps the caller's pool slot occupied until the adapter has exited
+// and outstanding requests have received their terminal result.
 func (t *StdioTransport) Close() error {
-	if t == nil || !t.closing.CompareAndSwap(false, true) {
+	if t == nil {
 		return nil
+	}
+	t.stop()
+	<-t.done
+	return nil
+}
+
+// The read loop and interrupted writes must be able to initiate shutdown
+// without waiting for the read loop itself to finish.
+func (t *StdioTransport) stop() {
+	if !t.closing.CompareAndSwap(false, true) {
+		return
 	}
 	_ = t.in.Close()
 	if t.cmd != nil && t.cmd.Process != nil {
 		_ = t.cmd.Process.Kill()
 	}
-	return nil
 }
 
 func (t *StdioTransport) readLoop(r io.Reader) error {
@@ -497,7 +512,7 @@ func (t *StdioTransport) write(ctx context.Context, msg wireMessage) error {
 	// the connection to unblock the write and prevent later frames using it.
 	aborted := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
-		_ = t.Close()
+		t.stop()
 		close(aborted)
 	})
 	_, err = t.in.Write(append(data, '\n'))

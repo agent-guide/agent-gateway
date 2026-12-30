@@ -95,7 +95,7 @@ func (i *instance) prompt(ctx context.Context, req TurnRequest, emit EventSink) 
 		}
 		if errors.Is(promptErr, acptransport.ErrUpdateOverflow) {
 			stop = ""
-			_ = i.close()
+			i.close()
 		}
 	}()
 	requestCtx, cancelRequest := context.WithCancel(ctx)

@@ -153,7 +153,7 @@ func (m *Manager) CloseScope(scope string) bool {
 	delete(m.instances, scope)
 	inst := item.instance
 	m.mu.Unlock()
-	_ = inst.close()
+	inst.close()
 	return true
 }
 
@@ -489,7 +489,7 @@ func (m *Manager) LoadConfiguredTranscript(ctx context.Context, ownerID string, 
 	// An interrupted replay may still send history. Never forward those
 	// frames to the next prompt on this connection.
 	if err != nil && (replayCtx.Err() != nil || errors.Is(err, acptransport.ErrUpdateOverflow)) {
-		_ = inst.close()
+		inst.close()
 	}
 	return result, err
 }
@@ -638,12 +638,12 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 	}
 	if m.closed() || enforceOwnerFingerprint && !m.ownerFingerprintCurrentLocked(cfg.OwnerID, fingerprint) {
 		m.mu.Unlock()
-		_ = inst.close()
+		inst.close()
 		return nil, fmt.Errorf("%w: owner %q", ErrRuntimeConfigRetired, cfg.OwnerID)
 	}
 	if cfg.MaxInstances > 0 && m.ownerInstanceCountLocked(cfg.OwnerID) >= cfg.MaxInstances {
 		m.mu.Unlock()
-		_ = inst.close()
+		inst.close()
 		return nil, fmt.Errorf("%w: owner %q reached max_instances %d", ErrCapacityExceeded, cfg.OwnerID, cfg.MaxInstances)
 	}
 	m.instances[scope] = &managedInstance{instance: inst, idleTTL: cfg.IdleTTL, lastUsed: time.Now().UTC(), fingerprint: fingerprint}
@@ -864,9 +864,12 @@ func (m *Manager) collectIdleLocked(ownerID, sessionID string, now time.Time) []
 }
 
 func closeInstances(victims []*instance) {
+	// Drain unrelated adapters concurrently so their pipe timeouts do not add up.
+	var wg sync.WaitGroup
 	for _, inst := range victims {
-		_ = inst.close()
+		wg.Go(inst.close)
 	}
+	wg.Wait()
 }
 
 // reusable checks the idle interval preceding the turn taking the scope.

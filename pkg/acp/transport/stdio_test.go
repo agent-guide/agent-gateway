@@ -588,3 +588,28 @@ func TestResponsesAndUpdatesShareWireOrder(t *testing.T) {
 		t.Fatalf("wire order %d, %d, %d", before, seq, after)
 	}
 }
+
+func TestCloseWaitsForProcessExit(t *testing.T) {
+	tr, err := Open(t.Context(), ProcessConfig{
+		Command: os.Args[0],
+		Args:    []string{"-test.run=TestStdioTransportHelper", "--"},
+		Env:     append(os.Environ(), "AGW_ACP_STDIO_HELPER=blocked"),
+	}, Handlers{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdio := tr.(*StdioTransport)
+	for range 2 {
+		if err := tr.Close(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-stdio.done:
+			if stdio.cmd.ProcessState == nil {
+				t.Fatal("process was not reaped")
+			}
+		default:
+			t.Fatal("Close returned before the adapter finished exiting")
+		}
+	}
+}
