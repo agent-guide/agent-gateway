@@ -75,3 +75,6 @@ vendor/
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Local test artifacts
+/tmp/
