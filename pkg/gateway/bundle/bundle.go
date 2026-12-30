@@ -87,18 +87,17 @@ func DecodeYAML(data []byte) (*GatewayBundle, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode gateway bundle yaml: %w", err)
 	}
-	var extensions any
 	if root, ok := raw.(map[string]any); ok {
-		extensions = root["extensions"]
-		delete(root, "extensions")
-	}
-	expanded, err := expandEnvValue(raw)
-	if err != nil {
-		return nil, err
-	}
-	if root, ok := expanded.(map[string]any); ok {
-		if extensions != nil {
-			root["extensions"] = extensions
+		// Keep all spellings, including nulls, for duplicate detection.
+		// Only the extension registry can expand config after classifying secrets.
+		for key, value := range root {
+			if strings.EqualFold(key, "extensions") {
+				continue
+			}
+			root[key], err = expandEnvValue(value)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if _, exists := root["providerTypes"]; exists {
 			return nil, fmt.Errorf("providerTypes is not supported in GatewayBundle; configure provider types at gateway startup")
@@ -136,7 +135,7 @@ func DecodeYAML(data []byte) (*GatewayBundle, error) {
 		}
 	}
 
-	jsonBytes, err := json.Marshal(expanded)
+	jsonBytes, err := json.Marshal(raw)
 	if err != nil {
 		return nil, fmt.Errorf("encode gateway bundle intermediate json: %w", err)
 	}

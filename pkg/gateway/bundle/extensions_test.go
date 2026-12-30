@@ -3,10 +3,11 @@ package bundle
 import (
 	"context"
 	"encoding/json"
-	"github.com/agent-guide/agent-gateway/pkg/extension"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/agent-guide/agent-gateway/pkg/extension"
 )
 
 type resource struct{}
@@ -84,5 +85,19 @@ func TestStaticBundleRejectsExtensionsBeforeSchemaValidation(t *testing.T) {
 	b := &GatewayBundle{APIVersion: APIVersionV1Alpha1, Kind: KindGatewayBundle, Extensions: []extension.Envelope{}}
 	if err := b.ValidateForStaticConfig(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestExtensionFieldCasingPreservesDeferredExpansion(t *testing.T) {
+	t.Setenv("AGW_BUNDLE_TOKEN", "sensitive")
+	for _, field := range []string{"extensions", "Extensions", "EXTENSIONS"} {
+		data := field + `: [{module_id: example.fixture.secret, schema_version: 1, config: {token: '${AGW_BUNDLE_TOKEN}'}}]`
+		b, err := DecodeYAML([]byte(data))
+		if err != nil || len(b.Extensions) != 1 || !strings.Contains(string(b.Extensions[0].Config), "${AGW_BUNDLE_TOKEN}") {
+			t.Errorf("%s: extension config changed before secret classification, err=%v", field, err)
+		}
+	}
+	if _, err := DecodeYAML([]byte("extensions: null\nExtensions: []")); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("null field masked duplicate extensions: %v", err)
 	}
 }
