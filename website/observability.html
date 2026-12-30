@@ -105,7 +105,7 @@
               <td><span class="tag">builtin</span></td>
               <td class="mono-cell">report-writer</td>
               <td class="mono-cell">turn · plan-execute</td>
-              <td class="num">31,908 / 4,551</td>
+              <td class="num">—</td>
               <td class="num"><span class="ok-dot"></span>18.7s</td>
             </tr>
             <tr>
@@ -113,7 +113,7 @@
               <td><span class="tag">acp</span></td>
               <td class="mono-cell">codex-dev</td>
               <td class="mono-cell">turn · session 7f3a</td>
-              <td class="num">12,050 / 2,340</td>
+              <td class="num">—</td>
               <td class="num"><span class="err-dot"></span>timeout</td>
             </tr>
             <tr>
@@ -127,6 +127,7 @@
           </tbody>
         </table>
       </div>
+      <p class="pipeline-caption" style="margin-top: 10px; margin-bottom: 0;">Illustrative sample — builtin turn events record steps and latency while token usage lives in attributed LLM events; missing upstream usage is never synthesized.</p>
 
       <div class="card-grid" style="margin-top: 28px;">
         <div class="card">
@@ -206,7 +207,7 @@
           <span class="kicker">actions</span>
           <h3>Permission gates</h3>
           <ul>
-            <li>Deny by default; auto-approve where safe; interactive human approval where it counts</li>
+            <li>ACP defaults to <code>deny</code>; builtin defaults to <code>auto_approve</code> (no <code>deny</code> mode). Both support interactive human approval where it counts</li>
             <li>Unanswered requests time out to denial</li>
             <li>Permission requests, resumptions, cancellations, and expiries share correlation ids; a dedicated compliance audit ledger remains roadmap work</li>
           </ul>

@@ -3,19 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AgentGuide — Coding Agent 的自托管控制点</title>
-<meta name="description" content="通过一个自托管网关，统一运行和治理 Codex、OpenCode、A2A Agent、LLM 与 MCP/HTTP API 工具。">
+<title>AgentGuide — 面向 Agent、模型与工具的自托管 AI 网关</title>
+<meta name="description" content="通过一个开源 Apache-2.0 Go 网关，统一运行和治理 Codex、OpenCode、A2A Agent、Builtin Agent、LLM 与 MCP/HTTP API 工具。">
 <link rel="canonical" href="https://agentguide.online/zh/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="AgentGuide">
 <meta property="og:locale" content="zh_CN">
 <meta property="og:locale:alternate" content="en_US">
-<meta property="og:title" content="AgentGuide — Coding Agent 的自托管控制点">
-<meta property="og:description" content="通过一个自托管网关，统一运行和治理 Codex、OpenCode、A2A Agent、LLM 与 MCP/HTTP API 工具。">
+<meta property="og:title" content="AgentGuide — 面向 Agent、模型与工具的自托管 AI 网关">
+<meta property="og:description" content="通过一个开源 Apache-2.0 Go 网关，统一运行和治理 Codex、OpenCode、A2A Agent、Builtin Agent、LLM 与 MCP/HTTP API 工具。">
 <meta property="og:url" content="https://agentguide.online/zh/">
 <meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="AgentGuide — Coding Agent 的自托管控制点">
-<meta name="twitter:description" content="通过一个自托管网关，统一运行和治理 Codex、OpenCode、A2A Agent、LLM 与 MCP/HTTP API 工具。">
+<meta name="twitter:title" content="AgentGuide — 面向 Agent、模型与工具的自托管 AI 网关">
+<meta name="twitter:description" content="通过一个开源 Apache-2.0 Go 网关，统一运行和治理 Codex、OpenCode、A2A Agent、Builtin Agent、LLM 与 MCP/HTTP API 工具。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -50,12 +50,13 @@
   <section class="hero">
     <div class="wrap hero-grid">
       <div>
-        <p class="eyebrow">Coding Agent 的自托管控制点</p>
-        <h1>统一运行和治理 <em>Coding Agent</em>、模型与工具。</h1>
+        <p class="eyebrow">面向 Agent、模型与工具的自托管控制平面</p>
+        <h1>统一运行和治理 <em>Agent</em>、模型与工具。</h1>
         <p class="lede">
-          AgentGuide 使用开源 Agent Gateway，把 Codex、OpenCode、builtin Agent
-          和远程 A2A Agent 放在受保护的路由后运行，同时治理经过同一网关的 LLM
-          与 MCP 流量。
+          基于 Apache-2.0 协议的 Go 开源网关（提供 Caddy 形态 <code>agw</code>
+          与独立守护进程 <code>agwd</code>），把 Codex、OpenCode、builtin Agent
+          和远程 A2A Agent 放到受保护的路由后，在同一控制平面下治理 LLM 与
+          MCP/HTTP API 流量。
         </p>
         <div class="cta-row">
           <a class="btn btn-primary" href="https://github.com/agent-guide/agent-gateway/blob/v0.7.3/README.zh-CN.md#无需模型-provider-key-即可试用">无需模型 Key 试用</a>
@@ -144,7 +145,8 @@
       <p class="lede">
         v0.7.3 Compose 演示不需要模型提供商密钥。它创建受 VirtualKey
         保护的 HTTP Agent 路由，调用确定性的 A2A fixture，持久化交互记录，
-        并暴露请求计数器。
+        并暴露请求计数器。（本站能力说明基于最新仓库源码；HTTP API Connector
+        与显式模型资源等新特性请基于当前源码或新预览版体验。）
       </p>
       <div class="card-grid cols-2">
         <div class="card">
@@ -203,17 +205,60 @@ agentgateway_usage_requests_total{route_kind="agent",runtime_type="http"} 1</pre
           <span class="kicker">运行</span>
           <h3>通过一套受治理 API 暴露 Agent</h3>
           <p>
-            builtin、ACP 和 HTTP/A2A Runtime 使用同一套 AgentRoute 契约。Builtin
-            Topology 在一次请求绑定的 Turn 内组合角色；跨独立 Agent 的持久任务与
-            交接仍属于路线图。
+            builtin、ACP 和 HTTP/A2A Runtime 共用同一套 AgentRoute 契约：
+            Builtin Topology 在单次请求内组合角色，ACP 提供编码 Agent 进程池，
+            HTTP Agent 支持原生 A2A 1.0 代理入口。
           </p>
           <a class="more" href="agents.html">Agent 运行时 →</a>
         </div>
       </div>
       <p style="margin-top: 28px; font-size: 0.95rem;">
         AgentGuide 不是又一个 Agent 框架 —— 它从外部治理兼容的 Agent，同时保留其独立实现。
-        <a href="why.html">与 LangGraph、AutoGen 等框架的关系 →</a>
+        <a href="why.html">查看与 Agent 框架及 LLM 网关的对比 →</a>
       </p>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap">
+      <p class="eyebrow">核心工程差异化</p>
+      <h2>为高保真协议与 Fail-Closed 控制而设计。</h2>
+      <p class="lede">
+        AgentGuide 在转发请求前检查上游是否支持所需的协议特性。
+        删除已存储的路由时，网关在同一事务内撤销对应的 VirtualKey 授权。
+        Bundle 中的变更则逐项生效。
+      </p>
+      <div class="card-grid">
+        <div class="card">
+          <span class="kicker">协议保真</span>
+          <h3>AST 级能力感知路由</h3>
+          <p>
+            保留原生方言状态并支持校验后的原生透传，将 OpenAI
+            <code>function.strict</code> 请求路由到支持该能力的候选，
+            对 Responses 工具命名空间进行可逆扁平化并保留同名工具。
+            若 OpenAI Responses 流结束时缺少终止事件，或 <code>openai</code> 提供商的
+            Chat Completions 流结束时缺少 <code>finish_reason</code>，网关会将该次请求记录为失败。
+          </p>
+        </div>
+        <div class="card">
+          <span class="kicker">控制平面安全</span>
+          <h3>默认 Fail-Closed 的一致性</h3>
+          <p>
+            对于 VirtualKey 写入、<code>runtime.builtin</code> 配置和审批决定，
+            Admin API 拒绝未知字段和重复字段，判断重名时忽略大小写。
+            删除路由时，网关在同一事务内撤销相关授权，并禁用失去最后一项授权的密钥。
+            管理员可检查并恢复结果未确认的 Agent、Provider 和 Connector 变更。
+          </p>
+        </div>
+        <div class="card">
+          <span class="kicker">轻量运行时</span>
+          <h3>单二进制部署，路由匹配零数据库查询</h3>
+          <p>
+            提供 Caddy 模块形态 <code>agw</code> 与独立守护进程 <code>agwd</code>，
+            内置 SQLite 并配套 <code>agwctl</code>。网关直接使用内存中已验证的路由快照匹配请求。
+          </p>
+        </div>
+      </div>
     </div>
   </section>
 

@@ -84,7 +84,8 @@
           <li><b>LogicalModels</b> Expose aliases such as <code>chat-default</code>; candidate selection, scheduling, and fallback belong to the logical model.</li>
           <li><b>ProviderModels</b> Publish explicit upstream model bindings from one Provider, using their real model names.</li>
           <li><b>Model catalog</b> Discover upstream model capabilities and adjust them per logical candidate. Client model lists show only route-visible names.</li>
-          <li><b>Protocol adapters</b> OpenAI Chat/Responses, Anthropic Messages, and Claude Code ingress; capability checks select compatible candidates. Responses tool namespaces retain distinct identities across supported conversions.</li>
+          <li><b>Protocol adapters</b> OpenAI Chat/Responses, Anthropic Messages, and Claude Code ingress; AST-derived atomic feature checks select compatible candidates (including <code>openai.chat.strict_tools</code>). Same-dialect calls support validated native relay while keeping <code>ProtocolState</code> intact.</li>
+          <li><b>Responses tool compatibility</b> Preserves distinct tool identities across Responses function namespaces (native or deterministic reversible flattening). Responses-via-Chat emulates unscoped <code>custom</code> tools (including Codex <code>apply_patch</code>); grammar tools reject by default unless <code>options.responses_custom_tool_grammar: "prompt"</code> is set (instruction-only, without native grammar constrained decoding or validation).</li>
         </ul>
       </div>
 
@@ -102,7 +103,7 @@
           <li><b>Credential pool</b> Multiple credentials per provider with selection state and scheduling.</li>
           <li><b>CLI subscription auth</b> Sign in through the separately installed agw-auth companion; the gateway invokes an external refresher for expiring OAuth credentials.</li>
           <li><b>Virtual keys</b> Consumers never see upstream secrets — issue, rotate, and revoke gateway-owned keys per app or team.</li>
-          <li><b>Fail-closed auth</b> Routes can require a virtual key; unauthenticated traffic never reaches a provider.</li>
+          <li><b>Route authentication</b> Set <code>require_virtual_key</code> to <code>true</code> to reject requests without a valid, authorized key before they reach a provider. Routes with this setting disabled skip the key check.</li>
         </ul>
       </div>
 
@@ -148,9 +149,14 @@
           <h3>Controlled HTTP execution</h3>
           <p>
             HTTP tools use scoped credentials, schema validation, egress policy,
-            concurrency limits, and deadlines. The default allows public HTTPS;
-            internal destinations need an explicit host policy. Calls are not retried
-            automatically, and uncertain POST outcomes are reported to the caller.
+            concurrency limits, and deadlines. Connector destinations are trusted
+            by default (<code>unrestricted</code>, including HTTP and internal
+            addresses); set host <code>connector_egress</code> mode to
+            <code>public_only</code> to restrict HTTP API and MCP HTTP/SSE to
+            public HTTPS 443 plus exact <code>allow_origin</code> (Caddyfile) /
+            <code>allow_origins</code> (JSON) exceptions.
+            Calls are not retried automatically, and uncertain POST outcomes are
+            reported to the caller.
           </p>
         </div>
         <div class="card">
@@ -165,7 +171,36 @@
           </p>
         </div>
       </div>
-      <a class="more" href="https://github.com/agent-guide/agent-gateway/blob/main/docs/guides/http-api-connectors.md">Configure an HTTP API tool →</a>
+      <div class="code-block"><pre><span class="c"># Expose an existing REST API as a governed MCP tool (no MCP server needed)</span>
+<span class="c"># Provision api_key credential "orders-token" (scope: connector:order-api) separately</span>
+<span class="k">apiVersion</span>: gateway.agw/v1alpha1
+<span class="k">kind</span>: GatewayBundle
+<span class="k">connectors</span>:
+  - <span class="k">id</span>: order-api
+    <span class="k">name</span>: Order API
+    <span class="k">type</span>: http_api
+    <span class="k">http_api</span>:
+      <span class="k">base_url</span>: ${ORDERS_API_URL}
+      <span class="k">auth</span>: { <span class="k">type</span>: bearer, <span class="k">credential_ref</span>: orders-token }
+      <span class="k">tools</span>:
+        - <span class="k">name</span>: get_order
+          <span class="k">description</span>: Look up order status by order ID
+          <span class="k">input_schema</span>:
+            <span class="k">type</span>: object
+            <span class="k">properties</span>: { <span class="k">order_id</span>: { <span class="k">type</span>: string, <span class="k">minLength</span>: 1 } }
+            <span class="k">required</span>: [order_id]
+            <span class="k">additionalProperties</span>: false
+          <span class="k">request</span>:
+            <span class="k">method</span>: GET
+            <span class="k">path</span>: /orders/{order_id}
+            <span class="k">path_params</span>: { <span class="k">order_id</span>: { <span class="k">argument</span>: order_id } }
+          <span class="k">response</span>: { <span class="k">select</span>: /data }
+<span class="k">mcpRoutes</span>:
+  - <span class="k">id</span>: orders-tools
+    <span class="k">connector_id</span>: order-api
+    <span class="k">match_policy</span>: { <span class="k">path_prefix</span>: /mcp/orders }
+    <span class="k">auth_policy</span>: { <span class="k">require_virtual_key</span>: true }</pre></div>
+      <p style="margin-top: 18px;"><a class="more" href="https://github.com/agent-guide/agent-gateway/blob/main/docs/guides/http-api-connectors.md">Configure an HTTP API tool →</a></p>
     </div>
   </section>
 
@@ -213,7 +248,8 @@
           <li><b>agwctl apply</b> Push a full desired-state bundle in one command.</li>
           <li><b>agwctl validate</b> Catch broken references and invalid definitions before they ship.</li>
           <li><b>agwctl export</b> Snapshot live config for review, diff, and backup.</li>
-          <li><b>Configuration recovery</b> Inspect and recover unconfirmed Agent, Provider, and Connector mutations. Offline repair supports explicit backed-up changes when invalid configuration prevents startup.</li>
+          <li><b>Strict validation &amp; atomic revocation</b> For VirtualKey writes, <code>runtime.builtin</code> settings, and permission decisions, the Admin API rejects unknown fields and duplicates, including names that differ only in case. A single SQLite transaction deletes the route, revokes its VirtualKey grants, and disables keys that lose their last grant.</li>
+          <li><b>Configuration recovery</b> Unconfirmed Agent, Provider, and Connector mutations fence writes and new executions behind a recovery gate (<code>GET .../mutation</code>, <code>POST .../recover</code>); route publication refresh failures retain the last validated generation. Offline repair backs up and applies explicit fixes when invalid config prevents startup.</li>
         </ul>
       </div>
     </div>

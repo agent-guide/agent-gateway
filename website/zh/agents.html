@@ -87,7 +87,7 @@
           <li><b>结构性治理</b> builtin 模型调用走所选 LLM 路由，声明的 MCP 与 HTTP 工具通过受治理的 Connector 执行；自定义 Go 工厂仍属于受信任代码。</li>
           <li><b>fail-closed 限制</b> 按 agent 的并发上限与轮次超时直接拒绝而非排队；每一轮都有 panic 隔离。</li>
           <li><b>能力感知的"大脑"</b> 带工具的节点只绑定支持工具调用的模型；plan-execute 各角色可各配模型 —— 便宜的做规划，强的做执行。</li>
-          <li><b>会话连续性</b> 同会话的轮次安全串行，进行中的对话绝不会被容量驱逐清掉历史。</li>
+          <li><b>会话连续性</b> 同会话的轮次安全串行，进行中或等待审批的对话不会被容量驱逐清掉历史；会话保存在内存中（重启清空，1 小时空闲 TTL，单会话上限 200 条消息 / 4 MiB）。</li>
           <li><b>检查点审批</b> 交互式 MCP 调用挂起时不占槽位，恢复后沿用稳定 run 身份，并通过 link 关联 trace 分段。</li>
           <li><b>运行控制</b> 对瞬态模型故障进行节点级重试，并可强制取消或优雅停止在途轮次。</li>
           <li><b>上下文中间件</b> 可选摘要、裁减、工具搜索、内联 skill、plan task 与虚拟 AGENTS.md 指引。</li>
@@ -176,7 +176,7 @@
       <h2>你的 Agent 资产，登记在册、产品化输出。</h2>
       <p class="lede">
         大多数组织答不上来"我们有哪些 agent、谁能调用它们？"
-        AgentGuide 让这两个问题变得无聊：一个盘点所有 agent 的注册中心，
+        AgentGuide 让这两个问题一目了然：一个盘点所有 agent 的注册中心，
         和一套把 agent 发布成受治理 API 产品的路由。
       </p>
 
@@ -185,7 +185,7 @@
           <span class="kicker">agent registry</span>
           <h3>一份完整的 agent 资产清单</h3>
           <p>
-            每个 agent —— builtin、ACP 或 HTTP —— 都是有声明式管理形态的注册对象：
+            每个 agent —— builtin、ACP 或 HTTP —— 都是具有清晰声明式配置的注册对象：
             关联的模型与 Connector 资源、入口路由、策略和健康状态。builtin 定义还会在执行时
             强制使用所选模型路由与工具。通过 Admin API 与 agwctl 可查询这些信息。
           </p>
@@ -204,7 +204,7 @@
           <h3>像发布 API 一样发布 Agent</h3>
           <p>
             统一且与运行时无关的 AgentRoute 之后，builtin、ACP 或 HTTP agent 是一个有稳定端点的内部能力：消费方拿到一个 URL 和一把虚拟密钥；
-            你保有版本化的定义、按消费方的计量，以及一处吊销访问的权力。
+            你保有声明式、可导出的定义（可配合 Bundle 纳入 Git 版本控制），以及按消费方的计量和一处吊销访问的权力。
             像交付服务一样向内部团队交付 agent。
           </p>
         </div>
@@ -323,12 +323,14 @@
       <p class="lede">
         重要的 agent 操作 —— 写文件、跑命令、碰生产 —— 都可以要求人来拍板。
         权限请求实时推送给运营者、经 API 裁决；没有回应就等于拒绝，永远如此。
-        默认拒绝，安全处自动批准，关键处必须问人。
+        ACP 默认 <code>deny</code>（另支持 <code>interactive</code> 与
+        <code>auto_approve</code>）；builtin 默认 <code>auto_approve</code>，
+        可设为 <code>interactive</code>（无 <code>deny</code> 模式）。
       </p>
       <div class="chip-row">
-        <span class="chip">deny（默认）</span>
+        <span class="chip">ACP：deny（默认）</span>
+        <span class="chip">builtin：auto_approve（默认）</span>
         <span class="chip chip-accent">交互式审批</span>
-        <span class="chip">auto-approve</span>
         <span class="chip">超时即拒（fail-closed）</span>
         <span class="chip">请求生命周期可关联</span>
       </div>

@@ -3,19 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AgentGuide — Self-hosted control point for coding agents</title>
-<meta name="description" content="Run and govern Codex, OpenCode, A2A agents, LLMs, and MCP/HTTP API tools through one self-hosted gateway.">
+<title>AgentGuide — Self-hosted AI gateway for agents, models, and tools</title>
+<meta name="description" content="Run and govern Codex, OpenCode, A2A agents, builtin agents, LLMs, and MCP/HTTP API tools through one Apache-2.0 Go gateway.">
 <link rel="canonical" href="https://agentguide.online/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="AgentGuide">
 <meta property="og:locale" content="en_US">
 <meta property="og:locale:alternate" content="zh_CN">
-<meta property="og:title" content="AgentGuide — Self-hosted control point for coding agents">
-<meta property="og:description" content="Run and govern Codex, OpenCode, A2A agents, LLMs, and MCP/HTTP API tools through one self-hosted gateway.">
+<meta property="og:title" content="AgentGuide — Self-hosted AI gateway for agents, models, and tools">
+<meta property="og:description" content="Run and govern Codex, OpenCode, A2A agents, builtin agents, LLMs, and MCP/HTTP API tools through one Apache-2.0 Go gateway.">
 <meta property="og:url" content="https://agentguide.online/">
 <meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="AgentGuide — Self-hosted control point for coding agents">
-<meta name="twitter:description" content="Run and govern Codex, OpenCode, A2A agents, LLMs, and MCP/HTTP API tools through one self-hosted gateway.">
+<meta name="twitter:title" content="AgentGuide — Self-hosted AI gateway for agents, models, and tools">
+<meta name="twitter:description" content="Run and govern Codex, OpenCode, A2A agents, builtin agents, LLMs, and MCP/HTTP API tools through one Apache-2.0 Go gateway.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -50,12 +50,13 @@
   <section class="hero">
     <div class="wrap hero-grid">
       <div>
-        <p class="eyebrow">Self-hosted control point for coding agents</p>
-        <h1>Run and govern <em>coding agents</em>, models, and tools.</h1>
+        <p class="eyebrow">Self-hosted AI gateway &amp; agent control plane</p>
+        <h1>Run and govern <em>agents</em>, models, and tools.</h1>
         <p class="lede">
-          AgentGuide uses the open-source Agent Gateway to run Codex, OpenCode,
-          builtin agents, and remote A2A agents behind protected routes — while
-          governing the LLM and MCP traffic that crosses the same gateway.
+          An Apache-2.0 Go gateway (Caddy-based <code>agw</code> or standalone
+          <code>agwd</code>) to run Codex, OpenCode, builtin agents, and remote
+          A2A agents behind protected routes — while governing the LLM and
+          MCP/HTTP API traffic that crosses the same control plane.
         </p>
         <div class="cta-row">
           <a class="btn btn-primary" href="https://github.com/agent-guide/agent-gateway/blob/v0.7.3/docs/getting-started/first-run.md">Try without a provider key</a>
@@ -145,6 +146,9 @@
         The v0.7.3 Compose walkthrough needs no model-provider key. It creates a
         VirtualKey-protected HTTP Agent route, calls the deterministic A2A
         fixture, persists the interaction, and exposes the request counter.
+        (Feature descriptions across this site track current repository source;
+        newer features such as HTTP API Connectors and explicit model resources
+        require building from source or a newer preview.)
       </p>
       <div class="card-grid cols-2">
         <div class="card">
@@ -207,8 +211,9 @@ agentgateway_usage_requests_total{route_kind="agent",runtime_type="http"} 1</pre
           <h3>Expose agents through one governed API</h3>
           <p>
             Use one AgentRoute contract for builtin, ACP, and HTTP/A2A runtimes.
-            Builtin topologies compose roles inside one request-bound turn; durable
-            tasks and hand-offs across independent agents remain roadmap work.
+            Builtin topologies compose roles inside one request-bound turn, ACP
+            runs pooled coding-agent processes, and HTTP agents support native
+            A2A 1.0 proxy ingress.
           </p>
           <a class="more" href="agents.html">Agent runtimes →</a>
         </div>
@@ -216,8 +221,55 @@ agentgateway_usage_requests_total{route_kind="agent",runtime_type="http"} 1</pre
       <p style="margin-top: 28px; font-size: 0.95rem;">
         Not another agent framework — AgentGuide governs compatible agents from
         the outside while their implementation stays separate.
-        <a href="why.html">How it relates to LangGraph, AutoGen &amp; co →</a>
+        <a href="why.html">How it compares to frameworks &amp; LLM gateways →</a>
       </p>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap">
+      <p class="eyebrow">Engineering differentiators</p>
+      <h2>Built for protocol fidelity and fail-closed control.</h2>
+      <p class="lede">
+        AgentGuide checks protocol requirements before sending a request upstream.
+        When you delete a stored route, the gateway revokes its VirtualKey grants
+        in the same transaction. Bundle updates apply one resource at a time.
+      </p>
+      <div class="card-grid">
+        <div class="card">
+          <span class="kicker">Protocol fidelity</span>
+          <h3>AST-level capability routing</h3>
+          <p>
+            Preserves native dialect state with validated relay, routes OpenAI
+            <code>function.strict</code> requests only to capable providers, and
+            reversibly flattens Responses tool namespaces without deduplication.
+            The gateway records a failure when an OpenAI Responses stream ends
+            without a terminal event or a Chat Completions stream from the
+            <code>openai</code> provider ends without a <code>finish_reason</code>.
+          </p>
+        </div>
+        <div class="card">
+          <span class="kicker">Control-plane safety</span>
+          <h3>Fail-closed by construction</h3>
+          <p>
+            For VirtualKey writes, <code>runtime.builtin</code> settings, and
+            permission decisions, the Admin API rejects unknown fields and
+            duplicates, including names that differ only in case. Deleting a
+            route atomically revokes its grants and disables keys that lose their
+            last grant. Operators can inspect and recover unconfirmed Agent,
+            Provider, and Connector changes.
+          </p>
+        </div>
+        <div class="card">
+          <span class="kicker">Lightweight runtime</span>
+          <h3>Single binary, zero database queries for route matching</h3>
+          <p>
+            Deploy as Caddy module <code>agw</code> or standalone daemon
+            <code>agwd</code> with embedded SQLite and <code>agwctl</code>.
+            The gateway matches requests against validated route snapshots in memory.
+          </p>
+        </div>
+      </div>
     </div>
   </section>
 

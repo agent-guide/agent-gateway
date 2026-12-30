@@ -164,7 +164,71 @@
           </ul>
         </div>
       </div>
-      <p style="margin-top: 24px;"><a class="more" href="https://github.com/agent-guide/agent-gateway/blob/main/docs/reference/capabilities.md">Review the evaluated capability matrix →</a></p>
+      <div class="table-scroll">
+        <table class="compare-table">
+          <thead>
+            <tr>
+              <th>Capability</th>
+              <th>AgentGuide<br>(Community source)</th>
+              <th>LiteLLM</th>
+              <th>Kong AI Gateway</th>
+              <th>Prisma AIRS AI Gateway<br>(formerly Portkey)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Coding-agent pooling (ACP)</td>
+              <td><span class="tag tag-good">Built in</span><br>codex-acp, OpenCode, custom launchers</td>
+              <td>Not primary focus</td>
+              <td>Not primary focus</td>
+              <td>Not primary focus</td>
+            </tr>
+            <tr>
+              <td>Agent Turn + A2A 1.0 ingress</td>
+              <td><span class="tag tag-good">Built in</span><br>Unified <code>at</code> &amp; governed A2A proxy</td>
+              <td>A2A Protocol Gateway</td>
+              <td>A2A AI policies</td>
+              <td>A2A &amp; Agent Registry</td>
+            </tr>
+            <tr>
+              <td>REST API → MCP tool</td>
+              <td><span class="tag tag-good">Built in</span><br>Schema + egress + lease</td>
+              <td>Built-in <a href="https://docs.litellm.ai/docs/mcp">OpenAPI conversion</a></td>
+              <td><a href="https://developer.konghq.com/plugins/ai-mcp-proxy/"><code>ai-mcp-proxy</code></a> plugin (OpenAPI, requires AI Gateway Enterprise)</td>
+              <td><a href="https://portkey.ai/docs/aigw/product/mcp-gateway/mcp-registry">MCP Registry</a> connects to an existing HTTP MCP server</td>
+            </tr>
+            <tr>
+              <td>Protocol fidelity (<code>cc</code>, strict, namespaces)</td>
+              <td><span class="tag tag-good">AST-checked</span><br>Reversible lowering &amp; native relay</td>
+              <td>Broad translation</td>
+              <td>Gateway policies</td>
+              <td>Gateway policies</td>
+            </tr>
+            <tr>
+              <td>Deployment footprint</td>
+              <td>Single Go binary + SQLite (<code>agw</code> / <code>agwd</code>)</td>
+              <td>Python proxy (+ DB/Redis)</td>
+              <td>Kong / Konnect stack</td>
+              <td>Managed suite / gateway</td>
+            </tr>
+            <tr>
+              <td>Providers, budgets &amp; admin UI</td>
+              <td>11 providers; no budgets or UI</td>
+              <td><span class="tag">Strong fit</span></td>
+              <td>Enterprise ecosystem</td>
+              <td><span class="tag">Strong fit</span></td>
+            </tr>
+            <tr>
+              <td>SSO/RBAC, HA, distributed limits</td>
+              <td><span class="tag tag-dim">Roadmap</span><br>Process-local limiter today</td>
+              <td>Available (enterprise)</td>
+              <td>Available (enterprise)</td>
+              <td>Available (enterprise)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p style="margin-top: 24px;"><a class="more" href="https://github.com/agent-guide/agent-gateway/blob/main/docs/reference/capabilities.md">Review the v0.7.3 evaluated capability matrix →</a></p>
     </div>
   </section>
 

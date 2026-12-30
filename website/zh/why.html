@@ -158,7 +158,71 @@
           </ul>
         </div>
       </div>
-      <p style="margin-top: 24px;"><a class="more" href="https://github.com/agent-guide/agent-gateway/blob/main/docs/reference/capabilities.md">查看经过评估的能力矩阵 →</a></p>
+      <div class="table-scroll">
+        <table class="compare-table">
+          <thead>
+            <tr>
+              <th>能力维度</th>
+              <th>AgentGuide<br>（Community 源码）</th>
+              <th>LiteLLM</th>
+              <th>Kong AI Gateway</th>
+              <th>Prisma AIRS AI Gateway<br>（原 Portkey）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Coding Agent 进程池（ACP）</td>
+              <td><span class="tag tag-good">内置</span><br>codex-acp、OpenCode、自定义 launcher</td>
+              <td>非核心定位</td>
+              <td>非核心定位</td>
+              <td>非核心定位</td>
+            </tr>
+            <tr>
+              <td>Agent Turn + A2A 1.0 入口</td>
+              <td><span class="tag tag-good">内置</span><br>统一 <code>at</code> 与受治理 A2A 代理</td>
+              <td>提供 A2A Protocol Gateway</td>
+              <td>支持 A2A 策略</td>
+              <td>支持 A2A 与 Agent Registry</td>
+            </tr>
+            <tr>
+              <td>REST API 直转 MCP 工具</td>
+              <td><span class="tag tag-good">内置</span><br>Schema + 出站策略 + 租约</td>
+              <td>内置 <a href="https://docs.litellm.ai/docs/mcp">OpenAPI 规范转换</a></td>
+              <td><a href="https://developer.konghq.com/plugins/ai-mcp-proxy/"><code>ai-mcp-proxy</code></a> 插件（OpenAPI，需 AI Gateway 企业版授权）</td>
+              <td>通过 <a href="https://portkey.ai/docs/aigw/product/mcp-gateway/mcp-registry">MCP Registry</a> 接入已有的 HTTP MCP 服务器</td>
+            </tr>
+            <tr>
+              <td>协议保真（<code>cc</code>、strict、命名空间）</td>
+              <td><span class="tag tag-good">AST 校验</span><br>可逆扁平化与校验后原生透传</td>
+              <td>广泛协议转换</td>
+              <td>网关级策略</td>
+              <td>网关级策略</td>
+            </tr>
+            <tr>
+              <td>部署形态与开销</td>
+              <td>Go 单二进制 + 内嵌 SQLite（<code>agw</code> / <code>agwd</code>）</td>
+              <td>Python 服务（常配 DB/Redis）</td>
+              <td>Kong / Konnect 体系</td>
+              <td>托管套件 / 网关</td>
+            </tr>
+            <tr>
+              <td>Provider 目录、预算与 UI</td>
+              <td>11 种 Provider；无预算与 UI</td>
+              <td><span class="tag">优势明显</span></td>
+              <td>企业插件生态</td>
+              <td><span class="tag">优势明显</span></td>
+            </tr>
+            <tr>
+              <td>SSO/RBAC、HA、分布式限流</td>
+              <td><span class="tag tag-dim">路线图</span><br>当前限流为进程内</td>
+              <td>企业版提供</td>
+              <td>企业版提供</td>
+              <td>企业版提供</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p style="margin-top: 24px;"><a class="more" href="https://github.com/agent-guide/agent-gateway/blob/main/docs/reference/capabilities.md">查看 v0.7.3 评估能力矩阵 →</a></p>
     </div>
   </section>
 

@@ -81,7 +81,8 @@
           <li><b>LogicalModel</b> 可暴露 <code>chat-default</code> 等别名，候选选择、调度和回退由逻辑模型管理。</li>
           <li><b>ProviderModel</b> 显式发布同一 Provider 下的具体上游绑定，使用真实模型名。</li>
           <li><b>模型目录</b> 发现上游模型能力，并按逻辑模型候选调整能力。客户端模型列表只返回路由已暴露的名称。</li>
-          <li><b>协议适配</b> 支持 OpenAI Chat/Responses、Anthropic Messages 与 Claude Code 入口，按能力筛选候选；受支持的 Responses 转换保留工具命名空间内的独立身份。</li>
+          <li><b>协议适配</b> 支持 OpenAI Chat/Responses、Anthropic Messages 与 Claude Code 入口，按 AST 派生的原子特征筛选候选（含 <code>openai.chat.strict_tools</code>）；同方言请求保留 <code>ProtocolState</code> 并支持经校验的原生透传。</li>
+          <li><b>Responses 工具兼容</b> 在支持的转换中保留工具命名空间内的独立身份（原生或确定性可逆扁平化）；Responses-via-Chat 支持模拟无作用域 <code>custom</code> 工具（含 Codex <code>apply_patch</code>），grammar 工具默认拒绝，需显式开启 <code>options.responses_custom_tool_grammar: "prompt"</code>（仅转为模型指令，无原生语法约束解码或校验）。</li>
         </ul>
       </div>
 
@@ -98,7 +99,7 @@
           <li><b>凭据池</b> 每个提供商多条凭据，带选择状态与调度。</li>
           <li><b>CLI 订阅登录</b> 通过独立安装的 agw-auth 配套工具登录；OAuth 凭据接近过期时，网关调用外部刷新器。</li>
           <li><b>虚拟密钥</b> 消费方永远接触不到上游密钥 —— 按应用或团队签发、轮换、吊销网关自有密钥。</li>
-          <li><b>fail-closed 鉴权</b> 路由可强制要求虚拟密钥；未鉴权的流量到不了任何提供商。</li>
+          <li><b>路由鉴权</b> 将 <code>require_virtual_key</code> 设为 <code>true</code> 后，网关会在转发前拒绝缺少有效授权密钥的请求。未启用此设置的路由会跳过虚拟密钥检查。</li>
         </ul>
       </div>
 
@@ -143,8 +144,10 @@
           <h3>受控的 HTTP 执行</h3>
           <p>
             HTTP 工具使用专属凭据、Schema 校验、出站策略、并发限制和调用期限。
-            默认允许公网 HTTPS，内网目标需显式配置宿主策略。
-            请求不会自动重试，POST 结果不确定时会明确告知调用方。
+            默认模式为 <code>unrestricted</code>（信任管理员配置的目标，含 HTTP 与内网地址）；
+            如需出站隔离，可显式将宿主 <code>connector_egress</code> 设为
+            <code>public_only</code>，将 HTTP API 与 MCP HTTP/SSE 限制为公网 HTTPS 443
+            及精确的 <code>allow_origin</code>（Caddyfile）/ <code>allow_origins</code>（JSON）例外。请求不会自动重试，POST 结果不确定时会明确告知调用方。
           </p>
         </div>
         <div class="card">
@@ -158,7 +161,36 @@
           </p>
         </div>
       </div>
-      <a class="more" href="https://github.com/agent-guide/agent-gateway/blob/main/docs/guides/http-api-connectors.md">配置 HTTP API 工具 →</a>
+      <div class="code-block"><pre><span class="c"># 将现有 REST API 发布为受治理的 MCP 工具（无需额外 MCP 服务）</span>
+<span class="c"># 需单独预置 api_key 凭据 "orders-token"（scope：connector:order-api），否则处于 unready 状态</span>
+<span class="k">apiVersion</span>: gateway.agw/v1alpha1
+<span class="k">kind</span>: GatewayBundle
+<span class="k">connectors</span>:
+  - <span class="k">id</span>: order-api
+    <span class="k">name</span>: Order API
+    <span class="k">type</span>: http_api
+    <span class="k">http_api</span>:
+      <span class="k">base_url</span>: ${ORDERS_API_URL}
+      <span class="k">auth</span>: { <span class="k">type</span>: bearer, <span class="k">credential_ref</span>: orders-token }
+      <span class="k">tools</span>:
+        - <span class="k">name</span>: get_order
+          <span class="k">description</span>: Look up order status by order ID
+          <span class="k">input_schema</span>:
+            <span class="k">type</span>: object
+            <span class="k">properties</span>: { <span class="k">order_id</span>: { <span class="k">type</span>: string, <span class="k">minLength</span>: 1 } }
+            <span class="k">required</span>: [order_id]
+            <span class="k">additionalProperties</span>: false
+          <span class="k">request</span>:
+            <span class="k">method</span>: GET
+            <span class="k">path</span>: /orders/{order_id}
+            <span class="k">path_params</span>: { <span class="k">order_id</span>: { <span class="k">argument</span>: order_id } }
+          <span class="k">response</span>: { <span class="k">select</span>: /data }
+<span class="k">mcpRoutes</span>:
+  - <span class="k">id</span>: orders-tools
+    <span class="k">connector_id</span>: order-api
+    <span class="k">match_policy</span>: { <span class="k">path_prefix</span>: /mcp/orders }
+    <span class="k">auth_policy</span>: { <span class="k">require_virtual_key</span>: true }</pre></div>
+      <p style="margin-top: 18px;"><a class="more" href="https://github.com/agent-guide/agent-gateway/blob/main/docs/guides/http-api-connectors.md">配置 HTTP API 工具 →</a></p>
     </div>
   </section>
 
@@ -203,7 +235,8 @@
           <li><b>agwctl apply</b> 一条命令推送完整的期望状态。</li>
           <li><b>agwctl validate</b> 在上线前拦住失效引用和非法定义。</li>
           <li><b>agwctl export</b> 快照线上配置，用于评审、diff 和备份。</li>
-          <li><b>配置恢复</b> 巡检并恢复结果未确认的 Agent、Provider 与 Connector 变更；配置阻止启动时，可通过离线工具备份并显式修复。</li>
+          <li><b>字段校验与授权撤销</b> 对于 VirtualKey 写入、<code>runtime.builtin</code> 配置和审批决定，Admin API 拒绝未知字段和重复字段，判断重名时忽略大小写。网关在同一 SQLite 事务内删除路由、撤销相关 VirtualKey 授权，并禁用失去最后一项授权的密钥。</li>
+          <li><b>配置恢复</b> 结果未确认的 Agent、Provider 与 Connector 变更会阻断该资源的写入与新执行，并通过 <code>GET .../mutation</code> 与 <code>POST .../recover</code> 巡检恢复；路由发布刷新失败时则保留上一份已验证快照。配置阻止启动时可通过离线工具备份并显式修复。</li>
         </ul>
       </div>
     </div>

@@ -103,7 +103,7 @@
               <td><span class="tag">builtin</span></td>
               <td class="mono-cell">report-writer</td>
               <td class="mono-cell">turn · plan-execute</td>
-              <td class="num">31,908 / 4,551</td>
+              <td class="num">—</td>
               <td class="num"><span class="ok-dot"></span>18.7s</td>
             </tr>
             <tr>
@@ -111,7 +111,7 @@
               <td><span class="tag">acp</span></td>
               <td class="mono-cell">codex-dev</td>
               <td class="mono-cell">turn · session 7f3a</td>
-              <td class="num">12,050 / 2,340</td>
+              <td class="num">—</td>
               <td class="num"><span class="err-dot"></span>timeout</td>
             </tr>
             <tr>
@@ -125,6 +125,7 @@
           </tbody>
         </table>
       </div>
+      <p class="pipeline-caption" style="margin-top: 10px; margin-bottom: 0;">示意图数据 —— builtin 轮次事件记录步数与时延，Token 用量保存在归因后的 LLM 事件中；上游缺失用量时绝不伪造。</p>
 
       <div class="card-grid" style="margin-top: 28px;">
         <div class="card">
@@ -172,7 +173,7 @@
           <li><b>按 agent 汇总</b> 每个注册 agent 的用量、活动、交互与健康。</li>
           <li><b>Prometheus 暴露</b> 直接抓取网关；趋势与告警交给 Grafana。</li>
           <li><b>OpenTelemetry 导出</b> 通过 OTLP gRPC 或 HTTP 导出重建的交互 span，并可选导出 eino component span。</li>
-          <li><b>保留期控制</b> 可配置的数据保留与自动清理 —— 不吃垮你存储的可观测性。</li>
+          <li><b>保留期控制</b> 可配置的数据保留与自动清理 —— 存储开销可控的可观测性。</li>
         </ul>
       </div>
     </div>
@@ -201,7 +202,7 @@
           <span class="kicker">操作</span>
           <h3>审批门禁</h3>
           <ul>
-            <li>默认拒绝；安全处自动批准；关键处交互式人工审批</li>
+            <li>ACP 默认 <code>deny</code>，builtin 默认 <code>auto_approve</code>（无 <code>deny</code> 模式）；两者均支持关键操作前的交互式人工审批</li>
             <li>未回应的请求超时即拒绝</li>
             <li>权限请求、恢复、取消与过期共享关联标识；专用的合规审计账本仍在路线图上</li>
           </ul>

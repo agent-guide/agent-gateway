@@ -91,7 +91,7 @@
           <li><b>Governed by construction</b> Builtin model calls use selected LLM routes; declared MCP and HTTP tools execute through governed Connectors. Custom Go factories remain trusted code.</li>
           <li><b>Fail-closed limits</b> Per-agent concurrency caps and turn timeouts reject rather than queue; every turn runs under panic containment.</li>
           <li><b>Capability-aware brains</b> Nodes that carry tools only bind tool-capable models; plan-execute roles can each run a different model — a cheap planner, a strong executor.</li>
-          <li><b>Session continuity</b> Same-session turns serialize safely, and a conversation being continued can never lose its history to capacity eviction.</li>
+          <li><b>Session continuity</b> Same-session turns serialize safely, and active or pending-approval conversations are protected from capacity eviction. Sessions are in-memory (cleared on restart, 1-hour idle TTL, bounded to 200 messages / 4 MiB).</li>
           <li><b>Checkpointed approval</b> Interactive MCP calls suspend without holding a slot, then resume under one stable run identity with linked trace segments.</li>
           <li><b>Operational control</b> Retry transient model failures and force-cancel or gracefully stop an in-flight turn.</li>
           <li><b>Context middleware</b> Opt into summarization, reduction, tool search, inline skills, plan tasks, and virtual AGENTS.md guidance.</li>
@@ -211,9 +211,10 @@
           <h3>Publish an agent like an API</h3>
           <p>
             A builtin, ACP, or HTTP agent behind a common AgentRoute is an internal capability with a stable
-            endpoint: consumers get a URL and a virtual key; you keep versioned
-            definitions, per-consumer metering, and the power to revoke access in
-            one place. Ship agents to internal teams the way you ship services.
+            endpoint: consumers get a URL and a virtual key; you keep declarative,
+            exportable definitions (version-controlled via Bundles/Git), per-consumer
+            metering, and the power to revoke access in one place. Ship agents to
+            internal teams the way you ship services.
           </p>
         </div>
         <ul class="feature-list">
@@ -338,12 +339,15 @@
         Agent actions that matter — writing files, running commands, touching
         production — can require a human decision. Permission requests stream to
         the operator in real time and resolve through the API; no answer means no,
-        every time. Deny by default, auto-approve where safe, ask where it counts.
+        every time. ACP defaults to <code>deny</code> (also supporting
+        <code>interactive</code> and <code>auto_approve</code>); builtin defaults
+        to <code>auto_approve</code> and supports <code>interactive</code> (no
+        <code>deny</code> mode).
       </p>
       <div class="chip-row">
-        <span class="chip">deny (default)</span>
+        <span class="chip">ACP: deny (default)</span>
+        <span class="chip">builtin: auto_approve (default)</span>
         <span class="chip chip-accent">interactive approval</span>
-        <span class="chip">auto-approve</span>
         <span class="chip">fail-closed timeout</span>
         <span class="chip">correlated request lifecycle</span>
       </div>
