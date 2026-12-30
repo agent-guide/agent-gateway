@@ -39,6 +39,28 @@ func hasLegacyACPFields(acp map[string]json.RawMessage) bool {
 	return acp["agent_type"] != nil || acp["codex"] != nil
 }
 
+func inspectACPSettings(acp map[string]json.RawMessage, launchers acplauncher.Launchers, add func(string, string)) {
+	for field, value := range acp {
+		if !strings.EqualFold(field, "idle_ttl") && !strings.EqualFold(field, "max_instances") {
+			continue
+		}
+		var n int64
+		if json.Unmarshal(value, &n) != nil || n < 0 {
+			add("runtime.acp."+field, "replace the Agent with a non-negative ACP pool setting")
+		}
+	}
+	if hasLegacyACPFields(acp) {
+		add("runtime.acp", "use --export-repairs for legacy built-in defaults or explicitly replace the Agent ACP configuration")
+		return
+	}
+	name := acpLauncherReference(acp)
+	if name == "" {
+		add("runtime.acp.launcher", "replace with a registered ACP launcher name")
+	} else if _, known := launchers[name]; !known {
+		add("runtime.acp.launcher", fmt.Sprintf("register ACP launcher %q with agwctl apply or in an explicit SQLite repair batch", name))
+	}
+}
+
 // migrateBuiltinACP converts legacy built-in settings with a direct equivalent.
 func migrateBuiltinACP(obj map[string]json.RawMessage) (json.RawMessage, error) {
 	runtime, err := readRuntime(obj)

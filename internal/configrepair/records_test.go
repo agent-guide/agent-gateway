@@ -320,3 +320,24 @@ func TestMixedCaseACPRequiresExplicitLauncherChoice(t *testing.T) {
 		}
 	}
 }
+
+func TestInspectACPDecodeAndValidationFailures(t *testing.T) {
+	for _, raw := range []string{
+		`{"id":"a","name":"a","runtime":{"type":"acp","acp":{"launcher":"opencode","cwd":"/workspace","unknown_private_field":"token"}}}`,
+		`{"id":"a","name":"a","runtime":{"type":"acp","acp":{"launcher":"opencode","cwd":"/workspace","args":"token"}}}`,
+		`{"id":"a","name":"a","runtime":{"type":"acp","acp":{"launcher":"opencode","cwd":"relative/path"}}}`,
+		`{"id":"a","name":"a","runtime":{"type":"acp","acp":{"launcher":"opencode","cwd":"/workspace","permission_mode":"invalid"}}}`,
+		`{"id":"a","name":"a","runtime":{"type":"acp","acp":{"launcher":"opencode","cwd":"/private/token","allowed_roots":["/workspace"]}}}`,
+		`{"id":"a","name":"a","runtime":{"type":"acp","acp":{"launcher":"opencode","cwd":"/workspace"}},"resources":{"unknown_private_field":"token"}}`,
+		`{"id":"a","runtime":{"type":"acp","acp":{"launcher":"opencode","cwd":"/workspace"}}}`,
+	} {
+		records := []Record{{Family: "agents", ID: "a", Data: json.RawMessage(raw)}}
+		issues := Inspect(records)
+		if len(issues) != 1 || issues[0].Field != "runtime.acp" || strings.Contains(issues[0].Action, "token") || strings.Contains(issues[0].Action, "unknown_private_field") {
+			t.Errorf("issues for %s: %+v", raw, issues)
+		}
+		if _, err := Apply(records, []Operation{{Family: "agents", ID: "a", Action: "replace", Data: json.RawMessage(raw)}}); err == nil {
+			t.Errorf("accepted invalid ACP replacement %s", raw)
+		}
+	}
+}

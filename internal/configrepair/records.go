@@ -254,6 +254,7 @@ func Inspect(records []Record) []Issue {
 				add("id", "reserved built-in ACP launcher name; explicitly delete this row and resolve affected Agent references")
 			}
 		case "agents":
+			before := len(issues)
 			runtime, err := readRuntime(obj)
 			if err != nil {
 				add("runtime", "replace the malformed Agent runtime")
@@ -271,23 +272,7 @@ func Inspect(records []Record) []Issue {
 					}
 				}
 			case agent.RuntimeTypeACP:
-				acp := runtime.ACP
-				for field, value := range acp {
-					if strings.EqualFold(field, "idle_ttl") || strings.EqualFold(field, "max_instances") {
-						var n int64
-						if json.Unmarshal(value, &n) != nil || n < 0 {
-							add("runtime.acp."+field, "replace the Agent with a non-negative ACP pool setting")
-						}
-					}
-				}
-				name := acpLauncherReference(acp)
-				if hasLegacyACPFields(acp) {
-					add("runtime.acp", "use --export-repairs for legacy built-in defaults or explicitly replace the Agent ACP configuration")
-				} else if name == "" {
-					add("runtime.acp.launcher", "replace with a registered ACP launcher name")
-				} else if _, known := launchers[name]; !known {
-					add("runtime.acp.launcher", fmt.Sprintf("register ACP launcher %q with agwctl apply or in an explicit SQLite repair batch", name))
-				}
+				inspectACPSettings(runtime.ACP, launchers, add)
 			}
 			if value, ok := obj["policy"]; ok && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 				policy, err := object(value)
@@ -297,6 +282,14 @@ func Inspect(records []Record) []Issue {
 				}
 				if hasAgentBudget(policy) {
 					add("policy.budget", "budget is not enforced; explicitly remove-budget or replace/delete the Agent")
+				}
+			}
+			// Keep specific repair instructions for legacy and invalid settings.
+			// Otherwise check the actual record with the startup decoder. Its
+			// errors may contain private paths or configuration values.
+			if runtime.Type == agent.RuntimeTypeACP && len(issues) == before {
+				if _, err := agent.DecodeStoredAgentConfig(r.Data); err != nil {
+					add("runtime.acp", "replace the malformed ACP Agent record with a complete valid definition")
 				}
 			}
 		}
