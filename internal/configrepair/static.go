@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/agent-guide/agent-gateway/internal/caddyjson"
 	"github.com/agent-guide/agent-gateway/internal/configyaml"
 	"github.com/agent-guide/agent-gateway/internal/strictjson"
 )
@@ -17,6 +19,30 @@ type StaticDocument struct {
 	root  map[string]any
 	app   map[string]any
 	caddy bool
+}
+
+type staticFamily struct{ bundleKey, caddyKey, family, kind string }
+
+func (f staticFamily) key(caddy bool) string {
+	if caddy {
+		return f.caddyKey
+	}
+	return f.bundleKey
+}
+
+// The Caddy providers map is handled separately from the array families.
+var staticFamilies = []staticFamily{
+	{"llmRoutes", "llm_routes", "routes", "llm"},
+	{"mcpRoutes", "", "routes", "mcp"},
+	{"agentRoutes", "", "routes", "agent"},
+	{"agents", "", "agents", ""},
+	{"providers", "", "providers", ""},
+	{"connectors", "", "connectors", ""},
+	{"virtualKeys", "", "virtual_keys", ""},
+	{"providerModels", "provider_models", "provider_models", ""},
+	{"logicalModels", "logical_models", "logical_models", ""},
+	{"extensions", "", "extensions", ""},
+	{"acpLaunchers", "", "acp_launchers", ""},
 }
 
 func DecodeStatic(data []byte, caddy bool) (*StaticDocument, error) {
@@ -37,16 +63,55 @@ func DecodeStatic(data []byte, caddy bool) (*StaticDocument, error) {
 		return nil, fmt.Errorf("static config must be an object")
 	}
 	if caddy {
+		if err := strictjson.CheckUniqueFields(d.root); err != nil {
+			return nil, fmt.Errorf("static configuration: %w", err)
+		}
+		canonicalFields(d.root, "apps")
 		apps, _ := d.root["apps"].(map[string]any)
 		d.app, _ = apps["agent_gateway"].(map[string]any)
 		if d.app == nil {
 			return nil, fmt.Errorf("expected apps.agent_gateway in adapted Caddy JSON")
 		}
 	} else {
+		d.app = d.root
+	}
+	if err := strictjson.CheckUniqueFields(d.app); err != nil {
+		return nil, fmt.Errorf("static configuration: %w", err)
+	}
+	if caddy {
+		canonicalFields(d.app, "acp", "providers")
+		if value, ok := d.app["acp"]; ok {
+			raw, err := json.Marshal(value)
+			if err != nil {
+				return nil, err
+			}
+			var pool caddyjson.ACPPool
+			if err := json.Unmarshal(raw, &pool); err != nil {
+				return nil, fmt.Errorf("apps.agent_gateway.acp: %w", err)
+			}
+		}
+	} else {
+		canonicalFields(d.app, "kind", "apiVersion")
 		if d.root["kind"] != "GatewayBundle" || d.root["apiVersion"] != "gateway.agw/v1alpha1" {
 			return nil, fmt.Errorf("expected gateway.agw/v1alpha1 GatewayBundle")
 		}
-		d.app = d.root
+	}
+	for _, f := range staticFamilies {
+		if key := f.key(caddy); key != "" {
+			canonicalFields(d.app, key)
+		}
+	}
+	if !caddy {
+		// Records only projects known families into validation. Never report
+		// a clean Bundle while retaining an unsupported field on disk.
+		for key := range d.app {
+			if key == "apiVersion" || key == "kind" {
+				continue
+			}
+			if !slices.ContainsFunc(staticFamilies, func(f staticFamily) bool { return f.bundleKey == key }) {
+				return nil, fmt.Errorf("unsupported GatewayBundle field %q", key)
+			}
+		}
 	}
 	return d, nil
 }
@@ -119,25 +184,10 @@ func (d *StaticDocument) Records() ([]Record, error) {
 			}
 		}
 	}
-	for _, f := range []struct{ key, family, kind string }{
-		{"llmRoutes", "routes", "llm"}, {"mcpRoutes", "routes", "mcp"}, {"agentRoutes", "routes", "agent"},
-		{"agents", "agents", ""}, {"providers", "providers", ""}, {"connectors", "connectors", ""}, {"virtualKeys", "virtual_keys", ""},
-		{"providerModels", "provider_models", ""}, {"logicalModels", "logical_models", ""}, {"extensions", "extensions", ""},
-		{"acpLaunchers", "acp_launchers", ""},
-	} {
-		key := f.key
-		if d.caddy {
-			if key != "llmRoutes" && key != "providerModels" && key != "logicalModels" {
-				continue
-			}
-			switch key {
-			case "llmRoutes":
-				key = "llm_routes"
-			case "providerModels":
-				key = "provider_models"
-			case "logicalModels":
-				key = "logical_models"
-			}
+	for _, f := range staticFamilies {
+		key := f.key(d.caddy)
+		if key == "" {
+			continue
 		}
 		value, exists := d.app[key]
 		if !exists {
@@ -156,29 +206,40 @@ func (d *StaticDocument) Records() ([]Record, error) {
 	return out, nil
 }
 
+func staticRepairable(family string) bool {
+	switch family {
+	case "routes", "agents", "provider_models", "logical_models":
+		return true
+	}
+	return false
+}
+
 func (d *StaticDocument) Encode(records []Record) ([]byte, error) {
+	// Only repairable arrays are rewritten. Including the empty arrays
+	// makes deletion of the last record visible in the saved document.
 	groups := map[string][]any{}
+	for _, f := range staticFamilies {
+		key := f.key(d.caddy)
+		if key == "" || !staticRepairable(f.family) {
+			continue
+		}
+		if _, exists := d.app[key]; exists {
+			groups[key] = []any{}
+		}
+	}
 	for _, r := range records {
-		if r.Family != "routes" && r.Family != "agents" && r.Family != "provider_models" && r.Family != "logical_models" {
+		if !staticRepairable(r.Family) {
 			continue
 		}
 		obj, err := object(r.Data)
 		if err != nil {
 			return nil, err
 		}
-		key := "agents"
-		if r.Family == "provider_models" {
-			key = "providerModels"
-		}
-		if r.Family == "logical_models" {
-			key = "logicalModels"
-		}
+		var kind string
 		if r.Family == "routes" {
-			var kind string
 			_ = json.Unmarshal(obj["kind"], &kind)
-			key = map[string]string{"llm": "llmRoutes", "mcp": "mcpRoutes", "agent": "agentRoutes"}[kind]
-			if key == "" {
-				return nil, fmt.Errorf("unsupported route kind %q", kind)
+			if kind == "" {
+				return nil, fmt.Errorf("missing route kind")
 			}
 			if kind != "llm" {
 				target, err := object(obj["target_policy"])
@@ -193,29 +254,17 @@ func (d *StaticDocument) Encode(records []Record) ([]byte, error) {
 				delete(obj, "target_policy")
 			}
 		}
-		if d.caddy {
-			if key != "llmRoutes" && key != "providerModels" && key != "logicalModels" {
-				return nil, fmt.Errorf("Caddy static configuration only supports LLM routes")
+		var key string
+		for _, f := range staticFamilies {
+			if f.family == r.Family && f.kind == kind {
+				key = f.key(d.caddy)
+				break
 			}
-			switch key {
-			case "llmRoutes":
-				key = "llm_routes"
-			case "providerModels":
-				key = "provider_models"
-			case "logicalModels":
-				key = "logical_models"
-			}
+		}
+		if key == "" {
+			return nil, fmt.Errorf("unsupported static resource %q with kind %q", r.Family, kind)
 		}
 		groups[key] = append(groups[key], obj)
-	}
-	for _, key := range []string{"llmRoutes", "mcpRoutes", "agentRoutes", "agents", "llm_routes", "providerModels", "logicalModels", "provider_models", "logical_models"} {
-		if _, exists := d.app[key]; exists {
-			items := groups[key]
-			if items == nil {
-				items = []any{}
-			}
-			d.app[key] = items
-		}
 	}
 	for key, items := range groups {
 		d.app[key] = items

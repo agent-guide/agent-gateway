@@ -52,3 +52,59 @@ func TestStaticRepairPreservesProviderNumbers(t *testing.T) {
 		})
 	}
 }
+
+func TestStaticInspectionRejectsAmbiguousConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		caddy bool
+		data  string
+	}{
+		{false, "apiVersion: gateway.agw/v1alpha1\nkind: GatewayBundle\nvirtualKeys: []\nVirtualKeys: []"},
+		{true, `{"apps":{"agent_gateway":{}},"Apps":{"agent_gateway":{"acp":{"max_total_instances":99}}}}`},
+		{true, `{"Apps":{"agent_gateway":{"acp":{"default_max_instances":-1}}}}`},
+		{true, `{"apps":{"agent_gateway":{"acp":{},"ACP":{}}}}`},
+		{true, `{"apps":{"agent_gateway":{"ACP":{"max_total_instances":1,"Max_Total_Instances":2}}}}`},
+		{true, `{"apps":{"agent_gateway":{"acp":{"default_max_instances":-1}}}}`},
+		{true, `{"apps":{"agent_gateway":{"acp":{"default_idle_ttl":"-30s"}}}}`},
+		{true, `{"apps":{"agent_gateway":{"acp":{"unknown":1}}}}`},
+	} {
+		if _, err := DecodeStatic([]byte(tc.data), tc.caddy); err == nil {
+			t.Errorf("accepted invalid static config %s", tc.data)
+		}
+	}
+}
+
+func TestStaticInspectionSeesMixedCaseFamilies(t *testing.T) {
+	doc, err := DecodeStatic([]byte("apiVersion: gateway.agw/v1alpha1\nkind: GatewayBundle\nAgents: [{id: a, Runtime: {Type: acp, ACP: {Launcher: codex, cwd: /workspace}}}]"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := doc.Records()
+	if err != nil || len(rows) != 1 || rows[0].Family != "agents" || rows[0].ID != "a" {
+		t.Fatalf("mixed-case family lost: %v, %v", rows, err)
+	}
+}
+
+func TestStaticRepairClearsLastMixedCaseRouteAndPreservesACP(t *testing.T) {
+	const data = `{"apps":{"agent_gateway":{"ACP":{"Default_Idle_TTL":"1d"},"LLM_Routes":[{"id":"r"}],"providers":{"p":{"options":{"KEY":1,"key":2}}}}}}`
+	doc, err := DecodeStatic([]byte(data), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := doc.Records()
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("records=%v, err=%v", rows, err)
+	}
+	encoded, err := doc.Encode(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := DecodeStatic(encoded, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err = reloaded.Records()
+	if err != nil || len(rows) != 1 || rows[0].Family != "providers" ||
+		reloaded.app["acp"].(map[string]any)["Default_Idle_TTL"] != "1d" {
+		t.Fatalf("unexpected static repair %s, err=%v", encoded, err)
+	}
+}

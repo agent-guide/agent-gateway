@@ -60,6 +60,11 @@ Caddyfile from adapted JSON.
 
 ## Repair invalid ACP pool settings
 
+For host settings, fix invalid or repeated options in the source
+`agent_gateway.acp` block, then repeat adaptation and inspection. Adapted
+Caddy JSON accepts duration strings or integer nanoseconds. Keep each
+top-level Bundle field only once, including fields with a null value.
+
 For negative `runtime.acp.idle_ttl` or `max_instances` values or repeated fields,
 use an explicit Agent `replace` operation with the complete corrected definition.
 Keep one spelling of each Agent, runtime and ACP field. Case variants count

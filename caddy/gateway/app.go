@@ -3,9 +3,9 @@ package gateway
 import (
 	"errors"
 	"fmt"
-	"time"
 
 	configstoresqlite "github.com/agent-guide/agent-gateway/caddy/configstore/sqlite"
+	"github.com/agent-guide/agent-gateway/internal/caddyjson"
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
 	"github.com/agent-guide/agent-gateway/internal/serverassembly"
 	"github.com/agent-guide/agent-gateway/internal/strictjson"
@@ -293,22 +293,14 @@ func (a *App) Cleanup() error {
 
 func (a *App) UnmarshalJSON(data []byte) error {
 	type plain App
-	// Accept Caddy duration strings as well as integer nanoseconds.
 	var p struct {
 		plain
-		ACP struct {
-			acp.PoolConfig
-			DefaultIdleTTL caddy.Duration `json:"default_idle_ttl"`
-		} `json:"acp"`
+		ACP caddyjson.ACPPool `json:"acp"`
 	}
-	if err := strictjson.DecodeEnvelope(data, &p, 64<<20, 256, "acp"); err != nil {
+	if err := strictjson.DecodeEnvelope(data, &p, 64<<20, 256); err != nil {
 		return err
 	}
-	p.plain.ACP = p.ACP.PoolConfig
-	p.plain.ACP.DefaultIdleTTL = time.Duration(p.ACP.DefaultIdleTTL)
-	if err := p.plain.ACP.Validate(); err != nil {
-		return err
-	}
+	p.plain.ACP = acp.PoolConfig(p.ACP)
 	*a = App(p.plain)
 	return nil
 }

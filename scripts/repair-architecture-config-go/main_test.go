@@ -422,6 +422,8 @@ func TestRepairRequiresBackupBeforeOpeningDatabase(t *testing.T) {
 
 func TestStaticInspectionAndRepairEnforceStartupRestrictions(t *testing.T) {
 	for _, tc := range []struct{ name, target, extra string }{
+		{"removed bundle field", `{"type":"models","model_targets":[{"kind":"provider-model","provider_id":"p","upstream_model":"gpt-4.1"}]}`, `,"ManagedModels":[]`},
+		{"unsupported bundle field", `{"type":"models","model_targets":[{"kind":"provider-model","provider_id":"p","upstream_model":"gpt-4.1"}]}`, `,"ProviderTypes":null`},
 		{"logical route", `{"model_targets":[{"name":"chat","candidates":[{"provider_id":"p","upstream_model":"model","default":true}]}]}`, ""},
 		{"virtual keys", `{"type":"models","default_model":"gpt-4.1","model_targets":[{"name":"gpt-4.1","kind":"provider-model","provider_id":"p","upstream_model":"gpt-4.1"}]}`, `,"virtualKeys":[{"id":"key","disabled":false}]`},
 		{"extensions", `{"type":"models","default_model":"gpt-4.1","model_targets":[{"name":"gpt-4.1","kind":"provider-model","provider_id":"p","upstream_model":"gpt-4.1"}]}`, `,"extensions":[{"module_id":"online.agentguide.community.limiter","schema_version":1,"config":{}}]`},
