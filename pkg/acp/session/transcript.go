@@ -69,7 +69,7 @@ func activeWriterConflict(err error, sessionID string) bool {
 func (m *Manager) borrowTranscriptInstance(ownerID, fingerprint, cwd, sessionID string) (*instance, func(), error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.closed() || !m.ownerFingerprintCurrentLocked(ownerID, fingerprint) {
+	if !m.acceptsLocked(ownerID, fingerprint, true) {
 		return nil, nil, ErrRuntimeConfigRetired
 	}
 	var inst *instance

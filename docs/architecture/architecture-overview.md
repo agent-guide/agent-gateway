@@ -379,6 +379,7 @@ Current status:
   - runtime diagnostics expose the scoped pool `thread_id` accepted by `CloseThread` so operators can target one client thread
   - an explicit ACP session can move to a new thread name when the verified client, owner, configuration fingerprint, cwd and model match the idle instance
   - concurrent turns on a busy ACP scope receive HTTP 429. An explicit continuation also reserves the session by Agent and trusted client before process startup, across thread names
+  - detached writers keep their Agent session busy through cleanup, including when a replacement reserves the same slot
   - fresh turns use the thread scope and report the newly issued session ID in usage, preserving existing explicit session bindings
   - ACP process slots are reserved through setup. A full pool can replace an idle, load-capable process on the same scoped thread, workspace, model and configuration generation for fresh turns and explicit restores
   - runtime hardening: `PATH` preflight, stderr capture, a setup-handshake timeout, an idle janitor, dead-instance eviction, `fresh_session`, scope rebind (a session-addressed turn adopts the thread's live instance instead of spawning a second process), and `CloseScope`/`CloseThread` teardown

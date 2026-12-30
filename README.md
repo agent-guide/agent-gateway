@@ -420,6 +420,7 @@ eviction, start a new conversation.
   The gateway resolves symbolic links when checking `allowed_roots` and
   reuses a pool entry for equivalent workspace paths. After the idle timeout,
   a continuation or transcript read releases the expired writer before loading.
+  If cleanup is already in progress, retry after HTTP 429 (`session_busy`).
 - Resolve permissions before the stream ends. Unanswered requests expire
   with the turn. Wait for completion before continuing the same thread or
   session, even when restoring on another thread. Reading a Codex transcript

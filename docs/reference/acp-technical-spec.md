@@ -65,7 +65,9 @@ Idle time starts when the turn ends. The janitor checks every 30 seconds.
 The manager also checks expiry before reuse, adoption and new starts at
 capacity. Expiry releases the process. Use the original `session_id` to
 continue a saved session with a load-capable adapter. A thread ID alone
-cannot restore the conversation.
+cannot restore the conversation. If cleanup is already closing the writer,
+a continuation or transcript read for that Agent and session returns HTTP 429
+(`session_busy`). Retry after cleanup completes.
 
 Writers count toward both caps from reservation through cleanup. A replacement
 can reserve the closing writer’s slot but starts only after cleanup. Transient

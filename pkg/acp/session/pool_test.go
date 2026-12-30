@@ -421,3 +421,163 @@ func TestManagerCloseDuringCleanupStopsUnenforcedReplacement(t *testing.T) {
 		t.Fatalf("err=%v stats=%+v", err, m.PoolStats())
 	}
 }
+
+func TestSessionLoadWhileJanitorClosesWriter(t *testing.T) {
+	m := NewManager()
+	t.Cleanup(m.Close)
+	cfg := testRuntimeConfig(t)
+	cfg.IdleTTL = time.Minute
+	cfg.Normalize()
+	publishTestOwner(t, m, cfg)
+	scope := buildScope(cfg.OwnerID, cfg.CWD, "old", "", "")
+	writer, err := m.resolveInstance(t.Context(), scope, cfg, TurnRequest{ThreadID: "old", ClientScope: "client"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Hold cleanup after the writer leaves the pool but before its process exits.
+	closing, resume := make(chan struct{}), make(chan struct{})
+	unsubscribe := writer.metaUnsub
+	writer.metaUnsub = func() error {
+		close(closing)
+		<-resume
+		return unsubscribe()
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		m.reapIdle(time.Now().Add(time.Hour))
+	}()
+	<-closing
+	load := func(id string) error {
+		_, err := m.LoadConfiguredTranscript(t.Context(), cfg.OwnerID, cfg, TranscriptRequest{SessionID: id})
+		return err
+	}
+	otherErr := load("other")
+	readErr := load(writer.sessionID)
+	req := TurnRequest{ThreadID: "new", ClientScope: "client", SessionID: writer.sessionID, Input: "hi"}
+	turnErr := m.ServeConfiguredTurn(t.Context(), cfg.OwnerID, cfg, req, nil)
+	close(resume)
+	<-done
+	if otherErr != nil || !errors.Is(readErr, ErrSessionBusy) || !errors.Is(turnErr, ErrSessionBusy) {
+		t.Fatalf("during cleanup: unrelated=%v transcript=%v continuation=%v", otherErr, readErr, turnErr)
+	}
+	if err := load(writer.sessionID); err != nil {
+		t.Fatalf("transcript after cleanup: %v", err)
+	}
+	if err := m.ServeConfiguredTurn(t.Context(), cfg.OwnerID, cfg, req, nil); err != nil {
+		t.Fatalf("continuation after cleanup: %v", err)
+	}
+}
+
+func TestActiveClosingWriterKeepsSessionBusy(t *testing.T) {
+	m := NewManager()
+	t.Cleanup(m.Close)
+	cfg := testRuntimeConfig(t)
+	cfg.Normalize()
+	publishTestOwner(t, m, cfg)
+	scope := buildScope(cfg.OwnerID, cfg.CWD, "old", "", "")
+	writer, err := m.resolveInstance(t.Context(), scope, cfg, TurnRequest{ThreadID: "old", ClientScope: "client"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := m.active.Begin(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Hold active teardown (such as overflow or interrupted replay) after closed=true.
+	closing, resume := make(chan struct{}), make(chan struct{})
+	unsubscribe := writer.metaUnsub
+	writer.metaUnsub = func() error {
+		close(closing)
+		<-resume
+		return unsubscribe()
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		writer.close()
+	}()
+	<-closing
+	load := func(id string) error {
+		_, err := m.LoadConfiguredTranscript(t.Context(), cfg.OwnerID, cfg, TranscriptRequest{SessionID: id})
+		return err
+	}
+	otherErr := load("other")
+	readErr := load(writer.sessionID)
+	req := TurnRequest{ThreadID: "new", ClientScope: "client", SessionID: writer.sessionID, Input: "hi"}
+	turnErr := m.ServeConfiguredTurn(t.Context(), cfg.OwnerID, cfg, req, nil)
+	close(resume)
+	<-done
+	release()
+	if otherErr != nil || !errors.Is(readErr, ErrSessionBusy) || !errors.Is(turnErr, ErrSessionBusy) {
+		t.Fatalf("during active close: unrelated=%v transcript=%v continuation=%v", otherErr, readErr, turnErr)
+	}
+	if err := load(writer.sessionID); err != nil {
+		t.Fatalf("transcript after active close: %v", err)
+	}
+	if err := m.ServeConfiguredTurn(t.Context(), cfg.OwnerID, cfg, req, nil); err != nil {
+		t.Fatalf("continuation after active close: %v", err)
+	}
+}
+
+func TestExpiredWriterWithDifferentWorkspaceOrModelIsReapedOnContinuation(t *testing.T) {
+	for _, variant := range []string{"cwd", "model"} {
+		t.Run(variant, func(t *testing.T) {
+			m := NewManager()
+			t.Cleanup(m.Close)
+			cfg := testRuntimeConfig(t)
+			cfg.IdleTTL = time.Minute
+			otherCWD := t.TempDir()
+			cfg.AllowedRoots = []string{cfg.CWD, otherCWD}
+			var writer *instance
+			cfg.factory = func(req acpclient.OpenRequest) (acpclient.Agent, error) {
+				if writer != nil && writer.alive() {
+					return nil, errors.New("expired writer still owns the session")
+				}
+				return fakePoolFactory(req)
+			}
+			cfg.Normalize()
+			publishTestOwner(t, m, cfg)
+			initial := TurnRequest{ThreadID: "first", ClientScope: "trusted", Input: "hello"}
+			if err := m.ServeConfiguredTurn(t.Context(), cfg.OwnerID, cfg, initial, nil); err != nil {
+				t.Fatal(err)
+			}
+			scope := m.ListInstances()[0].Scope
+			m.mu.Lock()
+			item := m.instances[scope]
+			writer = item.instance
+			item.lastUsed = time.Now().Add(-time.Hour)
+			m.mu.Unlock()
+			next := TurnRequest{ThreadID: "second", ClientScope: "trusted", SessionID: writer.sessionID, Input: "hi"}
+			if variant == "cwd" {
+				next.CWD = otherCWD
+			} else {
+				next.Model = "other"
+			}
+			if err := m.ServeConfiguredTurn(t.Context(), cfg.OwnerID, cfg, next, nil); err != nil || writer.alive() {
+				t.Fatalf("continuation after expiry (%s): err=%v, old writer alive=%v", variant, err, writer.alive())
+			}
+		})
+	}
+}
+
+func TestContinuationReplacesClosedWriterOnSameScope(t *testing.T) {
+	m := cappedManager(t)
+	cfg := testRuntimeConfig(t)
+	cfg.Normalize()
+	publishTestOwner(t, m, cfg)
+	req := TurnRequest{ThreadID: "thread", ClientScope: "client", SessionID: "saved", Input: "resume"}
+	scope := buildScope(cfg.OwnerID, canonicalCWD(cfg.CWD), req.ThreadID, req.SessionID, "")
+	writer, err := m.resolveInstance(t.Context(), scope, cfg, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A failed replay or prompt overflow closes the transport in place.
+	writer.close()
+	if err := m.ServeConfiguredTurn(t.Context(), cfg.OwnerID, cfg, req, nil); err != nil {
+		t.Fatalf("retry before the next janitor sweep: %v", err)
+	}
+	if got := m.ListInstances(); len(got) != 1 || !got[0].Alive || got[0].SessionID != req.SessionID {
+		t.Fatalf("restored writer: %+v", got)
+	}
+}

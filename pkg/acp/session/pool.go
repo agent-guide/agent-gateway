@@ -108,12 +108,39 @@ func (m *Manager) rejectLocked(cfg Config, stale []*instance) error {
 	return fmt.Errorf("%w: owner %q reached max_instances %d", ErrCapacityExceeded, cfg.OwnerID, cfg.MaxInstances)
 }
 
+// A concurrent cleanup can detach an expired writer or close an active writer
+// before its subprocess releases the native session. Spare slots cannot make
+// that session available. A turn already holds exclusive activity on its
+// own scope, so a closed writer there belongs to a previous, finished turn.
+func (m *Manager) sessionClosingLocked(ownerID, sessionID, acquiredScope string) bool {
+	if sessionID == "" {
+		return false
+	}
+	for inst := range m.detached {
+		if inst.cfg.OwnerID == ownerID && inst.sessionID == sessionID {
+			return true
+		}
+	}
+	for scope, item := range m.instances {
+		if scope != acquiredScope && item != nil && item.instance != nil &&
+			item.instance.cfg.OwnerID == ownerID && item.instance.sessionID == sessionID &&
+			item.instance.closed.Load() && m.active.IsActive(scope) {
+			return true
+		}
+	}
+	return false
+}
+
 // Transient readers share the gateway budget without displacing a live writer.
 func (m *Manager) reserveReader(ownerID, fingerprint, sessionID string) error {
 	m.mu.Lock()
-	if m.closed() || !m.ownerFingerprintCurrentLocked(ownerID, fingerprint) {
+	if !m.acceptsLocked(ownerID, fingerprint, true) {
 		m.mu.Unlock()
 		return ErrRuntimeConfigRetired
+	}
+	if m.sessionClosingLocked(ownerID, sessionID, "") {
+		m.mu.Unlock()
+		return ErrSessionBusy
 	}
 	// Readers can reclaim an expired session writer without a per-Agent cap.
 	cfg := Config{OwnerID: ownerID}
@@ -129,7 +156,7 @@ func (m *Manager) reserveReader(ownerID, fingerprint, sessionID string) error {
 		}
 	}()
 	m.unlockAndCloseCovered(stale, cleanupCoverage{global: true}) // Readers reserve only gateway capacity.
-	if len(stale) > 0 && !m.acceptsOwner(ownerID, fingerprint) {
+	if len(stale) > 0 && !m.accepts(ownerID, fingerprint, true) {
 		return ErrRuntimeConfigRetired
 	}
 	ok = true
@@ -161,7 +188,11 @@ func (m *Manager) trackCleanupLocked(victims []*instance, cover cleanupCoverage)
 	if cover.global {
 		pending--
 	}
+	if m.detached == nil {
+		m.detached = make(map[*instance]struct{})
+	}
 	for _, inst := range victims {
+		m.detached[inst] = struct{}{}
 		if covered == nil && cover.ownerID != "" && cover.ownerID == inst.cfg.OwnerID {
 			covered = inst
 			continue
@@ -174,6 +205,7 @@ func (m *Manager) trackCleanupLocked(victims []*instance, cover cleanupCoverage)
 			m.mu.Lock()
 			m.closing -= pending
 			for _, inst := range victims {
+				delete(m.detached, inst)
 				if inst != covered {
 					m.releasePendingWriterLocked(inst.cfg.OwnerID)
 				}

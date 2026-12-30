@@ -100,7 +100,7 @@
 		# Wait for the previous turn before restoring the same session on any thread (429 while busy).
 		# Resolve interactive ACP permissions before the turn stream ends.
 		# A native permission_required stop closes the ACP run.
-		# Read Codex transcripts between turns. Expired writers close before loading.
+		# Read Codex transcripts between turns. Retry a busy session after its writer exits.
 		# For a new conversation on an existing thread, set options.runtime.fresh_session to true.
 		# At max_instances, switching sessions on an idle thread requires session/load.
 		# Adapters must include the matching sessionId on every session/update.

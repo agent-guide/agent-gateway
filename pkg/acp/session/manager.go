@@ -41,7 +41,8 @@ type Manager struct {
 
 	mu             sync.Mutex
 	instances      map[string]*managedInstance
-	pendingWriters map[string]int // starts and detached writers, by owner
+	pendingWriters map[string]int         // starts and detached writers, by owner
+	detached       map[*instance]struct{} // may still hold a native session, even when a replacement covers the slot
 	owners         map[string]ownerRuntime
 
 	pool               acp.PoolConfig
@@ -491,10 +492,10 @@ func (m *Manager) LoadConfiguredTranscript(ctx context.Context, ownerID string, 
 	if id == "" {
 		return TranscriptResponse{}, fmt.Errorf("%w: session_id is required", ErrInvalidRequest)
 	}
+	if err := m.reserveReader(cfg.OwnerID, fingerprint, id); err != nil {
+		return TranscriptResponse{}, err
+	}
 	result, err := func() (TranscriptResponse, error) {
-		if err := m.reserveReader(cfg.OwnerID, fingerprint, id); err != nil {
-			return TranscriptResponse{}, err
-		}
 		defer m.releaseReader()
 		res, err := loadAgentTranscript(ctx, cfg, req, m.sessionObserver(cfg.OwnerID, fingerprint))
 		m.recordInitializeError(ctx, err)
@@ -583,9 +584,13 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 	// turn resolves a given scope at a time and the janitor skips active scopes;
 	// no other goroutine mutates this scope's pool entry while we are here.
 	m.mu.Lock()
-	if m.closed() || enforceOwnerFingerprint && !m.ownerFingerprintCurrentLocked(cfg.OwnerID, fingerprint) {
+	if !m.acceptsLocked(cfg.OwnerID, fingerprint, enforceOwnerFingerprint) {
 		m.mu.Unlock()
 		return nil, fmt.Errorf("%w: owner %q", ErrRuntimeConfigRetired, cfg.OwnerID)
+	}
+	if !req.FreshSession && m.sessionClosingLocked(cfg.OwnerID, req.SessionID, scope) {
+		m.mu.Unlock()
+		return nil, ErrSessionBusy
 	}
 	if item := m.instances[scope]; item != nil && item.instance != nil {
 		// Reuse only a live instance created under the current config
@@ -643,7 +648,7 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 	m.unlockAndCloseCovered(stale, cleanupCoverage{global: true, ownerID: cfg.OwnerID})
 
 	var inst *instance
-	if len(stale) > 0 && (m.closed() || enforceOwnerFingerprint && !m.acceptsOwner(cfg.OwnerID, fingerprint)) {
+	if len(stale) > 0 && !m.accepts(cfg.OwnerID, fingerprint, enforceOwnerFingerprint) {
 		err = fmt.Errorf("%w: owner %q", ErrRuntimeConfigRetired, cfg.OwnerID)
 	} else {
 		diagnostic(ctx, "instance creating")
@@ -658,7 +663,7 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 		m.mu.Unlock()
 		return nil, err
 	}
-	if m.closed() || enforceOwnerFingerprint && !m.ownerFingerprintCurrentLocked(cfg.OwnerID, fingerprint) {
+	if !m.acceptsLocked(cfg.OwnerID, fingerprint, enforceOwnerFingerprint) {
 		m.unlockAndClose([]*instance{inst})
 		return nil, fmt.Errorf("%w: owner %q", ErrRuntimeConfigRetired, cfg.OwnerID)
 	}
@@ -681,10 +686,14 @@ func (m *Manager) closed() bool {
 
 // Recheck after closing displaced processes outside the pool lock. The
 // gateway may have shut down or replaced the Agent while cleanup blocked.
-func (m *Manager) acceptsOwner(ownerID, fingerprint string) bool {
+func (m *Manager) accepts(ownerID, fingerprint string, enforceOwnerFingerprint bool) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return !m.closed() && m.ownerFingerprintCurrentLocked(ownerID, fingerprint)
+	return m.acceptsLocked(ownerID, fingerprint, enforceOwnerFingerprint)
+}
+
+func (m *Manager) acceptsLocked(ownerID, fingerprint string, enforceOwnerFingerprint bool) bool {
+	return !m.closed() && (!enforceOwnerFingerprint || m.ownerFingerprintCurrentLocked(ownerID, fingerprint))
 }
 
 func (m *Manager) ownerFingerprintCurrentLocked(ownerID, fingerprint string) bool {
@@ -771,11 +780,18 @@ func (m *Manager) adoptSessionInstanceLocked(scope string, fingerprint string, c
 	}
 	var from string
 	var item *managedInstance
+	now := time.Now()
 	if req.ClientScope == "" {
 		from = buildScope(cfg.OwnerID, cwd, req.ThreadID, "", model)
 		item = m.instances[from]
 		if item == nil || item.instance == nil || item.retired || item.fingerprint != fingerprint ||
 			item.instance.clientScope != "" || item.instance.sessionID != req.SessionID {
+			return nil, nil
+		}
+		if m.active.IsActive(from) {
+			return nil, ErrSessionBusy
+		}
+		if !item.reusable(now) {
 			return nil, nil
 		}
 	} else {
@@ -787,13 +803,19 @@ func (m *Manager) adoptSessionInstanceLocked(scope string, fingerprint string, c
 			}
 			inst := candidate.instance
 			if inst.cfg.OwnerID != cfg.OwnerID || inst.clientScope != req.ClientScope ||
-				inst.sessionID != req.SessionID || !inst.alive() {
+				inst.sessionID != req.SessionID {
 				continue
 			}
 			// A thread-addressed turn has no session ID at admission. Check
-			// its live writer before filtering by workspace or model, or a
-			// nonmatching continuation could start a second session/load.
-			if item != nil || m.active.IsActive(key) {
+			// active ownership before liveness or expiry, and check expiry
+			// before workspace/model matching so expired writers are reaped.
+			if m.active.IsActive(key) {
+				return nil, ErrSessionBusy
+			}
+			if !candidate.reusable(now) {
+				continue
+			}
+			if item != nil {
 				return nil, ErrSessionBusy
 			}
 			if inst.cwd != cwd || inst.model != model {
@@ -805,10 +827,7 @@ func (m *Manager) adoptSessionInstanceLocked(scope string, fingerprint string, c
 			return nil, nil
 		}
 	}
-	if m.active.IsActive(from) {
-		return nil, ErrSessionBusy
-	}
-	if !item.reusable(time.Now()) || !m.rebindLocked(from, scope) {
+	if !m.rebindLocked(from, scope) {
 		return nil, nil
 	}
 	return item.instance, nil

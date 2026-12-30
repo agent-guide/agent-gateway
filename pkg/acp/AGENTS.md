@@ -100,7 +100,9 @@ status belong in `docs/architecture/acp-architecture.md`.
   scoped thread, cwd, model and configuration generation.
 - Count idle time from turn completion. Check expiry before both reuse and
   adoption even between janitor ticks. Close expired session writers before
-  a continuation or transcript reader opens a new connection.
+  a continuation or transcript reader opens a new connection. A concurrent
+  cleanup keeps that owner and session busy until the writer has exited,
+  including when a replacement covers its slot.
 - The gateway-wide cap counts pooled writers, pending starts, transient
   session and transcript readers, and deferred cleanup. Reserve under the
   pool lock, close outside it and keep replacement slots reserved until

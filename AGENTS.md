@@ -366,6 +366,8 @@ Important current directives:
   An ACP continuation may move threads only within the same trusted client
   binding, Agent, configuration, workspace and model.
   Release expired ACP writers before a continuation or transcript load.
+  While a detached writer is closing, reject loads of that Agent session
+  with `session_busy`.
   Preserve each listed session’s native `cwd` for ACP transcript reads.
   Use the scoped `thread_id` from ACP runtime diagnostics for thread close.
   Return `session_busy` for overlapping ACP turns on the same scope or
