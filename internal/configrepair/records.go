@@ -44,6 +44,33 @@ func recordKey(values []string) string {
 	return string(data)
 }
 
+// Match encoding/json's field names on the already uniqueness-checked
+// record. Leave case-sensitive dictionaries and unrelated fields intact.
+func canonicalFields[T any](obj map[string]T, names ...string) {
+	for key, value := range obj {
+		for _, name := range names {
+			if name != key && strings.EqualFold(key, name) {
+				obj[name] = value
+				delete(obj, key)
+				break
+			}
+		}
+	}
+}
+
+// Check the original field names before inspecting or migrating an Agent.
+func recordObject(family string, data []byte) (map[string]json.RawMessage, error) {
+	if family == "agents" {
+		obj, err := object(data, "runtime", "acp")
+		if err != nil {
+			return nil, err
+		}
+		canonicalFields(obj, "id", "runtime", "policy")
+		return obj, nil
+	}
+	return object(data)
+}
+
 func object(data []byte, uniquePath ...string) (map[string]json.RawMessage, error) {
 	v, err := strictjson.Parse(data, len(data), 64)
 	if err != nil {
@@ -152,13 +179,7 @@ func Inspect(records []Record) []Issue {
 			add("id", "duplicate ID across static/dynamic configuration; explicitly rewrite or delete")
 		}
 		seen[key] |= source
-		// A duplicate runtime can also overwrite the discriminator. Check
-		// the enclosing fields before using runtime.type for diagnostics.
-		var path []string
-		if r.Family == "agents" {
-			path = []string{"runtime", "acp"}
-		}
-		obj, err := object(r.Data, path...)
+		obj, err := recordObject(r.Family, r.Data)
 		if err != nil {
 			add("record", "invalid JSON object; replace or delete by ID")
 			continue
@@ -233,19 +254,12 @@ func Inspect(records []Record) []Issue {
 				add("id", "reserved built-in ACP launcher name; explicitly delete this row and resolve affected Agent references")
 			}
 		case "agents":
-			// Read the discriminator independently. A malformed tool or resource
-			// can abort Agent decoding before runtime.type is populated.
-			var header struct {
-				Runtime struct {
-					Type string
-					ACP  map[string]json.RawMessage
-				}
-			}
-			if err := json.Unmarshal(r.Data, &header); err != nil {
+			runtime, err := readRuntime(obj)
+			if err != nil {
 				add("runtime", "replace the malformed Agent runtime")
 				continue
 			}
-			switch strings.TrimSpace(header.Runtime.Type) {
+			switch runtime.Type {
 			case agent.RuntimeTypeBuiltin:
 				var a agent.Agent
 				if err := json.Unmarshal(r.Data, &a); err != nil {
@@ -257,7 +271,7 @@ func Inspect(records []Record) []Issue {
 					}
 				}
 			case agent.RuntimeTypeACP:
-				acp := header.Runtime.ACP
+				acp := runtime.ACP
 				for field, value := range acp {
 					if strings.EqualFold(field, "idle_ttl") || strings.EqualFold(field, "max_instances") {
 						var n int64
@@ -298,12 +312,16 @@ func Inspect(records []Record) []Issue {
 }
 
 func hasAgentBudget(policy map[string]json.RawMessage) bool {
-	budget, ok := policy["budget"]
-	return ok && !bytes.Equal(bytes.TrimSpace(budget), []byte("null"))
+	for key, value := range policy {
+		if strings.EqualFold(key, "budget") && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return true
+		}
+	}
+	return false
 }
 
 func removeAgentBudget(data json.RawMessage) (json.RawMessage, error) {
-	obj, err := object(data)
+	obj, err := recordObject("agents", data)
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +329,11 @@ func removeAgentBudget(data json.RawMessage) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	delete(policy, "budget")
+	for key := range policy {
+		if strings.EqualFold(key, "budget") {
+			delete(policy, key)
+		}
+	}
 	obj["policy"], err = json.Marshal(policy)
 	if err != nil {
 		return nil, err
@@ -391,7 +413,7 @@ func applyOperations(records []Record, operations []Operation) ([]Record, error)
 			}
 			out = append(out[:index], out[index+1:]...)
 		case "replace":
-			obj, err := object(op.Data)
+			obj, err := recordObject(op.Family, op.Data)
 			if err != nil {
 				return nil, err
 			}

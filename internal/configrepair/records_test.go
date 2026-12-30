@@ -307,3 +307,16 @@ func TestRepairBuiltinTimeoutOverflow(t *testing.T) {
 		}
 	}
 }
+
+func TestMixedCaseACPRequiresExplicitLauncherChoice(t *testing.T) {
+	for _, field := range []string{"Launcher", "Agent_Type"} {
+		records := []Record{
+			{Family: "acp_launchers", ID: "codex", Data: json.RawMessage(`{"id":"codex","command":"/opt/adapter"}`)},
+			{Family: "agents", ID: "writer", Data: json.RawMessage(`{"id":"writer","name":"Writer","Runtime":{"Type":"acp","ACP":{"` + field + `":"codex","cwd":"/workspace"}}}`)},
+		}
+		_, err := Apply(records, []Operation{{Family: "acp_launchers", ID: "codex", Action: "delete"}})
+		if err == nil || !strings.Contains(err.Error(), "still references ACP launcher override") {
+			t.Errorf("%s: deletion without Agent choice returned %v", field, err)
+		}
+	}
+}

@@ -45,7 +45,10 @@ func GenerateSQLiteRepairs(ctx context.Context, db *sql.DB, static []Record, exp
 		if exists && (r.Family != "agents" || ops[pos].Action != "remove-budget") {
 			continue
 		}
-		obj, _ := object(r.Data)
+		obj, err := recordObject(r.Family, r.Data)
+		if err != nil {
+			continue // Leave malformed records intact for the final inspection.
+		}
 		switch r.Family {
 		case "routes":
 			var kind string

@@ -11,31 +11,28 @@ import (
 	acplauncher "github.com/agent-guide/agent-gateway/pkg/acp/launcher"
 )
 
-func rawACP(agent map[string]json.RawMessage) (map[string]json.RawMessage, map[string]json.RawMessage, error) {
-	runtime, err := object(agent["runtime"])
-	if err != nil {
-		return nil, nil, err
+// Read the discriminator independently of malformed resources or tools.
+type rawRuntime struct {
+	Type string
+	ACP  map[string]json.RawMessage
+}
+
+func readRuntime(obj map[string]json.RawMessage) (rawRuntime, error) {
+	var r rawRuntime
+	if value := obj["runtime"]; value != nil {
+		if err := json.Unmarshal(value, &r); err != nil {
+			return r, err
+		}
 	}
-	var kind string
-	if err := json.Unmarshal(runtime["type"], &kind); err != nil {
-		return nil, nil, err
-	}
-	if strings.TrimSpace(kind) != "acp" {
-		return runtime, nil, nil
-	}
-	acp, err := object(runtime["acp"])
-	return runtime, acp, err
+	r.Type = strings.TrimSpace(r.Type)
+	canonicalFields(r.ACP, "launcher", "args", "agent_type", "codex", "default_model")
+	return r, nil
 }
 
 func acpLauncherReference(acp map[string]json.RawMessage) string {
-	for field, value := range acp {
-		if strings.EqualFold(field, "launcher") {
-			var name string
-			_ = json.Unmarshal(value, &name)
-			return strings.TrimSpace(name)
-		}
-	}
-	return ""
+	var name string
+	_ = json.Unmarshal(acp["launcher"], &name)
+	return strings.TrimSpace(name)
 }
 
 func hasLegacyACPFields(acp map[string]json.RawMessage) bool {
@@ -44,8 +41,12 @@ func hasLegacyACPFields(acp map[string]json.RawMessage) bool {
 
 // migrateBuiltinACP converts legacy built-in settings with a direct equivalent.
 func migrateBuiltinACP(obj map[string]json.RawMessage) (json.RawMessage, error) {
-	runtime, acp, _ := rawACP(obj)
-	if !hasLegacyACPFields(acp) {
+	runtime, err := readRuntime(obj)
+	if err != nil {
+		return nil, fmt.Errorf("invalid Agent runtime; explicitly replace the Agent")
+	}
+	acp := runtime.ACP
+	if runtime.Type != "acp" || !hasLegacyACPFields(acp) {
 		return nil, nil
 	}
 	if acp["launcher"] != nil || acp["args"] != nil {
@@ -66,7 +67,7 @@ func migrateBuiltinACP(obj map[string]json.RawMessage) (json.RawMessage, error) 
 			AdapterCommand string   `json:"adapter_command"`
 			AdapterArgs    []string `json:"adapter_args"`
 		}
-		if name != "codex" || strictjson.Decode(value, &settings, 4<<20, 16) != nil {
+		if name != "codex" || strictjson.DecodeStruct(value, &settings, 4<<20, 16) != nil {
 			return nil, fmt.Errorf("legacy ACP options require an explicit Agent replacement")
 		}
 		if mode := strings.TrimSpace(settings.Mode); mode != "" && mode != "adapter" {
@@ -92,8 +93,14 @@ func migrateBuiltinACP(obj map[string]json.RawMessage) (json.RawMessage, error) 
 	delete(acp, "agent_type")
 	delete(acp, "codex")
 	acp["launcher"], _ = json.Marshal(name)
-	runtime["acp"], _ = json.Marshal(acp)
-	obj["runtime"], _ = json.Marshal(runtime)
+	// Preserve unrelated runtime fields when writing back the migrated ACP block.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(obj["runtime"], &fields); err != nil {
+		return nil, err
+	}
+	canonicalFields(fields, "acp")
+	fields["acp"], _ = json.Marshal(acp)
+	obj["runtime"], _ = json.Marshal(fields)
 	return json.Marshal(obj)
 }
 
@@ -118,8 +125,12 @@ func validateACPLauncherRemovals(records []Record, operations []Operation) error
 		if r.Family != "agents" || (!r.Static && !r.StaticInput && resolved[r.ID]) {
 			continue
 		}
-		obj, _ := object(r.Data)
-		_, acp, _ := rawACP(obj)
+		obj, _ := recordObject(r.Family, r.Data)
+		runtime, err := readRuntime(obj)
+		if err != nil || runtime.Type != "acp" {
+			continue // Inspection rejects malformed records.
+		}
+		acp := runtime.ACP
 		name := acpLauncherReference(acp)
 		if name == "" {
 			_ = json.Unmarshal(acp["agent_type"], &name)

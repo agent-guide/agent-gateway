@@ -564,3 +564,89 @@ func TestRepairAmbiguousACPPoolSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLegacyACPExportRequiresUnambiguousSettings(t *testing.T) {
+	_, db := oldDatabase(t)
+	if _, err := db.Exec("DELETE FROM routes"); err != nil {
+		t.Fatal(err)
+	}
+	for _, fields := range []string{
+		`"codex":{"adapter_command":"/custom","Adapter_Command":"codex-acp"}`,
+		`"Codex":{"adapter_command":"/custom"}`,
+		`"Agent_Type":"opencode"`,
+		`"Default_Model":"private","default_model":"other"`,
+	} {
+		data := `{"id":"agent","name":"Writer","runtime":{"type":"acp","acp":{"agent_type":"codex","cwd":"/workspace",` + fields + `}}}`
+		if _, err := db.Exec("UPDATE agents SET config=?", data); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := GenerateSQLiteRepairs(t.Context(), db, nil, nil, false); err == nil {
+			t.Errorf("converted ambiguous or custom configuration %s", fields)
+		}
+	}
+}
+
+func TestLegacyACPExportPreservesCaseSensitiveKeys(t *testing.T) {
+	_, db := oldDatabase(t)
+	if _, err := db.Exec("DELETE FROM routes"); err != nil {
+		t.Fatal(err)
+	}
+	const data = `{"id":"agent","name":"Writer","Runtime":{"Type":"acp","ACP":{"Agent_Type":"codex","Codex":{"Adapter_Args":["--verbose"]},"cwd":"/workspace","env":{"KEY":"1","key":"2"},"idle_ttl":0}}}`
+	if _, err := db.Exec("UPDATE agents SET config=?", data); err != nil {
+		t.Fatal(err)
+	}
+	ops, err := GenerateSQLiteRepairs(t.Context(), db, nil, nil, false)
+	if err != nil || len(ops) != 1 {
+		t.Fatalf("exported %d operations, err=%v", len(ops), err)
+	}
+	a, err := agent.DecodeDefinition(ops[0].Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := a.Runtime.ACP
+	if cfg == nil || cfg.Launcher != "codex" || len(cfg.Args) != 1 || cfg.Args[0] != "--verbose" ||
+		cfg.IdleTTL == nil || *cfg.IdleTTL != 0 || cfg.Env["KEY"] != "1" || cfg.Env["key"] != "2" {
+		t.Fatal("migration lost Agent settings")
+	}
+}
+
+func TestMixedCaseAgentBudgetAndLauncherRepair(t *testing.T) {
+	for _, launcher := range []string{`"Launcher":"codex"`, `"Agent_Type":"codex"`} {
+		t.Run(launcher, func(t *testing.T) {
+			path, db := oldDatabase(t)
+			if _, err := db.Exec("DELETE FROM routes"); err != nil {
+				t.Fatal(err)
+			}
+			data := `{"ID":"agent","name":"Writer","Runtime":{"Type":"acp","ACP":{` + launcher + `,"cwd":"/workspace","idle_ttl":0}},"Policy":{"Budget":{},"max_agent_depth":3}}`
+			if _, err := db.Exec("UPDATE agents SET config=?", data); err != nil {
+				t.Fatal(err)
+			}
+			issues := Inspect([]Record{{Family: "agents", ID: "agent", Data: json.RawMessage(data)}})
+			var budget bool
+			for _, issue := range issues {
+				if issue.Field == "id" {
+					t.Errorf("false ID conflict: %+v", issue)
+				}
+				budget = budget || issue.Field == "policy.budget"
+			}
+			if !budget {
+				t.Errorf("missed unsupported budget: %+v", issues)
+			}
+			ops, err := GenerateSQLiteRepairs(t.Context(), db, nil, nil, false)
+			if err != nil || len(ops) != 1 {
+				t.Fatalf("exported %d repairs: %v", len(ops), err)
+			}
+			if err := RepairSQLite(t.Context(), db, path+".bak", nil, ops); err != nil {
+				t.Fatal(err)
+			}
+			var stored []byte
+			if err := db.QueryRow("SELECT config FROM agents").Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			a, err := agent.DecodeDefinition(stored)
+			if err != nil || a.Policy.Budget != nil || a.Policy.MaxAgentDepth != 3 || a.Runtime.ACP == nil || a.Runtime.ACP.Launcher != "codex" || a.Runtime.ACP.IdleTTL == nil || *a.Runtime.ACP.IdleTTL != 0 {
+				t.Fatalf("unexpected repaired Agent: %s, %v", stored, err)
+			}
+		})
+	}
+}
