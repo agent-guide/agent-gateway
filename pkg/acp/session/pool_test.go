@@ -318,6 +318,16 @@ func TestNilManagerPoolStats(t *testing.T) {
 	if s := m.PoolStats(); s != (PoolStats{}) {
 		t.Fatalf("nil manager stats = %+v", s)
 	}
+	if _, ok := m.ConfiguredSessionCapabilities("owner", "fp"); ok {
+		t.Fatal("nil manager reported session capabilities")
+	}
+	cfg := testRuntimeConfig(t)
+	if _, err := m.ListConfiguredSessions(t.Context(), cfg.OwnerID, cfg, ListSessionsRequest{}); err == nil {
+		t.Fatal("nil manager accepted ListConfiguredSessions")
+	}
+	if _, err := m.LoadConfiguredTranscript(t.Context(), cfg.OwnerID, cfg, TranscriptRequest{SessionID: "s"}); err == nil {
+		t.Fatal("nil manager accepted LoadConfiguredTranscript")
+	}
 }
 
 type panicInitializeAgent struct {

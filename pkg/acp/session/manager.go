@@ -414,6 +414,9 @@ func (m *Manager) ListActiveRuns(ownerID string) []ActiveRunInfo {
 }
 
 func (m *Manager) ListConfiguredSessions(ctx context.Context, ownerID string, runtimeCfg Config, req ListSessionsRequest) (ListSessionsResponse, error) {
+	if m == nil {
+		return ListSessionsResponse{}, fmt.Errorf("acp runtime manager is not configured")
+	}
 	cfg, err := ownerRuntimeConfig(runtimeCfg, ownerID)
 	if err != nil {
 		return ListSessionsResponse{}, err
@@ -475,6 +478,9 @@ func (m *Manager) ListPendingPermissions() []PendingPermissionInfo {
 }
 
 func (m *Manager) LoadConfiguredTranscript(ctx context.Context, ownerID string, runtimeCfg Config, req TranscriptRequest) (TranscriptResponse, error) {
+	if m == nil {
+		return TranscriptResponse{}, fmt.Errorf("acp runtime manager is not configured")
+	}
 	cfg, err := ownerRuntimeConfig(runtimeCfg, ownerID)
 	if err != nil {
 		return TranscriptResponse{}, err
@@ -703,6 +709,9 @@ func (m *Manager) ownerFingerprintCurrentLocked(ownerID, fingerprint string) boo
 // ConfiguredSessionCapabilities reads existing handshake evidence without
 // opening an agent. Evidence is scoped to the current Agent generation.
 func (m *Manager) ConfiguredSessionCapabilities(ownerID, fingerprint string) (SessionCapabilities, bool) {
+	if m == nil {
+		return SessionCapabilities{}, false
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	entry := m.owners[ownerID]
