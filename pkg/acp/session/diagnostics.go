@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	acptransport "github.com/agent-guide/agent-gateway/pkg/acp/transport"
 	"go.uber.org/zap"
 )
 
@@ -68,4 +69,37 @@ func cancelledDiagnosticError(ctx context.Context) error {
 		return err
 	}
 	return context.Canceled
+}
+
+func (m *Manager) recordInitializeError(ctx context.Context, err error) {
+	var initErr *initializeError
+	if !errors.As(err, &initErr) {
+		return
+	}
+	m.mu.Lock()
+	m.initializeFailures++
+	used, limit := m.slotsUsedLocked(), m.pool.MaxTotalInstances
+	m.mu.Unlock()
+	d, ok := ctx.Value(diagnosticKey{}).(turnDiagnostics)
+	if !ok || d.logger == nil || errors.Is(err, context.Canceled) {
+		return
+	}
+	fields := []zap.Field{
+		zap.String("phase", "initialize"),
+		zap.Int("instances", used),
+		zap.Int("max_total_instances", limit),
+	}
+	var exit *acptransport.ProcessExitError
+	var rpc *acptransport.RPCError
+	switch {
+	case errors.As(err, &exit):
+		fields = append(fields, zap.String("cause", "process_exit"), zap.Int("exit_code", exit.ExitCode), zap.String("signal", exit.Signal))
+	case errors.Is(err, context.DeadlineExceeded):
+		fields = append(fields, zap.String("cause", "timeout"))
+	case errors.As(err, &rpc):
+		fields = append(fields, zap.String("cause", "rpc_error"), zap.Int("rpc_code", rpc.Code))
+	default:
+		fields = append(fields, zap.String("cause", "protocol_or_transport"))
+	}
+	d.logger.Warn("acp: initialize failed", fields...)
 }

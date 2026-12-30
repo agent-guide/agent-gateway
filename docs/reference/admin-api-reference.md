@@ -319,6 +319,14 @@ endpoints. Consumer-facing session endpoints resolve through the matched
 `/<agent-route>/sessions` and
 `/<agent-route>/sessions/{session_id}/transcript` paths.
 
+The Prometheus endpoint exposes ACP process gauges with prefix
+`agentgateway_acp_`. `instances` is the sum of `instances_active`,
+`instances_idle`, `instances_starting`, `instances_reading` and
+`instances_closing`. Compare it with `max_total_instances`. The counters
+`capacity_rejections_total` and `initialize_failures_total` count admission
+failures and failed ACP initialize exchanges since this gateway started.
+These metrics have no Agent, thread or session labels.
+
 ### ACP launcher configuration
 
 - `GET /admin/acp/launchers` returns all registered launchers in `items`,
@@ -374,10 +382,10 @@ view includes checkpoints awaiting resume after an Admin decision.
 Metrics are backed by SQLite usage event tables when the sqlite config store
 backend is active. `GET /admin/metrics` returns per-kind summaries plus a
 `pipeline` object with `dropped_events` and `write_failures` counters.
-`GET /admin/metrics/prometheus` renders an O(1) in-process counter snapshot in
-Prometheus text exposition format (request/failure/token totals by kind plus the
-pipeline health counters); point an external Prometheus scrape at it (behind the
-admin auth boundary) for trends, aggregation, and alerting. Event listing
+`GET /admin/metrics/prometheus` renders in-process usage counters, pipeline
+health, limiter counters and ACP pool statistics in Prometheus text format.
+The usage snapshot takes constant time. ACP gauges scan the current pool.
+Scrape the endpoint behind the Admin authentication boundary. Event listing
 endpoints support `from`, `to`, `limit`, `success`, and family-specific filters
 such as route, provider/service, model, method, tool, operation, thread,
 session, and trace identifiers. Aggregate endpoints support `from`, `to`,

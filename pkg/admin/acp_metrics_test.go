@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	usagesqlite "github.com/agent-guide/agent-gateway/internal/observability/persistence/sqlite"
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
+	"github.com/agent-guide/agent-gateway/pkg/acp"
+	acpsession "github.com/agent-guide/agent-gateway/pkg/acp/session"
 	configsqlite "github.com/agent-guide/agent-gateway/pkg/configstore/sqlite"
 )
 
@@ -98,5 +101,31 @@ func TestACPMetricsLauncherID(t *testing.T) {
 				t.Fatalf("response exposes the old ACP service ID: %s", w.Body)
 			}
 		})
+	}
+}
+
+func TestPrometheusIncludesACPPool(t *testing.T) {
+	manager, err := acpsession.NewManagerWithPool(acp.PoolConfig{MaxTotalInstances: 9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	h := &Handler{acpRuntimeManager: manager}
+	rec := httptest.NewRecorder()
+	h.handlePrometheusMetrics(rec, httptest.NewRequest("GET", "/admin/metrics/prometheus", nil))
+	for _, metric := range []string{
+		"instances 0",
+		"instances_active 0",
+		"instances_idle 0",
+		"instances_starting 0",
+		"instances_reading 0",
+		"instances_closing 0",
+		"max_total_instances 9",
+		"capacity_rejections_total 0",
+		"initialize_failures_total 0",
+	} {
+		if !strings.Contains(rec.Body.String(), "\nagentgateway_acp_"+metric+"\n") {
+			t.Errorf("missing %q", metric)
+		}
 	}
 }

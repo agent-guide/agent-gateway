@@ -1,12 +1,18 @@
 package session
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/agent-guide/agent-gateway/pkg/acp"
 	acpclient "github.com/agent-guide/agent-gateway/pkg/acp/client"
+	acptransport "github.com/agent-guide/agent-gateway/pkg/acp/transport"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func cappedManager(t *testing.T) *Manager {
@@ -130,6 +136,53 @@ func TestGlobalLimitReclaimsOnlyEligibleIdleProcesses(t *testing.T) {
 	cleanup()
 	if _, err := open(a, false); err != nil {
 		t.Fatalf("cleanup leaked a slot: %v", err)
+	}
+}
+
+type exitedAgent struct{ stubAgent }
+type exitedTransport struct{ *fakePoolTransport }
+
+func (exitedAgent) Open(context.Context, acptransport.Handlers) (acptransport.Transport, error) {
+	return exitedTransport{newFakePoolTransport()}, nil
+}
+func (exitedTransport) Request(context.Context, string, any) (json.RawMessage, error) {
+	return nil, errors.Join(errors.New("private stderr"), &acptransport.ProcessExitError{ExitCode: -1, Signal: "aborted"})
+}
+
+func TestInitializeFailureReleasesGlobalCapacityAndLogsSafeStatus(t *testing.T) {
+	for _, kind := range []string{"writer", "transcript"} {
+		t.Run(kind, func(t *testing.T) {
+			m := cappedManager(t)
+			core, logs := observer.New(zap.WarnLevel)
+			ctx := WithDiagnosticLogger(t.Context(), zap.New(core))
+			cfg := testRuntimeConfig(t)
+			cfg.factory = func(acpclient.OpenRequest) (acpclient.Agent, error) { return exitedAgent{}, nil }
+			publishTestOwner(t, m, cfg)
+			var err error
+			if kind == "writer" {
+				_, err = m.resolveInstance(ctx, "scope", cfg, TurnRequest{})
+			} else {
+				_, err = m.LoadConfiguredTranscript(ctx, cfg.OwnerID, cfg, TranscriptRequest{SessionID: "s"})
+			}
+			if err == nil {
+				t.Fatal("expected failure")
+			}
+			if s := m.PoolStats(); s.Total() != 0 || s.InitializeFailures != 1 {
+				t.Fatal(s)
+			}
+			entries := logs.FilterMessage("acp: initialize failed").All()
+			if len(entries) != 1 {
+				t.Fatal(entries)
+			}
+			fields := entries[0].ContextMap()
+			if fields["cause"] != "process_exit" || fields["signal"] != "aborted" || fields["instances"] != int64(1) || fields["max_total_instances"] != int64(1) {
+				t.Fatal(fields)
+			}
+			raw, err := json.Marshal(fields)
+			if err != nil || strings.Contains(string(raw), "private") {
+				t.Fatalf("unsafe diagnostic %s: %v", raw, err)
+			}
+		})
 	}
 }
 

@@ -40,6 +40,9 @@ Preserve the shared full-body limit, compression rejection, authentication mount
 CORS, logging and JSON recovery boundaries. Pending mutation errors are projected
 through controlplane.go with safe identities and bounded Retry-After metadata.
 
+Expose gateway-wide ACP pool gauges, capacity rejections and initialize
+failure counters on the Prometheus endpoint without per-Agent or thread labels.
+
 Model APIs use `/admin/llm/models/provider` for concrete compound identities and
 `/admin/llm/models/logical` for independent logical IDs. Route model targets are
 direct upstream bindings or logical references. Concrete targets and logical

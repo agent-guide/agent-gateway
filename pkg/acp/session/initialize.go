@@ -19,12 +19,23 @@ type SessionCapabilities struct {
 	Load bool
 }
 
+// Preserve the underlying context, transport and protocol errors while
+// distinguishing the initialize exchange from subsequent session operations.
+type initializeError struct{ error }
+
+func (e *initializeError) Unwrap() error { return e.error }
+
 func initializeAgent(
 	ctx context.Context,
 	request func(context.Context, string, any) (json.RawMessage, error),
 	params map[string]any,
 	observe func(SessionCapabilities),
-) (SessionCapabilities, error) {
+) (caps SessionCapabilities, err error) {
+	defer func() {
+		if err != nil {
+			err = &initializeError{err}
+		}
+	}()
 	raw, err := request(ctx, "initialize", params)
 	if err != nil {
 		return SessionCapabilities{}, fmt.Errorf("initialize: %w", err)
@@ -44,7 +55,7 @@ func initializeAgent(
 	if result.ProtocolVersion != acpclient.ProtocolVersion {
 		return SessionCapabilities{}, fmt.Errorf("ACP protocol version %d is unsupported; expected %d", result.ProtocolVersion, acpclient.ProtocolVersion)
 	}
-	caps := SessionCapabilities{List: result.AgentCapabilities.Session.List != nil, Load: result.AgentCapabilities.LoadSession}
+	caps = SessionCapabilities{List: result.AgentCapabilities.Session.List != nil, Load: result.AgentCapabilities.LoadSession}
 	if observe != nil {
 		observe(caps)
 	}

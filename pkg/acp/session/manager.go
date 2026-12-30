@@ -44,11 +44,12 @@ type Manager struct {
 	pendingWriters map[string]int // starts and detached writers, by owner
 	owners         map[string]ownerRuntime
 
-	pool       acp.PoolConfig
-	starting   int // reserved writer slots
-	closing    int // detached processes still awaiting cleanup
-	readers    int // transient session/list and transcript connections
-	rejections uint64
+	pool               acp.PoolConfig
+	starting           int // reserved writer slots
+	closing            int // detached processes still awaiting cleanup
+	readers            int // transient session/list and transcript connections
+	rejections         uint64
+	initializeFailures uint64
 
 	closeOnce sync.Once
 	done      chan struct{}
@@ -434,7 +435,9 @@ func (m *Manager) ListConfiguredSessions(ctx context.Context, ownerID string, ru
 		return ListSessionsResponse{}, err
 	}
 	defer m.releaseReader()
-	return listAgentSessions(ctx, cfg, req, m.sessionObserver(cfg.OwnerID, fingerprint))
+	result, err := listAgentSessions(ctx, cfg, req, m.sessionObserver(cfg.OwnerID, fingerprint))
+	m.recordInitializeError(ctx, err)
+	return result, err
 }
 
 // ResolvePermission answers one pending interactive permission request. The
@@ -492,6 +495,7 @@ func (m *Manager) LoadConfiguredTranscript(ctx context.Context, ownerID string, 
 		return TranscriptResponse{}, err
 	}
 	result, err := loadAgentTranscript(ctx, cfg, req, m.sessionObserver(cfg.OwnerID, fingerprint))
+	m.recordInitializeError(ctx, err)
 	m.releaseReader()
 	if !errors.Is(err, ErrSessionBusy) {
 		return result, err
@@ -632,6 +636,7 @@ func (m *Manager) resolveInstanceForOwner(ctx context.Context, scope string, cfg
 	} else {
 		diagnostic(ctx, "instance creating")
 		inst, err = newInstance(ctx, cfg, req, m.permissions, m.sessionObserver(cfg.OwnerID, fingerprint), m.notifyObserver)
+		m.recordInitializeError(ctx, err)
 	}
 	m.mu.Lock()
 	m.starting--

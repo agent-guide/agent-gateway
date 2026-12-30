@@ -263,6 +263,10 @@ func TestStdioTransportSurfacesStderrOnExit(t *testing.T) {
 	if err == nil {
 		t.Fatal("Request returned nil error after the process exited")
 	}
+	var exit *ProcessExitError
+	if !errors.As(err, &exit) || exit.ExitCode != 1 || exit.Signal != "" {
+		t.Fatalf("expected structured exit code 1, got %v", err)
+	}
 	if !strings.Contains(err.Error(), "agent-boom") {
 		t.Fatalf("error = %q, want it to include captured stderr %q", err, "agent-boom")
 	}

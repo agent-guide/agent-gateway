@@ -9,7 +9,7 @@ import (
 // PoolStats contains only gateway-wide counts. No scope or session data is exposed.
 type PoolStats struct {
 	Active, Idle, Starting, Readers, Closing, Limit int
-	Rejections                                      uint64
+	Rejections, InitializeFailures                  uint64
 }
 
 func (s PoolStats) Total() int {
@@ -20,11 +20,12 @@ func (m *Manager) PoolStats() PoolStats {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	stats := PoolStats{
-		Limit:      m.pool.MaxTotalInstances,
-		Starting:   m.starting,
-		Readers:    m.readers,
-		Closing:    m.closing,
-		Rejections: m.rejections,
+		Limit:              m.pool.MaxTotalInstances,
+		Starting:           m.starting,
+		Readers:            m.readers,
+		Closing:            m.closing,
+		Rejections:         m.rejections,
+		InitializeFailures: m.initializeFailures,
 	}
 	for scope := range m.instances {
 		if m.active.IsActive(scope) {
@@ -50,8 +51,13 @@ func (m *Manager) releasePendingWriterLocked(owner string) {
 	}
 }
 
+// Equivalent to PoolStats.Total without checking each writer's activity.
+func (m *Manager) slotsUsedLocked() int {
+	return len(m.instances) + m.starting + m.readers + m.closing
+}
+
 func (m *Manager) globalFullLocked() bool {
-	return m.pool.MaxTotalInstances > 0 && len(m.instances)+m.starting+m.readers+m.closing >= m.pool.MaxTotalInstances
+	return m.pool.MaxTotalInstances > 0 && m.slotsUsedLocked() >= m.pool.MaxTotalInstances
 }
 
 func (m *Manager) atCapacityLocked(cfg Config) bool {

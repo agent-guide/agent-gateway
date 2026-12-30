@@ -127,6 +127,11 @@ transport closes because the pipe may contain an incomplete JSON-RPC frame.
 
 ## Request Diagnostics
 
+An unsuccessful ACP `initialize` on a turn emits a warning with a bounded
+cause, pool usage and gateway limit. Process exits include the exit code and
+signal when available. Client cancellations skip the warning. Raw stderr
+stays out of logs and public responses.
+
 With DEBUG module logging enabled, ACP AgentRoute turns emit request-scoped
 `acp:` records through the dispatcher's logger in both hosts. Records carry
 `agent_id`, `run_id`, `trace_id`, and `span_id`; session-related records also

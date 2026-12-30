@@ -304,13 +304,31 @@ func (t *StdioTransport) RequestWithOrder(ctx context.Context, method string, pa
 	}
 }
 
-// processExitError describes a dead transport, including recent agent stderr when any
-// was captured, so callers see why the process died.
-func (t *StdioTransport) processExitError() error {
-	if stderr := t.stderr.String(); stderr != "" {
-		return fmt.Errorf("acp process exited: %s", stderr)
+// ProcessExitError exposes only structured exit status to diagnostic code.
+// The error string can contain sensitive agent stderr and must not be logged.
+type ProcessExitError struct {
+	ExitCode int
+	Signal   string
+	stderr   string
+}
+
+func (e *ProcessExitError) Error() string {
+	if e.stderr != "" {
+		return "acp process exited: " + e.stderr
 	}
-	return fmt.Errorf("acp process exited")
+	return "acp process exited"
+}
+
+func (t *StdioTransport) processExitError() error {
+	state := t.cmd.ProcessState // cmd.Wait has completed.
+	exit := &ProcessExitError{ExitCode: -1, stderr: t.stderr.String()}
+	if state != nil {
+		exit.ExitCode = state.ExitCode()
+		if status, ok := state.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			exit.Signal = status.Signal().String()
+		}
+	}
+	return exit
 }
 
 func (t *StdioTransport) Notify(ctx context.Context, method string, params any) error {
