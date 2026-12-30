@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/agent-guide/agent-gateway/pkg/acp"
 	acplauncher "github.com/agent-guide/agent-gateway/pkg/acp/launcher"
 	acpsession "github.com/agent-guide/agent-gateway/pkg/acp/session"
 	agentpkg "github.com/agent-guide/agent-gateway/pkg/agent"
@@ -23,6 +24,7 @@ type AssemblyOptions struct {
 	Builtin      builtinhost.Config
 	Registry     *agentexecution.Registry
 	Controls     RuntimeControls
+	ACP          acp.PoolConfig
 	ACPLaunchers acplauncher.Launchers
 	ACPRuntime   ACPTurnServer
 	HTTPBackend  agentexecution.Backend
@@ -73,7 +75,11 @@ func claimRunCancellation(runs *agentexecution.RunRegistry, logger *zap.Logger, 
 }
 
 func Assemble(ctx context.Context, opts AssemblyOptions) (_ *Set, result error) {
-	set := &Set{ACP: acpsession.NewManager(), HTTP: NewHTTPRuntimeManager(opts.Agents, opts.Credentials, nil, opts.Controls.Logger)}
+	manager, err := acpsession.NewManagerWithPool(opts.ACP)
+	if err != nil {
+		return nil, err
+	}
+	set := &Set{ACP: manager, HTTP: NewHTTPRuntimeManager(opts.Agents, opts.Credentials, nil, opts.Controls.Logger)}
 	defer func() {
 		if result != nil {
 			_ = set.CloseContext(context.Background())
@@ -90,6 +96,7 @@ func Assemble(ctx context.Context, opts AssemblyOptions) (_ *Set, result error) 
 		server = opts.ACPRuntime
 	}
 	acp := NewACPBackend(server, opts.Controls)
+	acp.pool = opts.ACP
 	set.acp = acp
 	if opts.ACPLaunchers != nil {
 		acp.launchers = opts.ACPLaunchers

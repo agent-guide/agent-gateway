@@ -28,7 +28,7 @@ func inlineACPRuntime(cfg acpsession.Config) *agent.ACPRuntime {
 	return &agent.ACPRuntime{
 		Launcher: cfg.Launcher, CWD: cfg.CWD, AllowedRoots: cfg.AllowedRoots,
 		DefaultModel: cfg.DefaultModel, Env: cfg.Env, ConfigOverrides: cfg.ConfigOverrides,
-		IdleTTL: cfg.IdleTTL, MaxInstances: cfg.MaxInstances, PermissionMode: cfg.PermissionMode,
+		IdleTTL: &cfg.IdleTTL, MaxInstances: cfg.MaxInstances, PermissionMode: cfg.PermissionMode,
 	}
 }
 

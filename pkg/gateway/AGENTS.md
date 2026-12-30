@@ -320,6 +320,10 @@ references; cross-provider selection and aliases belong to LogicalModels. Never
 mix target kinds. Caddyfile concrete syntax is `target model <provider-id> <upstream-model>`.
 
 
+Bootstrap supplies host-owned `acp.PoolConfig` to the ACP runtime assembly.
+Do not materialize these defaults into Agent records or Bundle exports.
+Reject invalid pool settings before building managers.
+
 ACP launchers supply the deployment-owned adapter executable, fixed startup
 arguments and optional cwd flag.
 Bootstrap loads the `acp_launchers` ConfigStore and validates Agent references

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
+	"github.com/agent-guide/agent-gateway/pkg/acp"
 	acplauncher "github.com/agent-guide/agent-gateway/pkg/acp/launcher"
 	acpsession "github.com/agent-guide/agent-gateway/pkg/acp/session"
 	acptransport "github.com/agent-guide/agent-gateway/pkg/acp/transport"
@@ -49,6 +50,7 @@ type acpAgentConfig struct {
 // ACPBackend is the permanent Agent runtime adapter over the native ACP
 // manager.
 type ACPBackend struct {
+	pool           acp.PoolConfig
 	launchers      acplauncher.Launchers
 	checkExecution func(agentpkg.Agent) error
 	clientScopes   acpClientScopes
@@ -84,7 +86,7 @@ func (b *ACPBackend) prepareRuntimeConfigs(ctx context.Context, agents []agentpk
 		if a.Runtime.Type != agentpkg.RuntimeTypeACP || a.Runtime.ACP == nil {
 			continue
 		}
-		runtimeCfg, err := a.Runtime.ACP.HostConfig(launchers)
+		runtimeCfg, err := a.Runtime.ACP.HostConfig(launchers, b.pool)
 		disabled := a.Disabled
 		var fingerprint string
 		if err == nil {
@@ -364,7 +366,7 @@ func (b *ACPBackend) ServeTurn(ctx context.Context, a agentpkg.Agent, req agente
 	if entry.disabled {
 		return agentexecution.NewError(agentexecution.ErrorAgentDisabled, "acp runtime is disabled")
 	}
-	scope := agentpkg.ClientScope(ctx, a)
+	scope := agentpkg.ACPClientScope(ctx, a, b.pool)
 	if req.SessionID != "" && !b.clientScopes.ownsSession(acpSessionKey{a.ID, req.SessionID, entry.generation}, scope) {
 		return agentexecution.NewError(agentexecution.ErrorSessionNotFound, "session is not available to this client")
 	}
@@ -529,7 +531,7 @@ func (b *ACPBackend) CancelRun(ctx context.Context, a agentpkg.Agent, req agente
 }
 
 func (b *ACPBackend) ResolvePermission(ctx context.Context, a agentpkg.Agent, decision agentexecution.PermissionDecision) error {
-	if !b.clientScopes.ownsPermission(a.ID, decision.RequestID, agentpkg.ClientScope(ctx, a)) {
+	if !b.clientScopes.ownsPermission(a.ID, decision.RequestID, agentpkg.ACPClientScope(ctx, a, b.pool)) {
 		return agentexecution.NewError(agentexecution.ErrorPermissionNotFound, "permission is not available to this client")
 	}
 
@@ -555,7 +557,7 @@ func (b *ACPBackend) ListSessions(ctx context.Context, a agentpkg.Agent, req age
 		return agentexecution.ListSessionsResponse{}, mapACPError(err)
 	}
 	out := agentexecution.ListSessionsResponse{NextCursor: resp.NextCursor, Sessions: make([]agentexecution.Session, 0, len(resp.Sessions))}
-	scope := agentpkg.ClientScope(ctx, a)
+	scope := agentpkg.ACPClientScope(ctx, a, b.pool)
 	for _, s := range resp.Sessions {
 		if !b.clientScopes.ownsSession(acpSessionKey{a.ID, s.SessionID, entry.generation}, scope) {
 			continue
@@ -570,7 +572,7 @@ func (b *ACPBackend) LoadTranscript(ctx context.Context, a agentpkg.Agent, req a
 	if err != nil {
 		return agentexecution.TranscriptResponse{}, err
 	}
-	if !b.clientScopes.ownsSession(acpSessionKey{a.ID, req.SessionID, entry.generation}, agentpkg.ClientScope(ctx, a)) {
+	if !b.clientScopes.ownsSession(acpSessionKey{a.ID, req.SessionID, entry.generation}, agentpkg.ACPClientScope(ctx, a, b.pool)) {
 		return agentexecution.TranscriptResponse{}, agentexecution.NewError(agentexecution.ErrorSessionNotFound, "session is not available to this client")
 	}
 

@@ -77,7 +77,8 @@ func NewManager() *Manager {
 	return newManager(acp.PoolConfig{})
 }
 
-// NewManagerWithPool starts one gateway-wide pool.
+// NewManagerWithPool starts one gateway-wide pool. Per-Agent defaults are
+// already resolved on the Config passed to each configured operation.
 func NewManagerWithPool(pool acp.PoolConfig) (*Manager, error) {
 	if err := pool.Validate(); err != nil {
 		return nil, err

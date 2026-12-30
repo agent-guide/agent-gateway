@@ -9,25 +9,25 @@ import (
 	"time"
 
 	"github.com/agent-guide/agent-gateway/internal/extensionstore"
-	runtimebackend "github.com/agent-guide/agent-gateway/pkg/agent/runtimebackend"
-	"github.com/agent-guide/agent-gateway/pkg/attribution"
-	"github.com/agent-guide/agent-gateway/pkg/connector/egress"
-	"github.com/agent-guide/agent-gateway/pkg/distribution"
-	"github.com/agent-guide/agent-gateway/pkg/event"
-	"github.com/agent-guide/agent-gateway/pkg/extension"
-
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
 	"github.com/agent-guide/agent-gateway/internal/statuserr"
+	"github.com/agent-guide/agent-gateway/pkg/acp"
 	acpsession "github.com/agent-guide/agent-gateway/pkg/acp/session"
 	agentpkg "github.com/agent-guide/agent-gateway/pkg/agent"
 	builtinpkg "github.com/agent-guide/agent-gateway/pkg/agent/builtin"
 	agentexecution "github.com/agent-guide/agent-gateway/pkg/agent/execution"
+	runtimebackend "github.com/agent-guide/agent-gateway/pkg/agent/runtimebackend"
+	"github.com/agent-guide/agent-gateway/pkg/attribution"
 	"github.com/agent-guide/agent-gateway/pkg/configstore"
 	"github.com/agent-guide/agent-gateway/pkg/configstore/schema"
 	connectorpkg "github.com/agent-guide/agent-gateway/pkg/connector"
+	"github.com/agent-guide/agent-gateway/pkg/connector/egress"
 	"github.com/agent-guide/agent-gateway/pkg/connector/httpapi"
 	"github.com/agent-guide/agent-gateway/pkg/credential"
 	credentialscheduler "github.com/agent-guide/agent-gateway/pkg/credential/scheduler"
+	"github.com/agent-guide/agent-gateway/pkg/distribution"
+	"github.com/agent-guide/agent-gateway/pkg/event"
+	"github.com/agent-guide/agent-gateway/pkg/extension"
 	agentroutepkg "github.com/agent-guide/agent-gateway/pkg/gateway/agentroute"
 	llmroutepkg "github.com/agent-guide/agent-gateway/pkg/gateway/llmroute"
 	mcproutepkg "github.com/agent-guide/agent-gateway/pkg/gateway/mcproute"
@@ -41,6 +41,7 @@ import (
 
 type BootstrapOptions struct {
 	HTTPClientObserver   func(context.Context, httpapi.HTTPExecution, time.Time)
+	ACP                  acp.PoolConfig
 	ConnectorEgress      egress.Policy
 	EventPublisher       event.Publisher
 	ExtensionRegistry    *extension.Registry
@@ -118,6 +119,9 @@ func NewAgentGateway() *AgentGateway {
 }
 
 func (g *AgentGateway) Bootstrap(ctx context.Context, opts BootstrapOptions) error {
+	if err := opts.ACP.Validate(); err != nil {
+		return err
+	}
 	if err := opts.ConnectorEgress.Validate(); err != nil {
 		return err
 	}
@@ -170,7 +174,7 @@ func (g *AgentGateway) Bootstrap(ctx context.Context, opts BootstrapOptions) err
 	if err != nil {
 		return fmt.Errorf("load ACP launchers: %w", err)
 	}
-	if err := g.configureAgentManager(ctx, opts.ConfigStoreBackend, launchers); err != nil {
+	if err := g.configureAgentManager(ctx, opts.ConfigStoreBackend, launchers, opts.ACP); err != nil {
 		return err
 	}
 	if err := g.configureVirtualKeyManager(ctx, opts.ConfigStoreBackend); err != nil {
@@ -207,7 +211,10 @@ func (g *AgentGateway) Bootstrap(ctx context.Context, opts BootstrapOptions) err
 		Builtin:      builtinpkg.Config{Models: g.modelRoutingLocked(), Tools: g.connectorManager, Observer: g.usageObserver},
 		Registry:     g.runtimeRegistry,
 		Controls:     runtimebackend.RuntimeControls{Runs: g.runRegistry, Permissions: g.permissionBroker, Logger: opts.Logger},
-		ACPLaunchers: launchers.byName, ACPRuntime: opts.ACPRuntime, HTTPBackend: opts.HTTPBackend,
+		ACP:          opts.ACP,
+		ACPLaunchers: launchers.byName,
+		ACPRuntime:   opts.ACPRuntime,
+		HTTPBackend:  opts.HTTPBackend,
 	})
 	if err != nil {
 		return err
@@ -595,7 +602,7 @@ func (g *AgentGateway) configureConnectorManager(ctx context.Context, opts Boots
 	return g.connectorManager.Refresh(ctx)
 }
 
-func (g *AgentGateway) configureAgentManager(ctx context.Context, configStoreBackend configstore.ConfigStoreBackend, launchers *acpLauncherRegistry) error {
+func (g *AgentGateway) configureAgentManager(ctx context.Context, configStoreBackend configstore.ConfigStoreBackend, launchers *acpLauncherRegistry, pool acp.PoolConfig) error {
 	if g.agentManager != nil {
 		return nil
 	}
@@ -614,7 +621,7 @@ func (g *AgentGateway) configureAgentManager(ctx context.Context, configStoreBac
 			return nil
 		}
 		// Validation and launcher updates share the Agent mutation lock.
-		_, err := runtime.ACP.HostConfig(launchers.byName)
+		_, err := runtime.ACP.HostConfig(launchers.byName, pool)
 		return err
 	})
 	if err := manager.Refresh(ctx); err != nil {

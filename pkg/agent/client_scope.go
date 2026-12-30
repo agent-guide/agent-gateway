@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
+	"github.com/agent-guide/agent-gateway/pkg/acp"
 )
 
 type virtualKeyGeneration struct{}
@@ -29,4 +30,14 @@ func ClientScope(ctx context.Context, a Agent) string {
 	raw, _ := json.Marshal([]any{dims.RouteID, dims.VirtualKeyID, ctx.Value(virtualKeyGeneration{}), a.ID, a.Runtime})
 	digest := sha256.Sum256(raw)
 	return hex.EncodeToString(digest[:])
+}
+
+// ACPClientScope preserves the client binding when a declared pool setting
+// changes between inherited and explicit values with the same effect.
+func ACPClientScope(ctx context.Context, a Agent, pool acp.PoolConfig) string {
+	if a.Runtime.ACP != nil {
+		cfg := a.Runtime.ACP.withPoolDefaults(pool)
+		a.Runtime.ACP = &cfg
+	}
+	return ClientScope(ctx, a)
 }

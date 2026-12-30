@@ -73,6 +73,9 @@ merge them or extend the Agent policy to other runtimes in this refactoring.
   stored loading and recovery validate the arguments and launcher reference
   before publication. Launcher writes share `WithDefinitionSnapshot` with
   Agent mutations and publish ACP state from the locked definition snapshot.
+  Preserve the distinction between omitted `runtime.acp.idle_ttl` (inherit)
+  and explicit zero (disable idle expiry) across storage and Bundle export.
+  Resolve host defaults only for execution. Zero `max_instances` inherits.
   Reject repeated Agent, runtime and ACP fields even when their case differs.
   Preserve case-sensitive keys in `env` and `config_overrides`.
   HTTP execution is governed by

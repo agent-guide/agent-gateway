@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/agent-guide/agent-gateway/internal/strictjson"
+	"github.com/agent-guide/agent-gateway/pkg/acp"
 	acplauncher "github.com/agent-guide/agent-gateway/pkg/acp/launcher"
 	acpsession "github.com/agent-guide/agent-gateway/pkg/acp/session"
 )
@@ -76,7 +77,7 @@ type ACPRuntime struct {
 	DefaultModel    string            `json:"default_model,omitempty"`
 	Env             map[string]string `json:"env,omitempty"`
 	ConfigOverrides map[string]string `json:"config_overrides,omitempty"`
-	IdleTTL         time.Duration     `json:"idle_ttl,omitempty"`
+	IdleTTL         *time.Duration    `json:"idle_ttl,omitempty"`
 	MaxInstances    int               `json:"max_instances,omitempty"`
 	PermissionMode  string            `json:"permission_mode,omitempty"`
 }
@@ -281,7 +282,7 @@ func (c *ACPRuntime) normalize() {
 	cfg.Normalize()
 	c.Launcher, c.CWD, c.AllowedRoots = cfg.Launcher, cfg.CWD, cfg.AllowedRoots
 	c.DefaultModel, c.Env, c.ConfigOverrides = cfg.DefaultModel, cfg.Env, cfg.ConfigOverrides
-	c.IdleTTL, c.MaxInstances, c.PermissionMode = cfg.IdleTTL, cfg.MaxInstances, cfg.PermissionMode
+	c.PermissionMode = cfg.PermissionMode
 }
 
 func (c *ACPRuntime) UnmarshalJSON(data []byte) error {
@@ -301,9 +302,23 @@ func (c ACPRuntime) validate() error {
 	return c.commonHostConfig().ValidateDefinition()
 }
 
-// HostConfig resolves the deployment launcher and appends the Agent's arguments.
-func (c ACPRuntime) HostConfig(launchers acplauncher.Launchers) (acpsession.Config, error) {
-	cfg := c.commonHostConfig()
+// withPoolDefaults resolves inherited settings on a copy for both process
+// fingerprints and trusted client bindings. Leave explicit idle_ttl zero intact.
+func (c ACPRuntime) withPoolDefaults(pool acp.PoolConfig) ACPRuntime {
+	pool = pool.WithDefaults()
+	if c.IdleTTL == nil {
+		c.IdleTTL = &pool.DefaultIdleTTL
+	}
+	if c.MaxInstances == 0 {
+		c.MaxInstances = pool.DefaultMaxInstances
+	}
+	return c
+}
+
+// HostConfig resolves pool defaults, the deployment launcher and the Agent's
+// arguments without materializing inherited settings on the stored Agent.
+func (c ACPRuntime) HostConfig(launchers acplauncher.Launchers, pool acp.PoolConfig) (acpsession.Config, error) {
+	cfg := c.withPoolDefaults(pool).commonHostConfig()
 	cfg.Normalize()
 	cfg, err := cfg.ResolveLauncher(launchers)
 	if err != nil {
@@ -321,9 +336,11 @@ func (c ACPRuntime) commonHostConfig() acpsession.Config {
 		DefaultModel:    c.DefaultModel,
 		Env:             c.Env,
 		ConfigOverrides: c.ConfigOverrides,
-		IdleTTL:         c.IdleTTL,
 		MaxInstances:    c.MaxInstances,
 		PermissionMode:  c.PermissionMode,
+	}
+	if c.IdleTTL != nil {
+		cfg.IdleTTL = *c.IdleTTL
 	}
 	return cfg.Clone()
 }

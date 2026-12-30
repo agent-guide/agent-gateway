@@ -2,7 +2,9 @@ package runtimebackend
 
 import (
 	"testing"
+	"time"
 
+	"github.com/agent-guide/agent-gateway/pkg/acp"
 	"github.com/agent-guide/agent-gateway/pkg/agent"
 	agentexecution "github.com/agent-guide/agent-gateway/pkg/agent/execution"
 )
@@ -39,5 +41,45 @@ func TestAssemblySharesControlsAndHTTPGeneration(t *testing.T) {
 	}
 	if acpBackend.runtime != set.ACP || builtinBackend.host != set.Builtin {
 		t.Fatal("assembly lost runtime ownership")
+	}
+}
+
+func TestACPPoolDefaultsAreResolvedBeforeFingerprinting(t *testing.T) {
+	for _, pool := range []acp.PoolConfig{{}, {DefaultIdleTTL: 10 * time.Second, DefaultMaxInstances: 3, MaxTotalInstances: 4}} {
+		set, err := Assemble(t.Context(), AssemblyOptions{Registry: agentexecution.NewRegistry(), ACP: pool})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = set.CloseContext(t.Context()) })
+		def := &agent.ACPRuntime{Launcher: "opencode", CWD: t.TempDir()}
+		a := agent.Agent{ID: "test", Runtime: agent.Runtime{Type: "acp", ACP: def}}
+		publish := func() acpAgentConfig {
+			set.acp.RefreshRuntimeConfigs(t.Context(), []agent.Agent{a})
+			entry, err := set.acp.agentRuntimeConfig(a.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return entry
+		}
+		want := pool.WithDefaults()
+		inherited := publish()
+		if inherited.config.IdleTTL != want.DefaultIdleTTL || inherited.config.MaxInstances != want.DefaultMaxInstances || set.ACP.PoolStats().Limit != want.MaxTotalInstances {
+			t.Fatalf("incorrect resolved pool: %+v, %+v", inherited.config, set.ACP.PoolStats())
+		}
+		if def.IdleTTL != nil || def.MaxInstances != 0 {
+			t.Fatal("defaults leaked into Agent definition")
+		}
+		def.IdleTTL = &want.DefaultIdleTTL
+		def.MaxInstances = want.DefaultMaxInstances
+		if same := publish(); same.generation != inherited.generation {
+			t.Fatal("equivalent effective settings retired the generation")
+		}
+		zero := time.Duration(0)
+		def.IdleTTL = &zero
+		def.MaxInstances = 7
+		override := publish()
+		if override.generation == inherited.generation || override.config.IdleTTL != 0 || override.config.MaxInstances != 7 {
+			t.Fatalf("lost explicit override: %+v", override)
+		}
 	}
 }

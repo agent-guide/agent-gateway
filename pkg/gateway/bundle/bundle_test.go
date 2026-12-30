@@ -1071,3 +1071,39 @@ Providers: []`,
 		t.Fatalf("case-sensitive provider options: %v, %v", b, err)
 	}
 }
+
+func TestACPIdleTTLExplicitZeroRoundTrip(t *testing.T) {
+	b, err := DecodeYAML([]byte(`
+apiVersion: gateway.agw/v1alpha1
+kind: GatewayBundle
+agents:
+  - id: inherit
+    name: Inherit
+    runtime: {type: acp, acp: {launcher: opencode, cwd: /workspace}}
+  - id: keep
+    name: Keep
+    runtime: {type: acp, acp: {launcher: opencode, cwd: /workspace, idle_ttl: 0}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := EncodeYAML(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := DecodeYAML(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ttl := back.Agents[1].Runtime.ACP.IdleTTL; ttl == nil || *ttl != 0 || back.Agents[0].Runtime.ACP.IdleTTL != nil {
+		t.Fatalf("lost distinction: %s", raw)
+	}
+	negative := time.Duration(-1)
+	back.Agents[1].Runtime.ACP.IdleTTL = &negative
+	if err := back.Validate(); err == nil || !strings.Contains(err.Error(), "idle_ttl") {
+		t.Fatalf("negative idle_ttl: %v", err)
+	}
+}

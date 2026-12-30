@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/agent-guide/agent-gateway/internal/observability/usage"
 	"github.com/agent-guide/agent-gateway/pkg/acp/launcher"
@@ -194,5 +195,42 @@ func TestACPTurnEndDrainsUnansweredPermissions(t *testing.T) {
 	}
 	if got := broker.List(a.ID); len(got) != 0 || len(backend.continuations) != 0 || native.decisions != 1 {
 		t.Fatalf("after turn: pending=%v continuations=%d decisions=%d", got, len(backend.continuations), native.decisions)
+	}
+}
+
+func TestACPClientScopeUsesEffectivePoolSettings(t *testing.T) {
+	native := &scopedACPRuntime{}
+	backend := NewACPBackend(native)
+	backend.pool.DefaultIdleTTL = 45 * time.Second
+	backend.pool.DefaultMaxInstances = 3
+	a := agentpkg.Agent{ID: "agent", Runtime: agentpkg.Runtime{Type: "acp", ACP: &agentpkg.ACPRuntime{Launcher: "opencode", CWD: "/workspace"}}}
+	ctx := usage.ContextWithDimensions(t.Context(), usage.InteractionDimensions{RouteID: "route", VirtualKeyID: "key"})
+	turn := func(session string) error {
+		return backend.ServeTurn(ctx, a, agentexecution.TurnRequest{Input: "hello", SessionID: session,
+			Options: agentexecution.TurnOptions{Runtime: json.RawMessage(`{"thread_id":"thread"}`)}}, func(agentexecution.TurnEvent) error { return nil })
+	}
+	backend.RefreshRuntimeConfigs(ctx, []agentpkg.Agent{a})
+	if err := turn(""); err != nil {
+		t.Fatal(err)
+	}
+	if a.Runtime.ACP.IdleTTL != nil || a.Runtime.ACP.MaxInstances != 0 {
+		t.Fatal("turn materialized defaults on the stored definition")
+	}
+	id := "session-" + native.requests[0].ThreadID
+	ttl := backend.pool.DefaultIdleTTL
+	a.Runtime.ACP.IdleTTL = &ttl
+	a.Runtime.ACP.MaxInstances = backend.pool.DefaultMaxInstances
+	backend.RefreshRuntimeConfigs(ctx, []agentpkg.Agent{a})
+	list, err := backend.ListSessions(ctx, a, agentexecution.ListSessionsRequest{})
+	if err != nil || len(list.Sessions) != 1 || list.Sessions[0].SessionID != id {
+		t.Fatalf("equivalent pool settings hid the session: %+v, %v", list, err)
+	}
+	if err := turn(id); err != nil || native.requests[0].ThreadID != native.requests[1].ThreadID {
+		t.Fatalf("equivalent pool settings lost the thread: %v", err)
+	}
+	ttl = 0
+	backend.RefreshRuntimeConfigs(ctx, []agentpkg.Agent{a})
+	if err := turn(id); !errors.Is(err, agentexecution.ErrSessionNotFound) {
+		t.Fatalf("changed idle expiry retained the session: %v", err)
 	}
 }
