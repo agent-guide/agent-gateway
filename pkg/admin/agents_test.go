@@ -892,3 +892,49 @@ func TestAgentWriteRejectsRepeatedBuiltinEnvelope(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentResourceUpdateRejectsAmbiguousReplacements(t *testing.T) {
+	manager := agentpkg.NewManager(newAgentConfigStore())
+	a := agentpkg.Agent{
+		ID: "worker", Name: "Worker",
+		Runtime: agentpkg.Runtime{Type: agentpkg.RuntimeTypeHTTP, HTTP: &agentpkg.HTTPRuntime{
+			CardURL: "https://example.com/card", Protocol: "a2a",
+		}},
+		Routes:    agentpkg.Routes{LLMRouteIDs: []string{"chat"}},
+		Resources: agentpkg.Resources{ConnectorIDs: []string{"tools"}},
+	}
+	if err := manager.Create(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{agentManager: manager}
+	put := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/admin/agents/worker/resources", strings.NewReader(body))
+		req.SetPathValue("id", a.ID)
+		rec := httptest.NewRecorder()
+		h.handleUpdateAgentResources(rec, req)
+		return rec
+	}
+	generation := manager.SnapshotGeneration()
+	for _, body := range []string{
+		`{"routes":{"llm_route_ids":["chat"]},"Routes":{}}`,
+		`{"resources":{"connector_ids":["tools"]},"RESOURCES":null}`,
+		`{"routes":{"llm_route_ids":["chat"],"LLM_Route_IDs":[]}}`,
+		`{"resouces":{"connector_ids":["tools"]}}`,
+		`null`,
+	} {
+		if rec := put(body); rec.Code != http.StatusBadRequest {
+			t.Errorf("PUT %s: got %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
+	got, err := manager.Get(t.Context(), a.ID)
+	if err != nil || manager.SnapshotGeneration() != generation ||
+		len(got.Routes.LLMRouteIDs) != 1 || len(got.Resources.ConnectorIDs) != 1 {
+		t.Fatalf("invalid request changed Agent: %+v, err=%v", got, err)
+	}
+	if rec := put(`{"Routes":{},"Resources":{}}`); rec.Code != http.StatusOK {
+		t.Fatalf("explicit clear: %d %s", rec.Code, rec.Body.String())
+	}
+	if got, ok := manager.GetSnapshot(a.ID); !ok || len(got.Routes.LLMRouteIDs) != 0 || len(got.Resources.ConnectorIDs) != 0 {
+		t.Fatalf("explicit clear failed: %+v", got)
+	}
+}

@@ -648,8 +648,8 @@ func (h *Handler) handleUpdateAgentResources(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	var req agentResourcesView
-	if err := httpjson.Decode(r, &req); err != nil {
+	req, err := decodeAdminObject[agentResourcesView](r, "agent resources")
+	if err != nil {
 		_ = httpjson.Error(w, http.StatusBadRequest, fmt.Sprintf("decode request: %v", err))
 		return
 	}

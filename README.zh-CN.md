@@ -193,6 +193,10 @@ LogicalModel（共享候选选择与 fallback）。同一路由不能混用两�
 Admin 和 Bundle 均将仅大小写不同的 VirtualKey 字段视为重复字段。
 这条规则也适用于 `virtualKeys` 等 Bundle 顶层字段。
 
+`PUT /admin/agents/{id}/resources` 同时替换 `routes` 和 `resources`。
+要保留已有引用，请一并提交这两个字段。请求体为 `null` 或包含未知、重复字段时，
+接口返回 HTTP 400 并保留原配置。仅大小写不同的字段名也算重复。
+
 Agent Turn Protocol 的 `/turn` 和 `/permission` 请求体超过 4 MiB 时返回 HTTP 413。
 
 Builtin 会话绑定 Agent 运行时、入口路由和 VirtualKey。删除后使用相同 ID 重建的

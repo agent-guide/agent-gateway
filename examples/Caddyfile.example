@@ -49,6 +49,8 @@
 # Count the root and implicit leaves in the four-level limit. Include
 # llm_route_id in each model override or omit the model to inherit it.
 # Agent budgets are unsupported: omit policy.budget or set it to null in Bundles.
+# Admin resource PUT replaces routes and resources together. Send a JSON
+# object with known, unique fields. Case variants count as duplicates.
 # Provider deletion requires detaching LLM routes and removing/rebinding its
 # credentials. ProviderModels are cleaned up atomically; secrets never cascade.
 # Unconfirmed Agent/Provider writes expose GET .../{id}/mutation and

@@ -245,6 +245,8 @@ Cross-cutting invariants:
   Admin LLM and MCP route deletion must reject remaining Agent references, holding the
   Agent mutation lock through deletion. Agent writes validate resource route
   existence and kind under that lock; write-time route fallback is MCP-only.
+  Admin Agent resource replacements reject null bodies, unknown fields and
+  duplicate names even when their capitalization differs.
 
 - composed managers share the control-plane coordinator for reference checks
   and writes, including direct callers and Bundle. Lock order is Agent writeMu,

@@ -455,6 +455,11 @@ startup and by a periodic background janitor.
 - `GET /admin/agents/{id}/sessions`
 - `GET /admin/agents/{id}/sessions/{session_id}/transcript`
 
+`PUT /admin/agents/{id}/resources` replaces both `routes` and `resources`.
+Omitting either clears that group of references. A null body, unknown fields
+or duplicate field names (including case variants) return HTTP 400 and leave
+both groups unchanged.
+
 `GET /admin/agents/{id}/usage` accepts `from`, `to`, and `bucket` and
 returns `llm`, `timeseries.llm`, `mcp`, `acp`, and `builtin` groups when historical
 queries are available. `builtin` groups by `operation` (`turn` or `resume`) and

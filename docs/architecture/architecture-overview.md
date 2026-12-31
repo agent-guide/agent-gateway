@@ -917,6 +917,9 @@ Agent updates validate all retained resource route references. If a route was
 removed outside the Admin API, the Agent resources endpoint exposes the dangling
 reference with `exists=false`; an update must remove or replace that reference.
 Resource-route validation does not block Agent deletion.
+The Admin resource PUT replaces both `routes` and `resources`. Before calling
+the Agent manager to update them, the handler rejects null bodies, unknown
+fields and repeated fields using case-insensitive name matching.
 
 Agent Resources describe management relationships. Connector declarations are
 strong dependencies: they require existing connectors and block their deletion,
