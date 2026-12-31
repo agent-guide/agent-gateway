@@ -341,3 +341,40 @@ func TestInspectACPDecodeAndValidationFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestInspectRejectsAmbiguousAgentPolicyAndInvalidHTTPRuntime(t *testing.T) {
+	for _, tc := range []struct {
+		raw   string
+		field string
+	}{
+		{
+			raw:   `{"id":"a","name":"a","runtime":{"type":"acp","acp":{"launcher":"opencode","cwd":"/workspace"}},"policy":{"budget":{"max_turns_per_day":10},"Budget":null}}`,
+			field: "policy",
+		},
+		{
+			raw:   `{"id":"a","name":"a","runtime":{"type":"acp","acp":{"launcher":"opencode","cwd":"/workspace"}},"policy":{"max_agent_depth":1,"Max_Agent_Depth":9}}`,
+			field: "policy",
+		},
+		{
+			raw:   `{"id":"a","name":"a","runtime":{"type":"http","http":{"card_url":"https://secret.internal/card","Card_URL":"https://other.internal/card","protocol":"a2a"}}}`,
+			field: "runtime.http",
+		},
+		{
+			raw:   `{"id":"a","name":"a","runtime":{"type":"http","http":{"card_url":"http://secret.internal/card","protocol":"a2a"}}}`,
+			field: "runtime.http",
+		},
+	} {
+		records := []Record{{Family: "agents", ID: "a", Data: json.RawMessage(tc.raw)}}
+		issues := Inspect(records)
+		if len(issues) != 1 || issues[0].Field != tc.field || strings.Contains(issues[0].Action, "secret.internal") {
+			t.Errorf("issues for %s: %+v", tc.raw, issues)
+		}
+		if _, err := Apply(records, []Operation{{Family: "agents", ID: "a", Action: "replace", Data: json.RawMessage(tc.raw)}}); err == nil {
+			t.Errorf("accepted invalid replacement %s", tc.raw)
+		}
+	}
+	ambiguousBudget := json.RawMessage(`{"id":"a","name":"a","runtime":{"type":"acp","acp":{"launcher":"opencode","cwd":"/workspace"}},"policy":{"budget":{"max_turns_per_day":10},"Budget":null}}`)
+	if _, err := removeAgentBudget(ambiguousBudget); err == nil {
+		t.Fatal("removeAgentBudget accepted ambiguous policy")
+	}
+}

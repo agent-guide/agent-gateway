@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -400,5 +401,25 @@ func TestObserverMCPFallbackCannotAttributeSharedLLMTraffic(t *testing.T) {
 				t.Fatalf("event agent = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestDecodeDefinitionRejectsAmbiguousNestedFields(t *testing.T) {
+	for _, raw := range []string{
+		`{"id":"a","name":"A","runtime":{"type":"acp","acp":{"launcher":"opencode","cwd":"/workspace"}},"policy":{"budget":{"max_turns_per_day":10},"Budget":null}}`,
+		`{"id":"a","name":"A","runtime":{"type":"acp","acp":{"launcher":"opencode","cwd":"/workspace"}},"policy":{"max_agent_depth":2,"Max_Agent_Depth":0}}`,
+		`{"id":"a","name":"A","runtime":{"type":"http","http":{"card_url":"https://a.example/card","Card_URL":"https://b.example/card","protocol":"a2a"}}}`,
+		`{"id":"a","name":"A","runtime":{"type":"acp","acp":{"launcher":"opencode","cwd":"/workspace"}},"resources":{"connector_ids":["a"],"Connector_IDs":[]}}`,
+		`{"id":"a","name":"A","runtime":{"type":"acp","acp":{"launcher":"opencode","cwd":"/workspace"}},"routes":{"llm_route_ids":["r1"],"LLM_Route_IDs":[]}}`,
+		`{"id":"a","name":"A","runtime":{"type":"http","http":{"card_url":"https://a.example/card","protocol":"a2a"},"HTTP":{"card_url":"https://b.example/card","protocol":"a2a"}}}`,
+	} {
+		if _, err := DecodeDefinition([]byte(raw)); err == nil || !strings.Contains(err.Error(), "duplicate") {
+			t.Errorf("expected duplicate error for %s, got %v", raw, err)
+		}
+	}
+	valid := `{"id":"a","name":"A","runtime":{"type":"acp","acp":{"launcher":"opencode","cwd":"/workspace","env":{"TOKEN":"a","token":"b"}}},"policy":{"budget":null,"max_agent_depth":3}}`
+	a, err := DecodeDefinition([]byte(valid))
+	if err != nil || len(a.Runtime.ACP.Env) != 2 || a.Policy.MaxAgentDepth != 3 || a.Policy.Budget != nil {
+		t.Fatalf("valid definition failed: %+v, err=%v", a, err)
 	}
 }

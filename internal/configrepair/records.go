@@ -275,6 +275,10 @@ func Inspect(records []Record) []Issue {
 				inspectACPSettings(runtime.ACP, launchers, add)
 			}
 			if value, ok := obj["policy"]; ok && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+				if err := strictjson.ValidateStruct(value, len(value), 64); err != nil {
+					add("policy", "replace invalid policy")
+					continue
+				}
 				policy, err := object(value)
 				if err != nil {
 					add("policy", "replace invalid policy")
@@ -287,9 +291,9 @@ func Inspect(records []Record) []Issue {
 			// Keep specific repair instructions for legacy and invalid settings.
 			// Otherwise check the actual record with the startup decoder. Its
 			// errors may contain private paths or configuration values.
-			if runtime.Type == agent.RuntimeTypeACP && len(issues) == before {
+			if (runtime.Type == agent.RuntimeTypeACP || runtime.Type == agent.RuntimeTypeHTTP) && len(issues) == before {
 				if _, err := agent.DecodeStoredAgentConfig(r.Data); err != nil {
-					add("runtime.acp", "replace the malformed ACP Agent record with a complete valid definition")
+					add("runtime."+runtime.Type, "replace the malformed "+strings.ToUpper(runtime.Type)+" Agent record with a complete valid definition")
 				}
 			}
 		}
@@ -316,6 +320,9 @@ func hasAgentBudget(policy map[string]json.RawMessage) bool {
 func removeAgentBudget(data json.RawMessage) (json.RawMessage, error) {
 	obj, err := recordObject("agents", data)
 	if err != nil {
+		return nil, err
+	}
+	if err := strictjson.ValidateStruct(obj["policy"], len(obj["policy"]), 64); err != nil {
 		return nil, err
 	}
 	policy, err := object(obj["policy"])

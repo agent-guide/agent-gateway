@@ -1043,6 +1043,9 @@ func TestBundleRejectsRepeatedRuntimeFields(t *testing.T) {
 		`agents: [{Runtime: {type: builtin, builtin: {permissions: {mode: interactive}}}, runtime: {builtin: {}}}]`,
 		`agents: [{runtime: {type: acp, acp: {idle_ttl: 1, IDLE_TTL: 0}}}]`,
 		`agents: [{runtime: {type: acp, acp: {max_instances: 2}, ACP: {max_instances: 20}}}]`,
+		`agents: [{runtime: {type: http, http: {card_url: "https://a.example/card", Card_URL: "https://b.example/card", protocol: a2a}}}]`,
+		`agents: [{runtime: {type: acp, acp: {launcher: opencode, cwd: /workspace}}, policy: {budget: {max_turns_per_day: 5}, Budget: null}}]`,
+		`agents: [{runtime: {type: acp, acp: {launcher: opencode, cwd: /workspace}}, resources: {connector_ids: [a], Connector_IDs: []}}]`,
 		"Agents: [{id: a}]\nagents: [{id: b}]",
 	} {
 		if _, err := DecodeYAML([]byte(raw)); err == nil || !strings.Contains(err.Error(), "duplicate") {

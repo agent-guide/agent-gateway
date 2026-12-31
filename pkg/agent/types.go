@@ -128,7 +128,7 @@ func DecodeDefinition(data []byte) (Agent, error) {
 	if err != nil {
 		return Agent{}, err
 	}
-	if err := strictjson.CheckUniqueFields(v, "runtime"); err != nil {
+	if err := strictjson.CheckUniqueFields(v); err != nil {
 		return Agent{}, err
 	}
 	var a Agent
@@ -375,10 +375,50 @@ func normalizeIDs(ids []string) []string {
 	return out
 }
 
+func (r *Runtime) UnmarshalJSON(data []byte) error {
+	type plain Runtime
+	var p plain
+	if err := strictjson.DecodeEnvelope(data, &p, 4<<20, 64); err != nil {
+		return err
+	}
+	*r = Runtime(p)
+	return nil
+}
+
+func (c *HTTPRuntime) UnmarshalJSON(data []byte) error {
+	type plain HTTPRuntime
+	var p plain
+	if err := strictjson.DecodeStruct(data, &p, 4<<20, 64); err != nil {
+		return err
+	}
+	*c = HTTPRuntime(p)
+	return nil
+}
+
+func (r *Routes) UnmarshalJSON(data []byte) error {
+	type plain Routes
+	var p plain
+	if err := strictjson.DecodeStruct(data, &p, 4<<20, 64); err != nil {
+		return err
+	}
+	*r = Routes(p)
+	return nil
+}
+
+func (p *Policy) UnmarshalJSON(data []byte) error {
+	type plain Policy
+	var v plain
+	if err := strictjson.DecodeStruct(data, &v, 4<<20, 64); err != nil {
+		return err
+	}
+	*p = Policy(v)
+	return nil
+}
+
 func (r *Resources) UnmarshalJSON(data []byte) error {
 	type plain Resources
 	var p plain
-	if err := strictjson.Decode(data, &p, 4<<20, 64); err != nil {
+	if err := strictjson.DecodeStruct(data, &p, 4<<20, 64); err != nil {
 		return err
 	}
 	*r = Resources(p)
