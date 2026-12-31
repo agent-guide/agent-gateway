@@ -104,6 +104,11 @@ func (i *instance) prompt(ctx context.Context, req TurnRequest, emit EventSink) 
 	done := make(chan promptResult, 1)
 	go func() {
 		raw, err := i.request(requestCtx, "session/prompt", i.agent.PromptParams(i.sessionID, req.Input))
+		// The prompt loop owns turn cancellation and any native cancel frame.
+		// Its ctx.Done case must not race the same cancellation from the RPC.
+		if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+			return
+		}
 		done <- promptResult{stopReason: parseStopReason(raw), err: err}
 	}()
 

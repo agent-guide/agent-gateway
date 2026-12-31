@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	acpclient "github.com/agent-guide/agent-gateway/pkg/acp/client"
@@ -140,6 +141,45 @@ func collectEvents(t *testing.T, agent acpclient.Agent, msgs ...acptransport.Mes
 		t.Fatalf("prompt returned error: %v", err)
 	}
 	return events
+}
+
+type waitForCancelTransport struct{ *scriptedTransport }
+
+func (waitForCancelTransport) Request(ctx context.Context, _ string, _ any) (json.RawMessage, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestPromptCancellationDuringUpdate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Exercise both select orders when cancellation reaches the prompt
+		// and its pending RPC while the sink is still writing an update.
+		for range 32 {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			updates := make(chan acptransport.Message, 1)
+			updates <- deltaMessage("hello")
+			tr := waitForCancelTransport{&scriptedTransport{updates: updates}}
+			inst := &instance{agent: stubAgent{}, t: tr, sessionID: "s1"}
+			stop, err := inst.prompt(ctx, TurnRequest{Input: "hi"}, func(ev TurnEvent) error {
+				if ev.Event == "delta" {
+					cancel(errNativeCancelSent)
+					synctest.Wait()
+				}
+				return nil
+			})
+			if stop != "cancelled" || err != nil {
+				t.Fatalf("stop=%q err=%v, want cancelled without an RPC error", stop, err)
+			}
+		}
+	})
+}
+
+func TestPromptRequestCancellationWithLiveTurn(t *testing.T) {
+	tr := &scriptedTransport{promptErr: context.Canceled}
+	inst := &instance{agent: stubAgent{}, t: tr, sessionID: "s1"}
+	if _, err := inst.prompt(t.Context(), TurnRequest{Input: "hi"}, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("independent request error = %v, want context.Canceled", err)
+	}
 }
 
 func TestPromptParsesStopReasonAndDrainsBufferedUpdates(t *testing.T) {
