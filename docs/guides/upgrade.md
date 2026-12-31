@@ -7,6 +7,29 @@ version you are installing. For a direct upgrade to a build with ACP launchers,
 use the ACP launcher recovery commands below to prepare the database, and consult
 the older sections for changes to source configuration and integrations.
 
+## Upgrading ACP pools and Agent definitions
+
+When upgrading from v0.8.0-preview.4, finish active turns and approvals,
+stop the gateway and take a consistent SQLite backup. Before restarting,
+use the new version's [offline inspection tool](architecture-config-recovery.md)
+to check the database and any static configuration together. Replace invalid
+Agent records and correct their source Bundles. Unknown fields and repeated
+names, including case variants, can prevent startup.
+
+- Review the [ACP pool defaults](../reference/acp-technical-spec.md#acp-process-pool).
+  Allow for 12 writers per Agent and 32 slots per gateway by default.
+  Temporary readers also use gateway slots. Configure host limits in the
+  single global `agent_gateway` block or with the `agwd --acp-*` flags.
+- Earlier versions could omit a zero `runtime.acp.idle_ttl` when saving an
+  Agent. Missing values now inherit the host timeout, which defaults to 60
+  seconds. To disable idle expiry, explicitly set `idle_ttl: 0` on the updated
+  gateway. Positive Agent values use nanoseconds. Keep the returned
+  `session_id` to resume after expiry on adapters that support `session/load`.
+- Remove response-only fields such as `source`, `runtime_status` and
+  `capabilities` before sending an Agent definition back to Admin.
+  When calling `PUT /admin/agents/{id}/resources`, include both `routes` and
+  `resources` to retain both groups. Omitting either clears that group.
+
 ## Upgrading VirtualKey route grants
 
 There is no schema migration or automatic cleanup of historical grants.
