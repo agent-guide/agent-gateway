@@ -152,6 +152,27 @@ func foldRune(r rune) rune {
 	}
 }
 
+// HasFieldFold checks whether a field occurs on a struct path in a parsed
+// document, including a null value. Follow arrays and every case variant of
+// the enclosing fields without searching unrelated dictionaries.
+func HasFieldFold(v any, field string, path ...string) bool {
+	switch x := v.(type) {
+	case []any:
+		for _, item := range x {
+			if HasFieldFold(item, field, path...) {
+				return true
+			}
+		}
+	case map[string]any:
+		for key, child := range x {
+			if strings.EqualFold(key, field) && (len(path) == 0 || HasFieldFold(child, path[0], path[1:]...)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // CheckUniqueFields checks the struct at the root and each struct on path.
 // Follow array elements, but leave unrelated maps (such as ACP environment
 // variables and Provider options) case-sensitive.

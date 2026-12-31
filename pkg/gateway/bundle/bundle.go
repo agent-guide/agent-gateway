@@ -99,35 +99,26 @@ func DecodeYAML(data []byte) (*GatewayBundle, error) {
 				return nil, err
 			}
 		}
-		if _, exists := root["providerTypes"]; exists {
+		if strictjson.HasFieldFold(root, "providerTypes") {
 			return nil, fmt.Errorf("providerTypes is not supported in GatewayBundle; configure provider types at gateway startup")
 		}
-		if _, exists := root["cliAuthAuthenticators"]; exists {
+		if strictjson.HasFieldFold(root, "cliAuthAuthenticators") {
 			return nil, fmt.Errorf("cliAuthAuthenticators is not supported in GatewayBundle; use the external agw-auth tool")
 		}
-		if _, ok := root["managedModels"]; ok {
+		if strictjson.HasFieldFold(root, "managedModels") {
 			return nil, fmt.Errorf("managedModels was removed; use providerModels for concrete models and logicalModels for shared scheduling")
 		}
 		legacy := []string{}
 		for _, key := range []string{"acpServices", "acpRoutes", "builtinRoutes"} {
-			if _, exists := root[key]; exists {
+			if strictjson.HasFieldFold(root, key) {
 				legacy = append(legacy, key)
 			}
 		}
-		if agents, ok := root["agents"].([]any); ok {
-			for _, item := range agents {
-				a, _ := item.(map[string]any)
-				if _, ok := a["owns_service"]; ok {
-					legacy = append(legacy, "Agent.owns_service")
-					break
-				}
-				runtime, _ := a["runtime"].(map[string]any)
-				acp, _ := runtime["acp"].(map[string]any)
-				if _, ok := acp["service_id"]; ok {
-					legacy = append(legacy, "Agent.runtime.acp.service_id")
-					break
-				}
-			}
+		if strictjson.HasFieldFold(root, "agents", "owns_service") {
+			legacy = append(legacy, "Agent.owns_service")
+		}
+		if strictjson.HasFieldFold(root, "agents", "runtime", "acp", "service_id") {
+			legacy = append(legacy, "Agent.runtime.acp.service_id")
 		}
 		if len(legacy) > 0 {
 			sort.Strings(legacy)

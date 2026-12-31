@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -57,8 +58,12 @@ func TestPreflightLegacyAgentRuntimeCollectsFamiliesWithoutChangingDatabase(t *t
 		`INSERT INTO acp_services VALUES ('svc-old','{}')`,
 		`CREATE TABLE agents (id TEXT PRIMARY KEY, config BLOB)`,
 		`INSERT INTO agents VALUES ('agent-old','{"runtime":{"type":"acp","acp":{"service_id":"svc-old"}}}')`,
+		`INSERT INTO agents VALUES ('mixed-reference','{"Runtime":{"ACP":{"Service_ID":null}}}')`,
+		`INSERT INTO agents VALUES ('mixed-flag','{"Owns_Service":false}')`,
+		`INSERT INTO agents VALUES ('env-only','{"runtime":{"acp":{"env":{"SERVICE_ID":"value"}}}}')`,
 		`CREATE TABLE routes (id TEXT PRIMARY KEY, config BLOB)`,
 		`INSERT INTO routes VALUES ('route-old','{"kind":"builtin"}')`,
+		`INSERT INTO routes VALUES ('mixed-route','{"Kind":"acp"}')`,
 	} {
 		if _, err := db.Exec(statement); err != nil {
 			t.Fatal(err)
@@ -78,9 +83,13 @@ func TestPreflightLegacyAgentRuntimeCollectsFamiliesWithoutChangingDatabase(t *t
 	if sha256.Sum256(after) != beforeHash {
 		t.Fatal("preflight modified database")
 	}
-	for _, family := range []string{"acp_services", "agent.runtime.acp.service_id", "routes(kind=acp|builtin)"} {
-		if len(legacy.Families[family]) == 0 {
-			t.Fatalf("missing family %q: %#v", family, legacy.Families)
+	for family, ids := range map[string][]string{
+		"acp_services":                 {"svc-old"},
+		"agent.runtime.acp.service_id": {"agent-old", "mixed-flag", "mixed-reference"},
+		"routes(kind=acp|builtin)":     {"mixed-route", "route-old"},
+	} {
+		if got := legacy.Families[family]; !slices.Equal(got, ids) {
+			t.Errorf("%s: got %v, want %v", family, got, ids)
 		}
 	}
 }

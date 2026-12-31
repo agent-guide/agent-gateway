@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/agent-guide/agent-gateway/internal/strictjson"
 	_ "github.com/glebarez/go-sqlite"
 )
 
@@ -97,17 +98,18 @@ func PreflightLegacyAgentRuntime(ctx context.Context, path string) error {
 		}
 	}
 	if err := inspectLegacyJSONRows(ctx, db, "agents", func(raw map[string]any) bool {
-		runtime, _ := raw["runtime"].(map[string]any)
-		acp, _ := runtime["acp"].(map[string]any)
-		_, serviceID := acp["service_id"]
-		_, ownsService := raw["owns_service"]
-		return serviceID || ownsService
+		return strictjson.HasFieldFold(raw, "owns_service") ||
+			strictjson.HasFieldFold(raw, "runtime", "acp", "service_id")
 	}, "agent.runtime.acp.service_id", families); err != nil {
 		return err
 	}
 	if err := inspectLegacyJSONRows(ctx, db, "routes", func(raw map[string]any) bool {
-		kind, _ := raw["kind"].(string)
-		return kind == "acp" || kind == "builtin"
+		for key, kind := range raw {
+			if strings.EqualFold(key, "kind") && (kind == "acp" || kind == "builtin") {
+				return true
+			}
+		}
+		return false
 	}, "routes(kind=acp|builtin)", families); err != nil {
 		return err
 	}

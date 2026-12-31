@@ -1052,6 +1052,16 @@ func TestBundleRejectsRepeatedRuntimeFields(t *testing.T) {
 			t.Errorf("expected duplicate rejection for %s, got %v", raw, err)
 		}
 	}
+	for _, raw := range []string{
+		`Agents: [{id: a, name: A, owns_service: true, runtime: {type: acp, acp: {launcher: opencode, cwd: /workspace}}}]`,
+		`Agents: [{id: a, name: A, Runtime: {type: acp, ACP: {service_id: legacy, cwd: /workspace}}}]`,
+		`Agents: [{id: a}, {id: b, Runtime: null, runtime: {ACP: {Service_ID: null}}}]`,
+		`Agents: [{id: a, Owns_Service: false}]`,
+	} {
+		if _, err := DecodeYAML([]byte(raw)); err == nil || !strings.Contains(err.Error(), "legacy_agent_runtime_config") {
+			t.Errorf("expected legacy rejection for %s, got %v", raw, err)
+		}
+	}
 	b, err := DecodeYAML([]byte(`agents: [{runtime: {type: acp, acp: {env: {KEY: upper, key: lower}}}}]`))
 	if err != nil || len(b.Agents[0].Runtime.ACP.Env) != 2 {
 		t.Fatalf("case-sensitive ACP environment: %v, %v", b, err)

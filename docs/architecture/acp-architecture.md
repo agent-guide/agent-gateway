@@ -239,7 +239,9 @@ builtin Agent follows the same Agent attribution rules.
 
 New binaries run a read-only SQLite preflight before normal open. Legacy ACP
 service rows, `kind=acp|builtin` routes, and Agent JSON containing service
-ownership fields fail with `legacy_agent_runtime_config`. Operators export
+ownership fields fail with `legacy_agent_runtime_config`. SQLite and Bundle
+preflights match field names case-insensitively, including null ownership
+fields, and leave ACP environment keys alone. Operators export
 with the old binary and run `scripts/migrate-unified-agent-runtime`. Update the
 resulting inline ACP definitions to use `launcher` before applying the bundle
 to a clean store. The helper embeds
