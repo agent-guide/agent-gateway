@@ -27,6 +27,10 @@ Agent `resources` declarations may retain deleted Provider or VirtualKey IDs.
 HTTP Agent `auth_ref` may retain a revoked credential. Runtime readiness and
 execution enforce credential eligibility. Connector references, Agent route
 dependencies, and ingress targets must still exist and have the expected kind.
+For unknown or repeated Agent fields, supply a complete corrected definition
+in an Agent `replace` operation. Check the top-level names as well as
+`runtime`, `policy`, `routes` and `resources`. Remove response-only fields
+such as `source` and `runtime_status` from saved Admin responses.
 For a builtin configuration reported under `runtime.builtin`, use an Agent
 `replace` operation with the complete corrected record. Move workflow tools
 to the children that use them. Disable root middleware for sequential,

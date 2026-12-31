@@ -565,6 +565,34 @@ func TestRepairAmbiguousACPPoolSettings(t *testing.T) {
 	}
 }
 
+func TestRepairRejectsUnknownAgentFieldsBeforeCommit(t *testing.T) {
+	path, db := oldDatabase(t)
+	if _, err := db.Exec("DELETE FROM routes"); err != nil {
+		t.Fatal(err)
+	}
+	const valid = `{"id":"agent","name":"Agent","runtime":{"type":"http","http":{"card_url":"https://example.org/card","protocol":"a2a"}}}`
+	invalid := strings.Replace(valid, `"name":`, `"owns_service":false,"name":`, 1)
+	if _, err := db.Exec("UPDATE agents SET config=?", invalid); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if err := configsqlite.PreflightLegacyAgentRuntime(ctx, path); err == nil {
+		t.Fatal("expected startup to reject the obsolete field")
+	}
+	replace := func(body string) []Operation {
+		return []Operation{{Family: "agents", ID: "agent", Action: "replace", Data: json.RawMessage(body)}}
+	}
+	if err := RepairSQLite(ctx, db, path+".bad.bak", nil, replace(invalid)); err == nil {
+		t.Fatal("repair committed a definition that prevents startup")
+	}
+	if err := RepairSQLite(ctx, db, path+".bak", nil, replace(valid)); err != nil {
+		t.Fatal(err)
+	}
+	if err := configsqlite.PreflightLegacyAgentRuntime(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLegacyACPExportRequiresUnambiguousSettings(t *testing.T) {
 	_, db := oldDatabase(t)
 	if _, err := db.Exec("DELETE FROM routes"); err != nil {

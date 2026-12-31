@@ -241,6 +241,7 @@ func TestInspectRepeatedBuiltinEnvelopes(t *testing.T) {
 
 func TestInspectBuiltinDecodeFailures(t *testing.T) {
 	for _, raw := range []string{
+		`{"id":"a","name":"a","routes":{"llm_route_ids":["r"]},"runtime":{"type":"builtin","builtin":{"model":{"llm_route_id":"r"}}},"unknown_private_field":"token"}`,
 		`{"id":"a","name":"a","runtime":{"type":"builtin","builtin":{"permissions":{"mod":"interactive"}}}}`,
 		`{"id":"a","name":"a","routes":{"llm_route_ids":["r"]},"runtime":{"type":"builtin","builtin":{"model":{"llm_route_id":"r"},"permissions":{"mode":"interactive","MODE":"auto_approve"}}}}`,
 		`{"id":"a","name":"a","runtime":{"builtin":{"tools":[{"unknown_private_field":"token"}]},"type":"builtin"}}`,

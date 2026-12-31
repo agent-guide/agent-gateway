@@ -262,8 +262,8 @@ func Inspect(records []Record) []Issue {
 			}
 			switch runtime.Type {
 			case agent.RuntimeTypeBuiltin:
-				var a agent.Agent
-				if err := json.Unmarshal(r.Data, &a); err != nil {
+				a, err := agent.DecodeDefinition(r.Data)
+				if err != nil {
 					add("runtime.builtin", "replace the malformed builtin Agent record")
 				} else {
 					a.Normalize()

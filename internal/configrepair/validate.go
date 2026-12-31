@@ -91,7 +91,7 @@ func Validate(records []Record) error {
 			}
 		case "agents":
 			var v agent.Agent
-			err = json.Unmarshal(r.Data, &v)
+			v, err = agent.DecodeDefinition(r.Data)
 			b.Agents = append(b.Agents, v)
 			if r.StaticInput {
 				staticBundle.Agents = append(staticBundle.Agents, v)

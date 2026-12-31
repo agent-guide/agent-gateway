@@ -455,6 +455,10 @@ startup and by a periodic background janitor.
 - `GET /admin/agents/{id}/sessions`
 - `GET /admin/agents/{id}/sessions/{session_id}/transcript`
 
+Agent create and replacement requests require a JSON object. Unknown and
+repeated fields, including case variants, return HTTP 400. Omit response-only
+`source`, `pending_mutation`, `runtime_status` and `capabilities` from the definition.
+
 `PUT /admin/agents/{id}/resources` replaces both `routes` and `resources`.
 Omitting either clears that group of references. A null body, unknown fields
 or duplicate field names (including case variants) return HTTP 400 and leave

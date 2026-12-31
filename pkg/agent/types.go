@@ -120,28 +120,32 @@ type Budget struct {
 	MaxTokensPerDay int `json:"max_tokens_per_day,omitempty"`
 }
 
-// DecodeDefinition checks the enclosing fields before encoding/json can
-// replace an entire runtime policy with a second definition. Keep this
-// separate from Agent, which is also embedded in Admin response views.
+// DecodeDefinition applies the same closed schema as the Bundle to writes
+// and stored records. Keep this separate from Agent, which is also embedded
+// in Admin response views with additional fields.
 func DecodeDefinition(data []byte) (Agent, error) {
-	v, err := strictjson.Parse(data, len(data), 64)
-	if err != nil {
+	var a *Agent
+	if err := strictjson.DecodeEnvelope(data, &a, len(data), 64); err != nil {
 		return Agent{}, err
 	}
-	if err := strictjson.CheckUniqueFields(v); err != nil {
-		return Agent{}, err
+	if a == nil {
+		return Agent{}, fmt.Errorf("agent definition must be an object")
 	}
-	var a Agent
-	if err := json.Unmarshal(data, &a); err != nil {
-		return Agent{}, err
-	}
-	return a, nil
+	return *a, nil
 }
 
 func DecodeStoredAgentConfig(data []byte) (any, error) {
 	a, err := DecodeDefinition(data)
 	if err != nil {
-		return nil, err
+		// The store codec receives only the payload. Read the ID separately
+		// for diagnostics when a malformed field prevented a full decode.
+		var identity struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(data, &identity) != nil || identity.ID == "" {
+			identity.ID = "<unknown>"
+		}
+		return nil, fmt.Errorf("decode stored agent %q: %w; inspect with scripts/repair-architecture-config", identity.ID, err)
 	}
 	a.Normalize()
 	if err := a.Validate(); err != nil {

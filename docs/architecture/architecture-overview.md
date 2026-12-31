@@ -913,6 +913,11 @@ Agent manager mutation lock through deletion; Agent Create/Update validate resou
 route existence and kind under that same lock. Write-time route fallback runs
 only for untagged MCP traffic. Shared-route changes affect all consumers.
 
+Admin writes, stored loads and offline replacements use `agent.DecodeDefinition`
+to reject unknown and duplicate fields in the Agent and its nested structs.
+Bundle decoding applies the same checks. The decoder stays separate from
+the Agent type so Admin response views can embed it alongside runtime status.
+
 Agent updates validate all retained resource route references. If a route was
 removed outside the Admin API, the Agent resources endpoint exposes the dangling
 reference with `exists=false`; an update must remove or replace that reference.

@@ -275,9 +275,9 @@ Cross-cutting invariants:
   existing route is explicitly granted. Keep Admin, Bundle and offline repair
   consistent. Never prune historical references automatically on startup.
 
-- Reject unknown and duplicate fields inside `runtime.builtin` on writes and
-  stored loading, including duplicate names that differ only in case.
-  Reject repeated enclosing `runtime` and `builtin` fields before decoding.
+- Reject unknown and duplicate Agent fields on writes, stored loading and
+  offline replacement, including names that differ only in case. Check the
+  enclosing Agent, `runtime` and `builtin` fields before applying defaults.
   A typo in the permissions policy can enable auto-approval.
 - Builtin tool selections reject blank names. Never normalize an invalid
   selection into an empty list, which selects the entire catalog.

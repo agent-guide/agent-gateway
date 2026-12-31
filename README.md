@@ -215,6 +215,9 @@ VirtualKey authorization remain independent. Admin deletion rejects LLM and MCP 
 still referenced by an Agent. The check and deletion are serialized with Agent
 writes, which validate resource route existence and kind.
 
+Agent definitions in Admin writes, Bundles and storage reject unknown fields
+and duplicate names, including case variants. Omit response-only fields such
+as `runtime_status` and `capabilities` when updating an Agent.
 `PUT /admin/agents/{id}/resources` replaces both `routes` and `resources`.
 Include both to retain existing references. A null body, unknown fields or
 duplicate names (including case variants) return HTTP 400 without changing the Agent.

@@ -16,7 +16,8 @@ a route grant returns HTTP 400. Map a missing VirtualKey to HTTP 404
 from the manager result, including concurrent deletion during a write.
 Reject null, unknown or repeated fields in Admin permission decisions before
 invoking a resolver. A malformed request must leave the approval pending.
-Use agent.DecodeDefinition for Agent writes to reject repeated runtime envelopes.
+Use agent.DecodeDefinition for Agent writes to reject unknown and repeated
+fields, including the enclosing runtime policy. Keep response metadata out of writes.
 Use decodeAdminObject for Agent resource replacements. Reject null bodies,
 unknown fields and duplicate fields, including case variants of routes and resources.
 Leave Agent run and approval retirement to definition listeners. An Admin

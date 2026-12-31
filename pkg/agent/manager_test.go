@@ -423,3 +423,15 @@ func TestDecodeDefinitionRejectsAmbiguousNestedFields(t *testing.T) {
 		t.Fatalf("valid definition failed: %+v, err=%v", a, err)
 	}
 }
+
+func TestAgentDefinitionRejectsUnknownRootFields(t *testing.T) {
+	for _, field := range []string{`"polciy":{"budget":{}}`, `"OWNS_SERVICE":false`} {
+		data := []byte(`{"id":"worker","name":"A","runtime":{"type":"http","http":{"card_url":"https://example.org/card","protocol":"a2a"}},` + field + `}`)
+		if _, err := DecodeDefinition(data); err == nil || !strings.Contains(err.Error(), "unknown field") {
+			t.Errorf("accepted %s on write: %v", field, err)
+		}
+		if _, err := DecodeStoredAgentConfig(data); err == nil || !strings.Contains(err.Error(), "worker") || !strings.Contains(err.Error(), "repair-architecture-config") {
+			t.Errorf("missing stored Agent recovery guidance for %s: %v", field, err)
+		}
+	}
+}

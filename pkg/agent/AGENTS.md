@@ -76,7 +76,9 @@ merge them or extend the Agent policy to other runtimes in this refactoring.
   Preserve the distinction between omitted `runtime.acp.idle_ttl` (inherit)
   and explicit zero (disable idle expiry) across storage and Bundle export.
   Resolve host defaults only for execution. Zero `max_instances` inherits.
-  Reject repeated Agent, runtime and ACP fields even when their case differs.
+  Use `DecodeDefinition` for complete Agent writes and stored records.
+  Reject unknown and repeated fields at the root and in nested structs even
+  when their case differs. Keep Admin response views independently decodable.
   Preserve case-sensitive keys in `env` and `config_overrides`.
   HTTP execution is governed by
   `docs/design/http-agent-runtime.md`: A2A Protocol 1.0 JSON-RPC is the first

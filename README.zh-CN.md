@@ -193,6 +193,9 @@ LogicalModel（共享候选选择与 fallback）。同一路由不能混用两�
 Admin 和 Bundle 均将仅大小写不同的 VirtualKey 字段视为重复字段。
 这条规则也适用于 `virtualKeys` 等 Bundle 顶层字段。
 
+Admin 写入、Bundle 和存储加载都会拒绝 Agent 定义中的未知字段和重复字段，
+仅大小写不同的字段名也算重复。更新 Agent 时，请移除 `runtime_status`、
+`capabilities` 等仅在响应中提供的字段。
 `PUT /admin/agents/{id}/resources` 同时替换 `routes` 和 `resources`。
 要保留已有引用，请一并提交这两个字段。请求体为 `null` 或包含未知、重复字段时，
 接口返回 HTTP 400 并保留原配置。仅大小写不同的字段名也算重复。

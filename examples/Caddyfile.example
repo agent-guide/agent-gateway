@@ -39,8 +39,8 @@
 # AgentRoute with the latest request_id and decisions[].action_id. Configure
 # runtime.builtin.permissions.mode as interactive for manual approval.
 # Admin and Agent route permission decisions require known, unique fields.
-# Define runtime and builtin once per Agent. Case variants count as duplicates.
-# Inside runtime.builtin, unknown and duplicate fields are rejected.
+# Agent definitions reject unknown and duplicate fields at every level.
+# Case variants count as duplicates. ACP env and config_overrides keys keep their case.
 # Builtin turn and approval timeouts use whole seconds (0 to 9223372036).
 # SSE terminal errors retain session_id and any resume request_id.
 # A builtin turn deadline during a model call yields an SSE backend_timeout error.
