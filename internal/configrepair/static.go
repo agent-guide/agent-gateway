@@ -119,6 +119,9 @@ func DecodeStatic(data []byte, caddy bool) (*StaticDocument, error) {
 func (d *StaticDocument) Records() ([]Record, error) {
 	var out []Record
 	add := func(family string, value any, kind string) error {
+		if err := strictjson.CheckUniqueFields(value); err != nil {
+			return fmt.Errorf("static %s: %w", family, err)
+		}
 		data, err := json.Marshal(value)
 		if err != nil {
 			return err
@@ -128,6 +131,7 @@ func (d *StaticDocument) Records() ([]Record, error) {
 			return err
 		}
 		if kind != "" {
+			canonicalFields(obj, "kind", "protocol", "connector_id", "agent_id", "target_policy")
 			if _, ok := obj["kind"]; !ok {
 				obj["kind"], _ = json.Marshal(kind)
 			}
@@ -154,9 +158,12 @@ func (d *StaticDocument) Records() ([]Record, error) {
 		fields := []string{"id"}
 		if family == "provider_models" {
 			fields = []string{"provider_id", "upstream_model"}
+			// The stored model decoder checks this required key by exact name.
+			canonicalFields(obj, "enabled")
 		} else if family == "extensions" {
 			fields = []string{"module_id"}
 		}
+		canonicalFields(obj, fields...)
 		values := make([]string, len(fields))
 		for i, field := range fields {
 			if err := json.Unmarshal(obj[field], &values[i]); err != nil || values[i] == "" {
@@ -168,17 +175,34 @@ func (d *StaticDocument) Records() ([]Record, error) {
 		return nil
 	}
 	if d.caddy {
-		providers, _ := d.app["providers"].(map[string]any)
+		providers, ok := d.app["providers"].(map[string]any)
+		if !ok && d.app["providers"] != nil {
+			return nil, fmt.Errorf("static Caddy providers must be an object")
+		}
 		for id, value := range providers {
 			obj, ok := value.(map[string]any)
 			if !ok {
 				return nil, fmt.Errorf("invalid static provider %q", id)
 			}
+			if err := strictjson.CheckUniqueFields(obj); err != nil {
+				return nil, fmt.Errorf("static provider %q: %w", id, err)
+			}
 			clone := map[string]any{}
 			for k, v := range obj {
 				clone[k] = v
 			}
-			clone["id"] = id
+			canonicalFields(clone, "id")
+			// Match Caddy's string decoding and provider.NormalizeConfig.
+			// Only an omitted, null or empty ID inherits the registration name.
+			existing, ok := clone["id"].(string)
+			if !ok && clone["id"] != nil {
+				return nil, fmt.Errorf("static provider %q config id must be a string", id)
+			}
+			if existing == "" {
+				clone["id"] = id
+			} else if existing != id {
+				return nil, fmt.Errorf("static provider %q config id %q must match registration id", id, existing)
+			}
 			if err := add("providers", clone, ""); err != nil {
 				return nil, err
 			}
